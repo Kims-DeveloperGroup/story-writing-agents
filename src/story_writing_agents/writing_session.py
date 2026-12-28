@@ -77,7 +77,8 @@ from .writing_request_auth import open_login_browser, request_browser_authentica
 from .writing_response_metadata import ResponseMetadata
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 from .writing_outline import (
-    OutlineBusy, OutlineError, OutlineHelp, OutlineProviderResult, OutlineRequest, OutlineUnavailable,
+    OutlineBusy, OutlineError, OutlineHelp, OutlineProviderResult, OutlineRequest, OutlineSelectionUnavailable,
+    OutlineUnavailable,
 )
 from .writing_outline.transport import PlotConversation, run_plot_outline
 from .writing_outline_session_state import OutlineGuidePersistence, OutlineSessionState
@@ -424,7 +425,7 @@ class WritingSession:
             if call.recheck_required:
                 raise OutlineUnavailable(_SETTINGS_RECHECK)
             if call.availability is not None and call.availability.blocks(call.profile, call.executable):
-                raise OutlineUnavailable(_PLOT_SELECTION_UNAVAILABLE)
+                raise OutlineSelectionUnavailable(_PLOT_SELECTION_UNAVAILABLE)
             work_id = request.writer_task.get("work_id")
             scope = (group_id, work_id, call.generation_provenance()) if type(work_id) is str and work_id else ()
 
@@ -505,7 +506,7 @@ class WritingSession:
                         raise OutlineUnavailable("로그인 중 개요나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.")
                     current_availability = self._availability.get(PLOT_ARCHITECT)
                     if current_availability is not None and current_availability.blocks(current_profile, executable):
-                        raise OutlineUnavailable(_PLOT_SELECTION_UNAVAILABLE)
+                        raise OutlineSelectionUnavailable(_PLOT_SELECTION_UNAVAILABLE)
                 try:
                     response = await run()
                 except AdvisoryProviderAuthenticationRequired as retry_error:

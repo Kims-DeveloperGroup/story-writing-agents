@@ -75,6 +75,14 @@ class OutlineUnavailable(OutlineError):
     """Plot could not complete the requested operation."""
 
 
+class OutlineSelectionUnavailable(OutlineUnavailable):
+    """The selected model or effort cannot be admitted for this request."""
+
+    def __init__(self, message: str, *, choice: str | None = None) -> None:
+        super().__init__(message)
+        self.choice = choice
+
+
 @dataclass(frozen=True, slots=True)
 class OutlineRequest:
     phase: OutlinePhase

@@ -34,6 +34,10 @@ from .writing_session import resolve_writing_advice_profiles
 
 _DEFAULT_TIMEOUT = 60
 _MAX_TIMEOUT = 9_007_199_254_740_991
+_AGY_EFFORT_RECHECK = (
+    "새 AGY 모델의 추론 수준을 확인하지 못해 이전 설정을 유지했습니다. "
+    "다시 확인하거나 추론 수준을 기본값으로 바꾼 뒤 모델을 선택하세요."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +327,7 @@ class AdviceSettings:
     def update_agent(
         self, root: Path, agent: str, field: str, value: str | None,
         discovery: ProviderCatalogDiscovery | None, *, current_scope: ProviderObservationScope | None = None,
+        observe_model: Callable[[str], ProviderCatalogDiscovery | None] | None = None,
     ) -> AdviceSettings:
         """Validate one dropdown selection and return a revised value."""
         if agent not in ROSTER:
@@ -341,9 +346,10 @@ class AdviceSettings:
                 choice = option.for_provider(provider)
                 if value == choice.model:
                     return previous
-                if value is None and choice.effort is None:
+                if value is None:
+                    # Clear only the model override. A saved effort still belongs to its original model.
                     updated = self._with_options(option.with_provider_selection(provider, replace(choice, model=None)))
-                    return (updated._guard_selection(agent, "model", None, clear_effort=True)
+                    return (updated._guard_selection(agent, "model", None)
                             if provider == "antigravity" else updated)
                 executable = _selected_executable(root, provider)
                 catalog = _catalog_for_executable(discovery, provider, executable)
@@ -352,33 +358,47 @@ class AdviceSettings:
                     if current_scope is None:
                         catalog = None
                 scope = _scope_for_executable(self._scopes, provider, executable, current_scope=current_scope)
-                if value is not None:
-                    _validated, valid = stored_model(value, provider)
-                    if not valid:
-                        raise ValueError("안전한 모델 이름을 선택하세요.")
-                    observed = decide_availability(replace(profile, model=value, effort=None), scope, self._evidence)
-                    if observed.state is AvailabilityState.UNAVAILABLE:
-                        raise ValueError("이 모델을 사용할 수 없습니다. 다시 확인하거나 다른 모델을 선택하세요.")
-                    listed = catalog is not None and catalog.provider == provider and catalog.model_for(value) is not None
-                    supported = listed or (provider == "codex" and observed.state is AvailabilityState.SUPPORTED)
-                    if not supported:
-                        name = "Codex" if provider == "codex" else "AGY"
-                        raise ValueError(f"{name} 모델 목록에서 모델을 선택하세요.")
-                    if (provider == "antigravity" and
-                            (scope is None or current_antigravity_scope(discovery, executable) != scope)):
-                        raise ValueError("AGY 모델 목록을 다시 확인한 뒤 선택하세요.")
+                _validated, valid = stored_model(value, provider)
+                if not valid:
+                    raise ValueError("안전한 모델 이름을 선택하세요.")
+                observed = decide_availability(replace(profile, model=value, effort=None), scope, self._evidence)
+                if observed.state is AvailabilityState.UNAVAILABLE:
+                    raise ValueError("이 모델을 사용할 수 없습니다. 다시 확인하거나 다른 모델을 선택하세요.")
+                listed = catalog is not None and catalog.provider == provider and catalog.model_for(value) is not None
+                supported = listed or (provider == "codex" and observed.state is AvailabilityState.SUPPORTED)
+                if not supported:
+                    name = "Codex" if provider == "codex" else "AGY"
+                    raise ValueError(f"{name} 모델 목록에서 모델을 선택하세요.")
+                if (provider == "antigravity" and
+                        (scope is None or current_antigravity_scope(discovery, executable) != scope)):
+                    raise ValueError("AGY 모델 목록을 다시 확인한 뒤 선택하세요.")
                 choice = replace(choice, model=value)
                 option = option.with_provider_selection(provider, choice)
                 updated = self._with_options(option)
                 selected_profile = updated.profiles(root)[agent]
                 effective = selected_profile.model
                 if choice.effort is None or choice.effort_model == effective:
-                    return (updated._guard_selection(agent, "model", discovery if value is not None else None,
+                    return (updated._guard_selection(agent, "model", discovery,
                                                      clear_effort=choice.effort is None)
                             if provider == "antigravity" else updated)
                 observed = decide_availability(replace(selected_profile, effort=choice.effort), scope, self._evidence)
-                supported = (catalog is not None and catalog.provider == provider
-                             and _supports_effort(catalog, effective, choice.effort, discovery=discovery))
+                selection_discovery = discovery
+                if (provider == "antigravity" and effective is not None
+                        and observed.state is not AvailabilityState.UNAVAILABLE):
+                    target = discovery
+                    if discovery is None or discovery.effort_model != effective:
+                        target = observe_model(effective) if observe_model is not None else None
+                    target_scope = current_antigravity_scope(target, executable)
+                    if (target is None or target.effort_model != effective or target_scope is None
+                            or (current_scope is not None and target_scope != current_scope)):
+                        raise ValueError(_AGY_EFFORT_RECHECK)
+                    supported = _supports_effort(target.catalog, effective, choice.effort, discovery=target)
+                    if not supported and not target.effort_options_complete:
+                        raise ValueError(_AGY_EFFORT_RECHECK)
+                    selection_discovery = target
+                else:
+                    supported = (catalog is not None and catalog.provider == provider
+                                 and _supports_effort(catalog, effective, choice.effort, discovery=discovery))
                 qualified = supported or (provider == "codex" and observed.state is AvailabilityState.SUPPORTED)
                 if observed.state is not AvailabilityState.UNAVAILABLE and qualified:
                     updated = self._with_options(option.with_provider_selection(
@@ -388,8 +408,7 @@ class AdviceSettings:
                     updated = self._with_options(option.with_provider_selection(
                         provider, replace(choice, effort=None, effort_model=None),
                     ))
-                return (updated._guard_selection(agent, "model", discovery if value is not None else None,
-                                                 clear_effort=True)
+                return (updated._guard_selection(agent, "model", selection_discovery, clear_effort=True)
                         if provider == "antigravity" else updated)
             case "effort":
                 profile = self.profiles(root)[agent]
@@ -442,7 +461,7 @@ class AdviceSettings:
                 "model": profile.model, "effort": profile.effort,
                 "providerOverride": option.provider,
                 "modelOverride": choice.model,
-                "effortOverride": choice.effort,
+                "effortOverride": choice.effort if choice.effort_model == profile.model else None,
             })
         return tuple(choices)
 

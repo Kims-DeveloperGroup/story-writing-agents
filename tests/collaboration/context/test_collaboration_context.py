@@ -2083,14 +2083,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 active = asyncio.create_task(session.submit(AskSpecialist(PLOT_ARCHITECT, "Snapshot admission C")))
                 try:
                     await asyncio.wait_for(started.wait(), 5)
-                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173,
+                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: d_profile}, None, timeout_seconds=180,
                         availability={PLOT_ARCHITECT: AvailabilityDecision(d_profile, None, AvailabilityState.UNKNOWN)})
                 finally:
                     release.set()
                 self.assertIs((await asyncio.wait_for(active, 5)).result.status, CommandStatus.COMPLETED)
                 self.assertIs((await session.submit(AskSpecialist(PLOT_ARCHITECT, "Snapshot admission D"))).result.status,
                               CommandStatus.COMPLETED)
-                self.assertEqual(observed[:2], [("snapshot-C", "low", 60), ("snapshot-D", "high", 173)])
+                self.assertEqual(observed[:2], [("snapshot-C", "low", 60), ("snapshot-D", "high", 180)])
                 entries = session.list_history().entries
                 c_entry = next(entry for entry in entries if entry.title == "Snapshot admission C")
                 self.assertEqual((c_entry.model, c_entry.effort, c_entry.timeout_seconds), ("snapshot-C", "low", 60))
@@ -2099,7 +2099,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 editor = session.start_advice_request(AskSpecialist(PLOT_ARCHITECT, "Editor snapshot C"), document_path=path)
                 try:
                     self.assertTrue(await asyncio.to_thread(editor_started.wait, 5))
-                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173,
+                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: d_profile}, None, timeout_seconds=180,
                         availability={PLOT_ARCHITECT: AvailabilityDecision(d_profile, None, AvailabilityState.UNKNOWN)})
                 finally:
                     editor_release.set()
@@ -2112,7 +2112,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual((await asyncio.wait_for(editor_finished(editor), 5)).state, "completed")
                 next_editor = session.start_advice_request(AskSpecialist(PLOT_ARCHITECT, "Editor snapshot D"), document_path=path)
                 self.assertEqual((await asyncio.wait_for(editor_finished(next_editor), 5)).state, "completed")
-                self.assertEqual(observed[-2:], [("snapshot-C", "low", 60), ("snapshot-D", "high", 173)])
+                self.assertEqual(observed[-2:], [("snapshot-C", "low", 60), ("snapshot-D", "high", 180)])
                 editor_entry = next(entry for entry in session.list_history().entries if entry.title == "Editor snapshot C")
                 self.assertEqual((editor_entry.model, editor_entry.effort, editor_entry.timeout_seconds), ("snapshot-C", "low", 60))
                 session.update_advice_settings(profiles, None,
@@ -2557,7 +2557,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
         from story_writing_agents.writing_outline import (
-            OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineStale, OutlineUnavailable,
+            OutlineBusy, OutlineError, OutlineHelp, OutlinePreset, OutlineSelectionUnavailable, OutlineStale,
+            OutlineUnavailable,
         )
 
         calls = []
@@ -2697,7 +2698,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     attached.replace_reference_selections(active_view.revision, active_view.state_revision, ())
                 source = ExecutionValueSource.LAUNCH_OVERRIDE
                 profile = AgentExecutionProfile(PLOT_ARCHITECT, "codex", source, "gpt-changed", source, "high", source)
-                session.update_advice_settings({PLOT_ARCHITECT: profile}, None, timeout_seconds=173)
+                session.update_advice_settings({PLOT_ARCHITECT: profile}, None, timeout_seconds=180)
             finally:
                 plot_release.set()
                 await asyncio.wait_for(active, timeout=5)
@@ -2731,12 +2732,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertTrue(any(row.section == "experience" and row.satisfied for row in attached.view().assessment))
             self.assertEqual((outline_entry.model, outline_entry.effort), (None, None))
             await attached.reevaluate(attached.view().revision, attached.view().state_revision)
-            self.assertEqual(plot_timeouts, [60, 173])
+            self.assertEqual(plot_timeouts, [60, 180])
             self.assertEqual(plot_profiles, [(None, None), ("gpt-changed", "high")])
             entries = session.list_history(activity="outline_review").entries
             latest = entries[0]
             self.assertEqual((latest.model, latest.effort), ("gpt-changed", "high"))
-            self.assertEqual([entry.timeout_seconds for entry in entries], [173, 60])
+            self.assertEqual([entry.timeout_seconds for entry in entries], [180, 60])
             session.update_advice_settings(None, None, timeout_seconds=173)
             self.assertEqual(attached.view().original, unsaved)
             previous = attached.view()
@@ -3437,8 +3438,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 for change in (change_plot_and_restore, withdraw_availability, require_settings_recheck):
                     session.update_advice_settings(profiles, languages, availability={})
                     view = set_auth_change(change)
-                    with self.assertRaises(OutlineUnavailable):
+                    selection_blocked = change is withdraw_availability
+                    expected_failure = OutlineSelectionUnavailable if selection_blocked else OutlineUnavailable
+                    with self.assertRaises(expected_failure) as refused:
                         await attachment.reevaluate(view.revision, view.state_revision)
+                    self.assertIs(type(refused.exception), expected_failure)
+                    if selection_blocked:
+                        self.assertIsNone(refused.exception.choice)
                     auth.assert_awaited_once()
                     plot.assert_awaited_once()
                     self.assertEqual(attachment.view().text, view.text)

@@ -513,6 +513,9 @@ def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str
         return "응답 시간 초과"
     if event.kind == "instructions" and event.content.get("inherited") is True:
         return "상속된 역할 지침"
+    if (event.kind == "thread_configuration" and event.content.get("source") == "session/update"
+            and event.content.get("model_provider") == "antigravity"):
+        return "전송 후 관찰한 ACP 설정"
     if event.kind == "thread_configuration" and event.content.get("inherited") is True:
         return "상속된 보고된 설정"
     return EVENT_LABELS[event.kind]
@@ -590,10 +593,26 @@ def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
         source = content.get("source")
         if event.kind == "thread_configuration" and (
             source in ("thread/start", "thread/settings/updated")
-            or (source in ("session/new", "session/set_config_option") and content.get("model_provider") == "antigravity")
+            or (source in ("session/new", "session/set_config_option", "session/update")
+                and content.get("model_provider") == "antigravity")
         ):
             provenance = source + (", 상속됨" if content.get("inherited") is True else "")
+            if source == "session/update":
+                provenance += ", 전송 후 관찰"
             for key in reported:
+                if key == "effort" and source == "session/update":
+                    selector = content.get("effort_selector")
+                    if selector == "absent":
+                        reported[key] = f"추론 수준 선택 항목 없음 ({provenance})"
+                        continue
+                    if selector == "unknown":
+                        reported[key] = f"미확인 ({provenance})"
+                        continue
+                redacted = content.get("redacted_fields")
+                if (source == "session/update" and type(redacted) is list
+                        and key in redacted):
+                    reported[key] = f"미확인(값 표시 제한, {provenance})"
+                    continue
                 value = content.get(key)
                 if type(value) is str and value:
                     reported[key] = f"{_literal(value)} ({provenance})"

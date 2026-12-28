@@ -21,6 +21,19 @@ class AdvisoryProviderUnavailable(RuntimeError):
     """The selected provider cannot admit the current operation."""
 
 
+class AdvisoryProviderSelectionUnavailable(AdvisoryProviderUnavailable):
+    """The current provider session cannot admit one explicit selection."""
+
+    def __init__(self, *, choice: str) -> None:
+        if choice not in ("model", "effort"):
+            raise ValueError("selection must identify the model or effort")
+        self.choice = choice
+        super().__init__(
+            "현재 공급자 세션에서 선택한 모델 또는 추론 수준을 사용할 수 없습니다. "
+            "설정에서 확인하거나 변경한 뒤 직접 다시 요청하세요."
+        )
+
+
 class AdvisoryProviderAuthenticationRequired(AdvisoryProviderUnavailable):
     """The provider requires sign-in before the current prompt was submitted."""
 

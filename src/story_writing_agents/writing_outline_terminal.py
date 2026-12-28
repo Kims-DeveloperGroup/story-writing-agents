@@ -17,7 +17,7 @@ from .interactive_terminal import MenuTheme
 from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
 from .writing_editor_advice_panel import AdviceBounds, AdvicePanel, paint_advice_panel
 from .writing_editor_advice_view import InlineAdvice
-from .writing_outline import OutlineError, OutlineGuidance, OutlineHelp, OutlinePreset, OutlineView
+from .writing_outline import OutlineError, OutlineGuidance, OutlineHelp, OutlinePreset, OutlineSelectionUnavailable, OutlineView
 from .writing_history_presentation import plot_response_payload, warning_text
 from .writing_ui_text import display_notice, progress_label, status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
@@ -1386,11 +1386,16 @@ class OutlineTerminalSession:
         self.interrupting = False
         job.progress.close()
         failed = False
+        selection_failed = False
         try:
             job.future.result()
         except (CancelledError, asyncio.CancelledError):
             self.notice = "플롯 요청 중단. 편집 내용을 유지했습니다."
             failed = True
+        except OutlineSelectionUnavailable as error:
+            self.notice = display_notice(str(error))
+            failed = True
+            selection_failed = True
         except (ValueError, OSError, RuntimeError) as error:
             self.notice = display_notice(str(error))
             failed = True
@@ -1428,7 +1433,7 @@ class OutlineTerminalSession:
         elif self._guide_viewport is None or self.scroll.get("guide", 0) >= self._guide_viewport[1]:
             self.scroll["guide"] = 1_000_000
         queued, self._queued_review = self._queued_review, None
-        if queued is not None and not self.help.closed:
+        if queued is not None and not selection_failed and not self.help.closed:
             attempt, execution_context = queued
             view = self.help.view()
             if view.evaluation_attempt == attempt and not view.work_paused:

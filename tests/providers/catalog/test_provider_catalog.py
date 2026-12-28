@@ -192,7 +192,7 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
             tuple(field.name for field in fields(ProviderCatalogDiscovery)),
             (
                 "provider", "state", "catalog", "executable_identity", "executable_digest",
-                "authorization_generation", "executable_stamp", "effort_model",
+                "authorization_generation", "executable_stamp", "effort_model", "effort_options_complete",
             ),
         )
 
@@ -211,6 +211,7 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
             catalog,
         )
         self.assertTrue(discovery.ready)
+        self.assertFalse(discovery.effort_options_complete)
         self.assertIs(catalog.model_for("gpt-opaque@2026"), model)
         self.assertIsNone(catalog.model_for("GPT-OPAQUE@2026"))
         self.assertIsNone(catalog.model_for(None))

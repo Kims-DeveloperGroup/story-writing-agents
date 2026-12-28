@@ -30,6 +30,7 @@ from ._plot import (
     OutlinePhase,
     OutlineProvider,
     OutlineRequest,
+    OutlineSelectionUnavailable,
     OutlineStale,
     OutlineUnavailable,
 )
@@ -80,6 +81,7 @@ __all__ = [
     "OutlinePresetSuggestion",
     "OutlineProvider",
     "OutlineRequest",
+    "OutlineSelectionUnavailable",
     "OutlineStale",
     "OutlineStructure",
     "OutlineTarget",

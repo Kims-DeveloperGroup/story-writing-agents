@@ -60,12 +60,16 @@ class AntigravityAcpConfiguration:
     catalog: ProviderCatalog
     effort_model: str | None
     authorization_generation: str
+    effort_options_complete: bool = False
 
 
 class _AcpClient:
     """Own the ACP v1 stream and the single session admitted for a review."""
 
-    def __init__(self, process: asyncio.subprocess.Process, *, review_response_budget: bool = False) -> None:
+    def __init__(
+        self, process: asyncio.subprocess.Process, *, review_response_budget: bool = False,
+        observer: ExchangeObserver | None = None, call_id: str | None = None,
+    ) -> None:
         if process.stdin is None or process.stdout is None:
             raise RuntimeError("AGY ACP process has no stdio")
         self._input, self._output = process.stdin, process.stdout
@@ -75,7 +79,9 @@ class _AcpClient:
         self._review_response_budget = review_response_budget
         self.session_id: str | None = None
         self._profile: dict[str, str] = {}
+        self._last_reported_profile: dict[str, str] = {}
         self._configuration_source: str | None = None
+        self._observer, self._call_id = observer, call_id
 
     @property
     def configuration_source(self) -> str | None:
@@ -147,7 +153,11 @@ class _AcpClient:
             raise AntigravityAcpError("protocol", "AGY sent a malformed ACP update")
         if kind == "config_option_update":
             if witness is not None:
-                self._require_profile(update)
+                profile = self._reported_profile(update)
+                if profile != self._last_reported_profile:
+                    self._observe_configuration(profile)
+                    self._last_reported_profile = profile
+                self._require_profile(profile)
             return
         if kind == "current_mode_update":
             if witness is not None and update.get("currentModeId") != "plan":
@@ -194,28 +204,37 @@ class _AcpClient:
                 if effort is not None and candidate != effort:
                     raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
                 model, suffix = suffix_model, candidate
-        options = await self._select(4, options, "model", model)
+        options = await self._select(4, options, "model", model, choice="model")
         thought_level = _thought_level_option(options)
         if thought_level is None:
             if effort is not None or suffix is not None:
+                if _confirmed_session_selectors(options, "model", selected_model=model):
+                    raise AntigravityAcpError("effort_unavailable", "AGY does not offer the requested thought_level")
                 raise AntigravityAcpError("configuration", "AGY does not offer the requested thought_level")
             self._profile = {"mode": "plan", "model": model}
-            self._require_profile(options)
+            reported = self._reported_profile(options)
+            self._require_profile(reported)
+            self._last_reported_profile = reported
             return model, None
         if effort is None:
             effort = suffix if suffix is not None else thought_level[1]
         if suffix is not None and suffix != effort:
             raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
-        options = await self._select(5, options, "thought_level", effort)
+        options = await self._select(5, options, "thought_level", effort, choice="effort", selected_model=model)
         self._profile = {"mode": "plan", "model": model, "thought_level": effort}
-        self._require_profile(options)
+        reported = self._reported_profile(options)
+        self._require_profile(reported)
+        self._last_reported_profile = reported
         return model, effort
 
     async def _select(
-        self, request_id: int, options: dict[str, object], key: str, value: str,
+        self, request_id: int, options: dict[str, object], key: str, value: str, *,
+        choice: str | None = None, selected_model: str | None = None,
     ) -> dict[str, object]:
         option = _option(options, key)
         if value not in _choice_values(option):
+            if choice is not None and _confirmed_session_selectors(options, key, selected_model=selected_model):
+                raise AntigravityAcpError(f"{choice}_unavailable", f"AGY does not offer the requested {key}")
             raise AntigravityAcpError("configuration", f"AGY does not offer the requested {key}")
         if option.get("currentValue") != value:
             options = await self.request(request_id, "session/set_config_option", {
@@ -226,11 +245,58 @@ class _AcpClient:
             raise AntigravityAcpError("configuration", f"AGY did not confirm the requested {key}")
         return options
 
-    def _require_profile(self, options: dict[str, object]) -> None:
-        _thought_level_option(options)
+    def _reported_profile(self, options: dict[str, object]) -> dict[str, str]:
+        thought_level = _thought_level_option(options)
+        profile = {}
+        for key in ("mode", "model"):
+            option = _option(options, key)
+            _require_valid_session_selector(option, key)
+            profile[key] = option["currentValue"]
+        if thought_level is not None:
+            profile["thought_level"] = thought_level[1]
+            profile["effort_selector"] = "present"
+        else:
+            profile["effort_selector"] = (
+                "absent" if _confirmed_session_selectors(options, "model", selected_model=profile["model"])
+                else "unknown"
+            )
+        return profile
+
+    def _require_profile(self, reported: dict[str, str]) -> None:
         for key, expected in self._profile.items():
-            if _option(options, key).get("currentValue") != expected:
+            if reported.get(key) != expected:
                 raise AntigravityAcpError("configuration", f"AGY changed the confirmed {key}")
+
+    def _observe_configuration(self, profile: dict[str, str]) -> None:
+        if self._observer is None or self.session_id is None or self._call_id is None:
+            return
+        content: dict[str, object] = {
+            "source": "session/update", "session_update": "config_option_update",
+            "session_id": self.session_id, "thread_id": self.session_id, "prompt_rpc_id": _PROMPT_ID,
+            "call_id": self._call_id, "provider": "antigravity", "model_provider": "antigravity",
+            "effort_selector": profile["effort_selector"],
+        }
+        redacted = []
+        for key, name, limit in (("mode", "mode", 48), ("model", "model", 160),
+                                 ("thought_level", "effort", 48)):
+            if key not in profile:
+                continue
+            value = profile[key]
+            try:
+                if key == "thought_level":
+                    ProviderEffort(value, value)
+                else:
+                    ProviderModel(value, value, None, None, ())
+            except (TypeError, ValueError, UnicodeEncodeError):
+                redacted.append(name)
+                continue
+            if 0 < len(value) <= limit and value.isprintable() and not any(char.isspace() for char in value):
+                content[name] = value
+            else:
+                redacted.append(name)
+        if redacted:
+            content["redacted_fields"] = redacted
+        observe_exchange(self._observer, "thread_configuration", content)
 
 
 def _option(response: dict[str, object], key: str) -> dict[str, object]:
@@ -287,6 +353,103 @@ def _catalog_choices(option: dict[str, object], maximum: int) -> tuple[tuple[str
     if len({identity for identity, _ in choices}) != len(choices):
         raise AntigravityAcpError("configuration", "AGY returned ambiguous option identities")
     return tuple(choices)
+
+
+def _require_valid_session_selector(
+    option: dict[str, object], selector: str, *, qualify_negative: bool = False,
+) -> None:
+    """Validate the reported current value and the selector that contains it."""
+    if "type" in option and option["type"] != "select":
+        raise AntigravityAcpError("configuration", f"AGY returned an invalid {selector} selector")
+    rows = option.get("options")
+    if type(rows) is not list or not rows or any(type(row) is not dict for row in rows):
+        raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} choices")
+    grouped = any("options" in row for row in rows)
+    if grouped:
+        if any(type(row.get("options")) is not list or "value" in row for row in rows):
+            raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} groups")
+        leaves = [leaf for row in rows for leaf in row["options"]]
+    else:
+        leaves = rows
+    if not leaves or any(type(leaf) is not dict or "value" not in leaf or "options" in leaf for leaf in leaves):
+        raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} choices")
+    maximum = CATALOG_MAX_EFFORTS_PER_MODEL if selector == "thought_level" else CATALOG_MAX_MODELS
+    choices = _catalog_choices(option, maximum)
+    if qualify_negative:
+        try:
+            for identity, label in choices:
+                if selector == "thought_level":
+                    ProviderEffort(identity, label)
+                else:
+                    ProviderModel(identity, label, None, None, ())
+        except (TypeError, ValueError, UnicodeEncodeError):
+            raise AntigravityAcpError("configuration", f"AGY returned invalid {selector} choices") from None
+    if type(option.get("currentValue")) is not str or option["currentValue"] not in {
+        identity for identity, _ in choices
+    }:
+        raise AntigravityAcpError("configuration", f"AGY did not confirm a current {selector}")
+
+
+def _confirmed_session_selectors(
+    response: dict[str, object], key: str, *, selected_model: str | None = None,
+) -> bool:
+    """Qualify absence only within complete, unambiguous session selectors."""
+    options = response.get("configOptions")
+    if _indicates_partial(response) or type(options) is not list or len(options) > CATALOG_MAX_MODELS or any(
+        type(option) is not dict or type(option.get("id")) is not str or not option["id"] for option in options
+    ):
+        return False
+    identities = [option["id"] for option in options]
+    if len(set(identities)) != len(identities):
+        return False
+    # ACP permits arbitrary IDs. A nonliteral reasoning selector means the
+    # literal thought_level binding cannot prove the effort list is complete.
+    if (selected_model is not None or key == "thought_level") and any(
+        option.get("category") == "thought_level" and option["id"] != "thought_level"
+        for option in options
+    ):
+        return False
+    try:
+        if _option(response, "mode").get("currentValue") != "plan":
+            return False
+        if selected_model is not None and _option(response, "model").get("currentValue") != selected_model:
+            return False
+        if key not in identities:
+            return False
+        for selector in identities:
+            option = _option(response, selector)
+            if _indicates_partial(option):
+                return False
+            rows = option.get("options")
+            maximum = CATALOG_MAX_EFFORTS_PER_MODEL if selector == "thought_level" else CATALOG_MAX_MODELS
+            if type(rows) is list and (
+                len(rows) > maximum * 4 or any(
+                    _indicates_partial(row) for row in rows if type(row) is dict and "options" in row
+                )
+            ):
+                return False
+            _require_valid_session_selector(option, selector, qualify_negative=True)
+        return True
+    except (AntigravityAcpError, TypeError, ValueError, UnicodeEncodeError):
+        return False
+
+
+def _indicates_partial(value: dict[str, object]) -> bool:
+    """Treat explicit incomplete-page markers as insufficient negative evidence."""
+    metadata = value.get("_meta")
+    if metadata is not None and type(metadata) is not dict:
+        return True
+    for fields in (value, metadata or {}):
+        flags = ("partial", "isPartial", "hasMore", "has_more", "complete", "isComplete")
+        if any(key in fields and type(fields[key]) is not bool for key in flags):
+            return True
+        if any(fields.get(key) is True for key in ("partial", "isPartial", "hasMore", "has_more")):
+            return True
+        if any(fields.get(key) is False for key in ("complete", "isComplete")):
+            return True
+        if any(fields.get(key) not in (None, "") for key in ("nextCursor", "next_cursor", "nextPageToken")):
+            return True
+    return False
 
 
 def _thought_level_option(
@@ -449,6 +612,7 @@ async def inspect_antigravity_configuration(
                 efforts: tuple[ProviderEffort, ...] = ()
                 default_effort: str | None = None
                 effort_model: str | None = None
+                effort_options_complete = False
                 if selected_model is not None and selected_model in {identity for identity, _ in models}:
                     options = await client._select(4, options, "model", selected_model)
                     if (_option(options, "mode").get("currentValue") != "plan"
@@ -458,6 +622,10 @@ async def inspect_antigravity_configuration(
                     if thought_level is not None:
                         efforts, default_effort = thought_level
                     effort_model = selected_model
+                    effort_options_complete = _confirmed_session_selectors(
+                        options, "thought_level" if thought_level is not None else "model",
+                        selected_model=selected_model,
+                    )
                 catalog = ProviderCatalog("antigravity", tuple(
                     ProviderModel(identity, label, None,
                                   default_effort if identity == effort_model else None,
@@ -476,7 +644,7 @@ async def inspect_antigravity_configuration(
         generation = generations[0] if generations else None
         if generation is None:
             raise AntigravityAcpError("configuration", "AGY login scope is unavailable")
-        return AntigravityAcpConfiguration(catalog, effort_model, generation)
+        return AntigravityAcpConfiguration(catalog, effort_model, generation, effort_options_complete)
 
 
 async def run_antigravity_acp_advice(
@@ -557,7 +725,10 @@ async def run_acp_turn(
                         stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
                     )
                     try:
-                        client = _AcpClient(process, review_response_budget=whole_review or review_response_budget)
+                        client = _AcpClient(
+                            process, review_response_budget=whole_review or review_response_budget,
+                            observer=observer, call_id=invocation.call_id,
+                        )
                         model, effort = await client.configure(launch.cwd, model, effort)
                         assert client.session_id is not None
                         stage = "prepare"
