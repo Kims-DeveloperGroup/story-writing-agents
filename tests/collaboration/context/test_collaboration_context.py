@@ -2654,10 +2654,21 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         todo = next(item for item in view.todos if item.scope == "overall")
         other = next(item for item in view.todos if item.scope == "experience")
         proposed_line = "Notice who opens the bakery."
-        responses.append(guide(proposal={"operation": "append", "section": "intent", "detail": None,
-                                         "replacement": proposed_line, "reason": "Ground the purpose in a person."}))
+        idea_text = "Observe the shopkeeper's changing relationship with the street."
+        responses.append(guide(
+            proposal={"operation": "append", "section": "intent", "detail": None,
+                      "replacement": proposed_line, "reason": "Ground the purpose in a person."},
+            context_updates={
+                "intent": None, "existing_ideas": {}, "next_direction": None,
+                "ideas": [{"idea_id": None, "text": idea_text, "status": "pending",
+                           "reason": "Connect the observation and reflection.", "author_evidence": None}],
+                "open_questions": ["What does the shopkeeper notice?"],
+            },
+        ))
         view = await helper.start_todo(view.revision, view.state_revision, todo.id)
         proposal_id = view.proposed_edit.id
+        context_before_review = view.working_context
+        self.assertEqual(tuple(idea.text for idea in context_before_review.ideas), (idea_text,))
 
         def scoped(request, expected, *, covered, relation_complete=None, resolution=False, omit=False):
             self.assertEqual(request.phase, "guide")
@@ -2695,6 +2706,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = helper.apply_edit(view.revision, proposal_id, state_revision=view.state_revision, item_review=True)
         view = await helper.review_items(view.revision, view.state_revision, mode="current", proposal_id=proposal_id)
         self.assertEqual(view.text.count(proposed_line), 1)
+        self.assertEqual(view.working_context, context_before_review)
+        first_result = view.review.item_review_results[-1].id
+        self.assertTrue(view.item_review_source_current()[(first_result, "intent")])
         self.assertFalse(next(item for item in view.todos if item.id == todo.id).resolved)
         responses.append(guide())
         view = await helper.start_todo(view.revision, view.state_revision, other.id)
@@ -2717,6 +2731,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         edited = edited.replace(quotes["reflection"], quotes["reflection"] + " Listening uncovers a connection.")
         view = helper.edit(view.revision, edited, state_revision=view.state_revision)
         self.assertEqual(len(calls), calls_before_edit)
+        self.assertFalse(view.item_review_source_current()[(first_result, "intent")])
 
         async def partial(request):
             # A completion claim needs a valid assessment for every applicable scope.

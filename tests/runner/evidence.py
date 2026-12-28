@@ -11,8 +11,8 @@ import stat
 import sys
 from pathlib import Path
 from typing import Callable, Iterable, Sequence, TextIO
-from tests.local_ci_state import LocalCIError, snapshot
 from .contracts import RunnerError
+from .source_snapshot import SourceSnapshotError, snapshot
 
 
 def manifest(ids: Sequence[str]) -> dict[str, object]:
@@ -39,7 +39,7 @@ def validate_collection_provenance(value, *, require_fresh=False):
 def source_snapshot() -> dict[str, object]:
     try:
         return snapshot(Path(__file__).resolve().parents[2])
-    except LocalCIError as error:
+    except SourceSnapshotError as error:
         raise RunnerError(f"cannot capture test source: {error}") from error
 
 

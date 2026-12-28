@@ -27,6 +27,7 @@ private struct AuthorFixture {
     var theme = ""
     var rawOverride: String?
     var currentTodo: String?
+    var completedTodo: String?
     var paused = false
 
     func document() -> (buffer: String, nodes: [[String: Any]]) {
@@ -86,8 +87,8 @@ private struct AuthorFixture {
         return [("fixture-active", goal, "첫 인물의 목표 정리", related),
                 ("fixture-idle", "ending/f:destination", "결말 보완", ["ending/f:destination"])].map { id, scope, task, targets in
             ["id": id, "scope": scope, "task": task, "related_sections": targets,
-             "status": "open", "importance": "required", "reason": "작업 근거를 확인합니다.",
-             "evidence": [], "actions": ["start", "complete", "defer", "exclude"]]
+             "status": id == completedTodo ? "completed" : "open", "importance": "required", "reason": "작업 근거를 확인합니다.",
+             "evidence": [], "actions": id == completedTodo ? ["reopen"] : ["start", "complete", "defer", "exclude"]]
         }
     }
 
@@ -143,6 +144,23 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var preview = false
     var tick = 0
     var keys: [String: Int] = [:]
+    var visitedAuthorTodos: Set<String> = []
+    var firstAuthorTurns: [String] = []
+    var authorPlotRequests: [[String: Any]] = []
+    var authorReviewChanged: [String] = []
+    var staleAuthorReviewScopes: Set<String> = []
+    var authorScopeEditRevisions: [String: Int] = [:]
+    var authorReviewSourceRevisions: [String: Int] = [:]
+    var authorReviewResults: [[String: Any]] = []
+    var pendingAuthorReview: (result: [String: Any], scopes: [String], complete: String?, sourceRevision: Int)?
+    var authorProposalStatus = "pending"
+    var workSelectionFixture: Bool { scenario == "outline-work-selection" }
+    var authorProposalID: String { "fixture-author-proposal" }
+    var authorPastProposalID: String { "fixture-author-earlier" }
+    var authorProposalScope: String { AuthorFixture.lead + "/f:goal" }
+    func authorScopeContains(_ parent: String, _ key: String) -> Bool {
+        key == parent || key.hasPrefix(parent + "/") || (parent.hasSuffix(":") && key.hasPrefix(parent))
+    }
     let legacyOutline = "# Global outline\n\n## Premise\nA lighthouse keeper finds a ledger with missing entries.\n\n## Characters\nMara, the keeper, wants to protect her brother.\n\n## Plot\nA storm approaches the harbour. Mara must decide who to trust."
     var sectionFixture: Bool { scenario.hasPrefix("outline-sections") }
     var sectionCount: Int {
@@ -385,7 +403,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
     func state() -> [String: Any] {
         let startsCurrent = sectionFixture || author != nil || checkingDialogueOrder || ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
-        let requestCount = keys["outline.guide", default: 0] + keys["outline.reevaluate", default: 0] + keys["outline.start-todo", default: 0]
+        let requestCount = ["guide", "reevaluate", "start-todo", "discuss", "reject-edit", "review-items", "apply-edit"]
+            .reduce(0) { $0 + keys["outline." + $1, default: 0] }
         let requestID = checkingDialogueOrder || author != nil ? "plot-fixture-request-\(requestCount)" : "plot-fixture-request"
         let finished = phase != "pending" || (startsCurrent && pending == nil)
         let evaluating = !finished && (pending == "reevaluate" || (pending == "guide" && scenario != "outline-work-selection"))
@@ -426,6 +445,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         if let author, var state = snapshot["outline"] as? [String: Any] {
             let document = author.document()
             let known = document.nodes.filter { $0["kind"] as? String != "unclassified" }
+            let byKey = Dictionary(uniqueKeysWithValues: known.map { ($0["key"] as! String, $0) })
+            func scopeLabel(_ node: [String: Any]) -> String {
+                let label = node["label"] as! String
+                guard workSelectionFixture, let parent = node["parent"] as? String, let ancestor = byKey[parent]
+                else { return label }
+                return scopeLabel(ancestor) + " › " + label
+            }
             state["draft_sha256"] = SHA256.hash(data: Data(document.buffer.utf8)).map { String(format: "%02x", $0) }.joined()
             state["structured"] = true
             state["sections"] = known.compactMap { node -> [String: Any]? in
@@ -434,8 +460,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             state["section_states"] = known.map { node -> [String: Any] in
                 let key = node["key"] as! String
-                return ["section": key, "parent": node["parent"]!, "label": node["label"]!,
-                        "status": "required_met", "review_state": "current", "need": node["need"]!,
+                let freshness = staleAuthorReviewScopes.contains(key) ? "stale" : "current"
+                return ["section": key, "parent": node["parent"]!, "label": scopeLabel(node),
+                        "status": "required_met", "review_state": freshness, "need": node["need"]!,
                         "required": node["required"]!, "content_status": node["has_content"] as? Bool == true ? "present" : "missing",
                         "counts": ["required_remaining": 0, "improvement_remaining": 0, "deferred_remaining": 0],
                         "related_todo_ids": author.todos.compactMap { todo in
@@ -446,13 +473,49 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             state["current_todo_id"] = (author.currentTodo as Any?) ?? NSNull()
             state["current_section"] = author.todos.first { $0["id"] as? String == author.currentTodo }?["scope"] ?? NSNull()
             state["recommended_todo_id"] = "fixture-active"
-            state["required_remaining"] = author.todos.count
+            state["required_remaining"] = author.todos.filter { $0["status"] as? String == "open" }.count
             state["work_paused"] = author.paused
             state["feedback_pending"] = false
             state["feedback"] = NSNull()
             state["pending_feedback"] = []
             state["proposal_history"] = []
             state["history_refs"] = []
+            if workSelectionFixture {
+                func edit(_ id: String, _ original: String, _ replacement: String) -> [String: Any] {
+                    ["id": id, "section": authorProposalScope, "basis_revision": revision,
+                     "basis_sha256": state["draft_sha256"]!, "message": "인물의 목표를 검토합니다.",
+                     "original": original, "replacement": replacement]
+                }
+                let current = edit(authorProposalID, "기록을 지킨다.", "등대에서 장부를 지킨다.")
+                let previous = edit(authorPastProposalID, "첫 목표 문안.", "이전 목표 문안.")
+                func record(_ edit: [String: Any], _ status: String) -> [String: Any] {
+                    ["edit": edit, "status": status, "historical": false, "work_key": "todo:fixture-active",
+                     "reason": NSNull(), "history_record_id": NSNull()]
+                }
+                if visitedAuthorTodos.contains("fixture-active") {
+                    state["proposal_history"] = [record(previous, "superseded"), record(current, authorProposalStatus)]
+                    if author.currentTodo == "fixture-active" && authorProposalStatus == "pending" {
+                        state["proposed_edit"] = current
+                    }
+                }
+                let related = author.todos.first { $0["id"] as? String == author.currentTodo }?["related_sections"] as? [String] ?? []
+                state["item_review"] = ["changed": authorReviewChanged,
+                                        "current": related.contains(where: authorReviewChanged.contains) ? related : [],
+                                        "current_todo_id": (author.currentTodo as Any?) ?? NSNull(),
+                                        "results": authorReviewResults.map { record -> [String: Any] in
+                    var result = record
+                    let sourceRevision = authorReviewSourceRevisions[record["id"] as! String]!
+                    result["items"] = (record["items"] as! [[String: Any]]).map { finding -> [String: Any] in
+                        var item = finding
+                        let scope = item["scope"] as! String
+                        item["source_current"] = item["coverage"] as? String == "complete" ?
+                            !authorScopeEditRevisions.contains { authorScopeContains(scope, $0.key) && $0.value > sourceRevision } as Any :
+                            NSNull()
+                        return item
+                    }
+                    return result
+                }]
+            }
             snapshot["outline"] = state
             let notice: [String: Any] = ["area": "checkpoint", "code": "unavailable",
                                          "message": AuthorFixture.checkpointError, "retryable": true]
@@ -493,7 +556,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         ["buffer": author?.document().buffer ?? "", "original": authorStartBuffer ?? "",
          "checkpoint": authorCheckpointBuffer ?? "", "checkpoint_failed": authorCheckpointFailed,
          "revision": revision, "state_revision": stateRevision, "requests": authorRequests, "counts": keys,
-         "current_todo_id": (author?.currentTodo as Any?) ?? NSNull(), "held_view": heldAuthorView != nil]
+         "current_todo_id": (author?.currentTodo as Any?) ?? NSNull(), "held_view": heldAuthorView != nil,
+         "first_turns": firstAuthorTurns, "plot_requests": authorPlotRequests,
+         "stale_review_scopes": staleAuthorReviewScopes.sorted()]
     }
     func fixtureCommand(_ data: [String:Any]) {
         guard let command = data["command"] as? String, let serial = data["serial"] as? Int else { return }
@@ -546,11 +611,24 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             failNextAuthorCheckpoint = true
             done()
         case "author-settle" where author != nil:
+            if pending == "start-todo", let todo = author?.currentTodo { visitedAuthorTodos.insert(todo) }
+            if let review = pendingAuthorReview {
+                authorReviewResults.append(review.result)
+                authorReviewSourceRevisions[review.result["id"] as! String] = review.sourceRevision
+                authorReviewChanged.removeAll { review.scopes.contains($0) }
+                staleAuthorReviewScopes = staleAuthorReviewScopes.filter { affected in
+                    !review.scopes.contains { authorScopeContains($0, affected) }
+                }
+                if let completed = review.complete {
+                    author?.completedTodo = completed
+                    author?.currentTodo = nil
+                }
+                pendingAuthorReview = nil
+            }
             phase = "complete"
             stateRevision += 1
             done()
-        case "author-switch-work" where scenario == "outline-work-selection":
-            author?.currentTodo = "fixture-idle"
+        case "author-fail-turn" where workSelectionFixture:
             phase = "failed"
             stateRevision += 1
             done()
@@ -586,6 +664,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 authorCheckpointFailed = failNextAuthorCheckpoint
                 failNextAuthorCheckpoint = false
                 if !authorCheckpointFailed { authorCheckpointBuffer = fixture.document().buffer }
+                if workSelectionFixture, let change = arguments["change"] as? [String: Any],
+                   let scope = change["key"] as? String {
+                    staleAuthorReviewScopes.insert(scope)
+                    authorScopeEditRevisions[scope] = revision
+                    if !authorReviewChanged.contains(where: { authorScopeContains($0, scope) }) {
+                        authorReviewChanged.append(scope)
+                    }
+                }
             }
         }
         return reason
@@ -640,6 +726,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             switch args["operation"] as? String {
             case "start":
                 if scenario == "outline-sections-recovery" { recovering = true }
+                if workSelectionFixture, (args["arguments"] as? [String: Any])?["item_review"] as? Bool != true {
+                    print("missing WebKit item review opt-in"); exit(2)
+                }
                 reply["result"] = state()
             case "preview": preview = true; reply["result"] = state()
             case "document":
@@ -673,8 +762,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 }
                 author?.currentTodo = todo
                 author?.paused = false
-                phase = "pending"
-                pending = "start-todo"
+                if visitedAuthorTodos.contains(todo) {
+                    phase = "complete"
+                    pending = nil
+                } else {
+                    firstAuthorTurns.append(todo)
+                    phase = "pending"
+                    pending = "start-todo"
+                }
                 stateRevision += 1
                 reply["result"] = state()
             case let operation? where author != nil && ["finish-work", "resume-work"].contains(operation):
@@ -706,23 +801,42 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 revision += 1
                 stateRevision += 1
                 reply["result"] = state()
-            case "preview-edit" where sectionFixture:
-                reply["result"] = ["buffer":(draftBuffer ?? outline) + "\nSuggested alternative.", "revision":revision,
-                                   "state_revision":stateRevision, "proposal_id":"fixture-proposal"]
             case "resolve-recovery" where sectionFixture:
                 recovering = false
                 preview = true
                 reply["result"] = state()
             case "close" where sectionFixture:
                 reply["result"] = ["closed":true]
-            case "guide" where scenario == "outline-work-selection":
+            case let operation? where workSelectionFixture && ["guide", "discuss", "reject-edit", "review-items"].contains(operation):
                 let arguments = args["arguments"] as? [String: Any] ?? [:]
-                guard arguments["focus"] as? String == "ending/f:destination",
-                      author?.currentTodo == "fixture-active" else {
-                    print("Guide did not send the inspected scope alongside the active work"); exit(2)
+                authorPlotRequests.append(["operation": operation, "arguments": arguments])
+                if operation == "review-items" {
+                    let current = author?.todos.first { $0["id"] as? String == author?.currentTodo }
+                    let related = current?["related_sections"] as? [String] ?? []
+                    let choosingCurrent = arguments["mode"] as? String == "current"
+                    let scopes = choosingCurrent ? related : authorReviewChanged
+                    guard !scopes.isEmpty else { print("empty fixture item review"); exit(2) }
+                    if choosingCurrent {
+                        // An affected record group can remain pending after its individual fields are reviewed.
+                        let broader = AuthorFixture.group
+                        authorReviewChanged.removeAll { authorScopeContains(broader, $0) }
+                        authorReviewChanged.insert(broader, at: 0)
+                        staleAuthorReviewScopes.insert(broader)
+                    }
+                    let items = scopes.map { ["scope": $0, "coverage": "complete", "summary": "개선 방향 · 대목 확인 " + $0] }
+                    let result: [String: Any] = [
+                        "id": "fixture-review-\(authorReviewResults.count + 1)", "message": "항목 검토 결과",
+                        "items": items, "current": related, "current_todo_id": (author?.currentTodo as Any?) ?? NSNull(),
+                        "relationship": related.count > 1 ? ["coverage": "complete", "summary": "목표와 결말의 관계 확인"] as Any : NSNull()
+                    ]
+                    let complete = !related.isEmpty && related.allSatisfy(scopes.contains) ? author?.currentTodo : nil
+                    pendingAuthorReview = (result, scopes, complete, revision)
+                } else if operation == "reject-edit" {
+                    authorProposalStatus = "rejected"
                 }
                 phase = "pending"
-                pending = "guide"
+                pending = operation == "reject-edit" ? "follow-up" : operation
+                stateRevision += 1
                 reply["result"] = state()
             case "reevaluate", "guide", "propose":
                 if checkingDialogueOrder || author != nil { phase = "pending"; tick = 0; dialogueAccepted = false }
@@ -845,6 +959,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         const field = key => find('data-outline-field-key', key);
         const todo = id => find('data-outline-todo-id', id);
         const editor = q('#outline-structured-editor'), scroll = q('#outline-structured-scroll');
+        const composerReady = () => !q('#outline-reply').disabled && !q('#outline-reply').readOnly;
         const raw = q('#outline-draft'), banner = q('#outline-scope-banner');
         const related = q('#outline-related-toggle'), relatedTargets = q('#outline-related-targets');
         const group = 'characters/r:character:', lead = group + '가 › 나', other = group + '다~1~0라';
@@ -882,7 +997,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await until(() => q('#outline-help').open && !action('close').disabled, 'open Outline Help');
         }
         async function pane(name) {
-            const target = q(`#outline-${name === 'draft' ? 'document' : name}-panel`);
+            const panel = {draft: 'document', guide: 'plot', todo: 'todo'}[name];
+            const target = q(`#outline-${panel}-panel`);
             if (!visible(target) && visible(tab(name))) click(tab(name));
             await until(() => visible(target), `${name} pane`);
         }
@@ -1075,28 +1191,185 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             document.documentElement.dataset.theme === expectedTheme, 'Unexpected fixture viewport or theme');
         if (scenario === 'outline-structured-small') return await tinyLayout();
         if (scenario === 'outline-work-selection') {
+            await milestone('selection, first-turn failure, retry and return');
             await openHelp();
             await pane('todo');
-            click(todo('fixture-idle'));
-            click(action('start-recommended'));
-            const selected = id => todo(id)?.getAttribute('aria-pressed') === 'true';
             const active = id => todo(id)?.hasAttribute('data-current');
-            await until(() => active('fixture-active') && selected('fixture-active'), 'accepted work selected in both panes');
+            const plot = () => observe().then(snapshot => snapshot.plot_requests);
+            const first = () => observe().then(snapshot => snapshot.first_turns);
+            const reply = q('#outline-reply'), target = q('#outline-opinion-target');
+            const review = q('#outline-item-review');
+            function typeReply(value) {
+                reply.focus();
+                reply.value = value;
+                reply.dispatchEvent(new InputEvent('input', {bubbles: true, data: value, inputType: 'insertText'}));
+            }
+            function keyReply(key, options = {}) {
+                return reply.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...options}));
+            }
+            assert(!(await first()).length && !visible(action('start-recommended')) && !visible(q('[data-outline-todo-action=start]')),
+                'Opening or recommendation started a task or exposed a separate start button');
+            click(todo('fixture-active'));
+            await until(() => active('fixture-active'), 'first click selects current work');
             await command('snapshot', {suffix:'accepted'});
             await command('author-settle');
-            await until(() => !action('guide').disabled, 'ready for a reply');
+            await until(composerReady, 'ready for a reply');
+            assert(action('guide').disabled, 'Empty normal composer should not send');
+            await pane('todo');
             click(todo('fixture-idle'));
-            assert(active('fixture-active') && selected('fixture-idle'), 'Inspecting another task switched the current work');
-            const reply = q('#outline-reply');
-            reply.value = 'Draft the ending destination now.';
-            reply.dispatchEvent(new Event('input', {bubbles:true}));
-            click(action('guide'));
-            await until(() => visible(q('#outline-composer-pending')), 'continuation pending');
+            await until(() => active('fixture-idle'), 'explicitly selected different work');
+            await command('author-fail-turn');
+            await pane('guide');
+            await until(() => visible(action('retry-start-todo')) && active('fixture-idle'), 'failed first turn keeps its selection');
+            click(action('retry-start-todo'));
+            await until(async () => (await first()).length === 3, 'explicit first-turn retry');
+            await command('author-settle');
+            await until(composerReady, 'retry settled');
+            await pane('todo');
             click(todo('fixture-active'));
-            await command('author-switch-work');
-            await until(() => active('fixture-idle') && selected('fixture-active'), 'accepted switch preserves newer inspection');
-            assert(q('#outline-focus').textContent.includes('결말 보완'), 'A failed continuation lost the accepted work');
-            return {checks: ['accepted recommended start', 'inspected scope hint', 'switch failure retains work and newer selection']};
+            await until(() => active('fixture-active') && composerReady(), 'return restores current work');
+            await pane('todo');
+            click(todo('fixture-active'));
+            await pane('guide');
+            assert((await first()).join(',') === 'fixture-active,fixture-idle,fixture-idle', 'Reopened work regenerated a first response');
+            await milestone('inline cards and shared input');
+            const latest = q('#outline-edit-review');
+            const previous = await until(() => {
+                const card = find('data-outline-proposal-id', 'fixture-author-earlier');
+                return visible(latest) && visible(card) && card;
+            }, 'latest and previous cards');
+            assert(q('#outline-edit-before').textContent.includes('기록을 지킨다.') &&
+                q('#outline-edit-after').textContent.includes('등대에서 장부를 지킨다.') &&
+                previous.querySelector('.outline-prior-before')?.textContent.includes('첫 목표 문안.') &&
+                previous.querySelector('.outline-prior-after')?.textContent.includes('이전 목표 문안.') &&
+                !action('preview-edit') && !q('[data-outline-compare]') &&
+                [...previous.querySelectorAll('button')].filter(visible).map(button => button.textContent.trim()).join() === '추가 논의',
+                'Missing inline wording or obsolete past-card actions');
+            typeReply('보내지 않은 일반 메시지');
+            const shortcutHint = q('#outline-reply-shortcuts');
+            await until(() => document.activeElement === reply && visible(shortcutHint) &&
+                shortcutHint.textContent.trim() === 'Enter 줄바꿈' && visible(action('guide')) &&
+                getComputedStyle(action('guide'), '::after').content.includes('⌘+Enter'), 'composer line-break hint and send shortcut badge');
+            click(action('reject-edit'));
+            await until(() => visible(target) && document.activeElement === reply, 'rejection uses the shared composer');
+            assert(!(await plot()).length, 'Opening rejection sent an opinion');
+            typeReply('취소할 거절 사유');
+            keyReply('Escape');
+            await until(() => !visible(target) && reply.value === '보내지 않은 일반 메시지', 'cancel restores general message');
+            assert(!(await plot()).length, 'Cancel sent an opinion');
+
+            click(action('discuss-edit'));
+            await until(() => visible(target), 'discussion uses the shared composer');
+            typeReply('문장을 더 짧게 다듬어 주세요.');
+            assert(keyReply('Enter'), 'Plain Enter default line break was suppressed');
+            keyReply('F5');
+            reply.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, data: '문'}));
+            keyReply('Enter', {metaKey: true, isComposing: true});
+            reply.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: '문'}));
+            keyReply('Enter', {metaKey: true, repeat: true});
+            assert(!(await plot()).length, 'Plain Enter, F5, composition or key repeat sent an opinion');
+            keyReply('Enter', {metaKey: true});
+            const discussion = await until(async () => (await plot())[0], '⌘+Enter confirms the discussion');
+            assert(discussion.operation === 'discuss' && discussion.arguments.proposal_id === 'fixture-author-proposal' &&
+                discussion.arguments.topic === '문장을 더 짧게 다듬어 주세요.', 'Discussion sent the wrong card or free text');
+            await command('author-settle');
+            await until(() => !visible(target) && !action('guide').disabled && reply.value === '보내지 않은 일반 메시지',
+                'submission restores general message');
+
+            click(action('reject-edit'));
+            await until(() => visible(target), 'rejection confirmation');
+            click(action('omit-opinion'));
+            const rejection = await until(async () => (await plot())[1], 'explicit omission sends rejection');
+            assert(rejection.operation === 'reject-edit' && rejection.arguments.proposal_id === 'fixture-author-proposal' &&
+                rejection.arguments.reason == null, 'Omission sent unintended rejection text');
+            await command('author-settle');
+            await until(composerReady, 'rejection settled');
+
+            await milestone('direct edits, review choices and results');
+            await pane('draft');
+            input(goal, '등대에서 장부를 지킨다.');
+            await expect({kind: 'set-field', key: goal, value: '등대에서 장부를 지킨다.'});
+            input(theme, '폭풍에 대비하는 책임');
+            await expect({kind: 'set-field', key: theme, value: '폭풍에 대비하는 책임'});
+            const otherChange = lead + '/f:motivation';
+            input(otherChange, '장부에는 이웃의 약속이 적혀 있다.');
+            await expect({kind: 'set-field', key: otherChange, value: '장부에는 이웃의 약속이 적혀 있다.'});
+            await pane('guide');
+            await until(() => visible(review) && visible(action('review-current-items')) && visible(action('review-changed-items')),
+                'two selectable review scopes above composer');
+            assert(box(review).bottom <= box(reply).top + 1 && (await plot()).length === 2, 'Local edits called Plot or obscured the composer');
+            const reviewDisclosure = q('#outline-item-review-scopes');
+            const reviewHeading = reviewDisclosure.querySelector('summary');
+            const reviewScroll = q('#outline-guide-scroll');
+            const reviewChooserHeight = {closed: reviewScroll.clientHeight};
+            await command('snapshot', {suffix:'review-choices'});
+            click(reviewHeading);
+            const currentScope = q('#outline-item-review-current-scope');
+            const changedScope = q('#outline-item-review-changed-scope');
+            await until(() => reviewDisclosure.open && visible(currentScope) && visible(changedScope), 'expand the two review ranges');
+            assert(currentScope.textContent.includes('가 › 나 › 목표') && currentScope.textContent.includes('다/~라 › 동기') &&
+                currentScope.textContent.includes('도달점') && !currentScope.textContent.includes('핵심 주제') &&
+                !currentScope.textContent.includes('가 › 나 › 동기') &&
+                changedScope.textContent.includes('가 › 나 › 목표') && changedScope.textContent.includes('가 › 나 › 동기') &&
+                !changedScope.textContent.includes('다/~라 › 동기') &&
+                changedScope.textContent.includes('핵심 주제') && !changedScope.textContent.includes('도달점'),
+                'Current-work range and changed-items range are missing their distinct targets');
+            reviewChooserHeight.open = reviewScroll.clientHeight;
+            assert(reviewChooserHeight.closed > 0 && reviewChooserHeight.open > 0, 'Scope chooser hides transcript');
+            await command('snapshot', {suffix:'review-ranges'});
+            click(reviewHeading);
+            await until(() => !reviewDisclosure.open, 'close review ranges');
+            click(action('review-current-items'));
+            const currentReview = await until(async () => (await plot())[2], 'requested current-work review');
+            assert(currentReview.operation === 'review-items' && currentReview.arguments.mode === 'current',
+                'Current-work review requested an unintended mode');
+            await until(() => !visible(action('review-current-items')) && !visible(action('review-changed-items')),
+                'Review cannot be resubmitted while pending');
+            await command('author-settle');
+            const detail = await until(() => {
+                const card = q('[data-outline-item-review-id="fixture-review-1"]');
+                return visible(card) && !active('fixture-active') &&
+                    visible(review) && visible(action('review-changed-items')) && card;
+            }, 'review result retained after completion, other edited item available');
+            assert(!detail.querySelector('details') && detail.textContent.includes('목표와 결말의 관계 확인') &&
+                !(await observe()).current_todo_id && (await first()).length === 3,
+                'The completed work lost its detailed review or advanced to another task automatically');
+            const broaderPending = () => action('review-changed-items').title.split(', ').includes('주요 인물 › 인물');
+            assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표 · 검토 완료'),
+                'The pending parent suppressed the child’s current completed result');
+            await command('snapshot', {suffix:'child-current-parent-pending'});
+            await pane('draft');
+            input(goal, '등대에서 장부를 옮기기로 한다.');
+            await expect({kind: 'set-field', key: goal, value: '등대에서 장부를 옮기기로 한다.'});
+            await pane('guide');
+            await until(() => {
+                const card = q('[data-outline-item-review-id="fixture-review-1"]');
+                return visible(card) && card.textContent.includes('가 › 나 › 목표 · 이전 검토 결과') && visible(review) && broaderPending();
+            }, 'direct child edit makes its result historical while broader scope remains pending');
+            await command('snapshot', {suffix:'child-stale-parent-pending'});
+            click(action('review-changed-items'));
+            const allReview = await until(async () => (await plot())[3], 'requested remaining edited scope');
+            assert(allReview.operation === 'review-items' && allReview.arguments.mode === 'changed', 'Changed-item review requested an unintended mode');
+            await command('author-settle');
+            const summary = await until(() => q('[data-outline-item-review-id="fixture-review-2"] details:not([open])'), 'no-current-work collapsed summary');
+            assert(!visible(review), 'Completed review still had an active review prompt');
+            click(summary.querySelector('summary'));
+            await until(() => summary.open && visible(summary.querySelector('p')), 'expand review summary');
+            const refreshed = await observe();
+            const earlierFinding = q('[data-outline-item-review-id="fixture-review-1"]');
+            const groupFinding = q('[data-outline-item-review-id="fixture-review-2"]');
+            assert(!refreshed.stale_review_scopes.includes(goal) &&
+                groupFinding.textContent.includes('주요 인물 › 인물 · 검토 완료') &&
+                earlierFinding.textContent.includes('가 › 나 › 목표 · 이전 검토 결과'),
+                'Reviewing the parent again relabelled a finding from the earlier child version');
+            earlierFinding.scrollIntoView({block: 'center'});
+            await command('snapshot', {suffix:'child-historical-parent-reviewed'});
+            return {checks: ['explicit first selection, failure retry, restoration without a new provider turn',
+                'inline wording and previous card actions', 'shared composer, key hints, Escape, modifiers and omission',
+                'distinct review scopes, completion and expandable summary',
+                'broader pending scope preserves a current child result until that child is edited',
+                'fresh parent review does not relabel the earlier result for the modified child'],
+                reviewChooserHeight, theme: expectedTheme, width: expectedWidth, height: expectedHeight};
         }
         assert(!visible(raw) && !visible(banner), 'Raw mode or automatic TODO selection replaced the default document');
         const original = await observe();
@@ -1156,16 +1429,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         click(action('return-draft'));
         await until(() => visible(editor), 'return from original');
 
-        await milestone('idle selection and active work');
+        await milestone('explicit selection and active work');
         await pane('todo');
         click(todo('fixture-idle'));
+        await until(async () => (await observe()).current_todo_id === 'fixture-idle', 'ending task accepted');
+        if (visible(tab('guide'))) await until(() => tab('guide').getAttribute('aria-pressed') === 'true', 'Plot pane after ending start');
         await pane('draft');
-        await until(() => scope('selection', ending) && inScroll(row(ending)), 'explicit idle target visible');
-        assert(!visible(related) && (await observe()).requests.length === 0, 'Idle selection fabricated related work or authored');
+        await until(() => scope('work', ending) && inScroll(row(ending)), 'explicit ending task visible');
+        assert(!visible(related) && (await observe()).requests.length === 0, 'Ending task fabricated related work or authored');
+        await command('author-settle');
+        await until(composerReady, 'ending task settled');
         await pane('todo');
         click(todo('fixture-active'));
-        await pane('todo');
-        click(q('[data-outline-todo-action="start"]'));
         await until(async () => (await observe()).current_todo_id === 'fixture-active', 'Plot start accepted');
         if (visible(tab('guide'))) await until(() => tab('guide').getAttribute('aria-pressed') === 'true', 'Plot pane after start');
         await pane('draft');
@@ -1189,13 +1464,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await until(() => inScroll(row(goal)), 'return to primary');
         geometry.active = fieldBox(goal);
         if (!relatedTargets.hidden) click(related);
-        await pane('todo');
-        click(todo('fixture-idle'));
-        await pane('draft');
-        assert(scope('work', goal), 'Inspecting a different TODO replaced active work');
+        assert(scope('work', goal), 'Inspecting a related field replaced active work');
         const afterNavigation = await observe();
         assert(afterNavigation.requests.length === 0 && afterNavigation.buffer === original.buffer &&
-            afterNavigation.counts['outline.start-todo'] === 1 && !afterNavigation.counts['outline.guide'] &&
+            afterNavigation.counts['outline.start-todo'] === 2 && !afterNavigation.counts['outline.guide'] &&
             !afterNavigation.counts['outline.reevaluate'], 'Navigation changed draft or Plot work');
         checks.push('SC-05/06 explicit jump, active-work precedence, related exact scopes and return without writes');
 
@@ -1234,22 +1506,20 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             'Focused row was clipped outside the visible draft during composition refresh');
         await command('snapshot', {suffix: 'focus'});
         await command('author-settle');
-        await until(() => !q('[data-outline-todo-action="start"]').disabled, 'Plot settles');
+        await until(composerReady, 'Plot settles');
         checks.push('SC-03/07 CompositionEvent guard, state refresh, qualified commit, independent focus');
 
         await choose(visible(action('finish-work')) ? 'finish-work' : 'more-finish-work');
         await until(() => scope('selection', motivation), 'paused work exposes last directly edited field');
 
         await milestone('keyboard entry into a different empty field');
-        await pane('todo');
-        click(todo('fixture-active'));
         await pane('draft');
-        await until(() => scope('selection', goal), 'previous direct target belongs to first record');
+        await until(() => scope('selection', motivation), 'previous direct target belongs to the edited field');
         const keyboardGoal = other + '/f:goal', keyboardField = field(keyboardGoal);
         row(keyboardGoal).scrollIntoView({block: 'center'});
         assert(inScroll(keyboardField) && keyboardField.value === '', 'Keyboard target must start as a visible empty field');
         keyboardField.focus();
-        assert(document.activeElement === keyboardField && scope('selection', goal), 'Focus alone changed the previous target');
+        assert(document.activeElement === keyboardField && scope('selection', motivation), 'Focus alone changed the previous target');
         const keyboardEvents = [];
         keyboardField.addEventListener('input', event => keyboardEvents.push({
             value: keyboardField.value, start: keyboardField.selectionStart, end: keyboardField.selectionEnd,
@@ -2050,15 +2320,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await returnFromReader();
             assert(opened()&&selected()?.dataset.outlineSection===lastKey&&draft.value===buffer,'Original excursion changed draft state');
             if(visible(tab('guide'))) tab('guide').click();
-            await waitFor(()=>visible(action('preview-edit'))&&!action('preview-edit').disabled);
-            action('preview-edit').click();
-            await waitFor(()=>visible(q('#outline-original'))&&q('#outline-original').value.includes('Suggested alternative.'));
-            assert(!visible(review)&&q('#outline-original').readOnly,'Review leaked into proposed comparison');
-            q('[data-outline-compare=before]').click();
-            assert(q('#outline-original').value===buffer,'Comparison before text changed');
-            await returnFromReader();
-            assert(opened()&&selected()?.dataset.outlineSection===lastKey&&draft.value===buffer,'Comparison excursion changed state');
-            checks.push('context/original/comparison preserves draft and current review');
+            await waitFor(()=>visible(q('#outline-edit-review')));
+            assert(q('#outline-edit-before').textContent.includes('The harbour keeper makes a concrete choice.') &&
+                q('#outline-edit-after').textContent.includes('The keeper chooses loyalty.') &&
+                !visible(action('preview-edit')) && !q('[data-outline-compare]') && draft.value===buffer,
+                'Inline proposal wording is missing or changed the draft');
+            if(visible(tab('draft'))) tab('draft').click();
+            await waitFor(()=>opened()&&selected()?.dataset.outlineSection===lastKey&&draft.value===buffer);
+            checks.push('context/original excursions and inline proposal preserve draft and current review');
             // A selected row that owns keyboard focus must remain visible when its
             // label wraps and the list viewport shrinks. Merely retaining DOM focus
             // or the old scroll offset is insufficient.

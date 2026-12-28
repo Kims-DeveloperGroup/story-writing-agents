@@ -15,8 +15,7 @@ Invocation authorizes in-scope PR/Project records, managed review requests and r
 scoped local branch/worktree restoration for the existing Development-linked PR branch,
 review fixes, their verification, coherent commits, and normal pushes. It does not authorize
 integration, Issue closure, Project completion, delivery-branch deletion, or delivery-worktree
-removal. Local CI may create and clean up one owned disposable detached validation checkout
-under the canonical fallback; this exception never removes the delivery worktree.
+removal.
 A standalone invocation never advances to `$project-complete`.
 
 Follow [GITHUB_WORKFLOW.md](../../../GITHUB_WORKFLOW.md),
@@ -60,9 +59,9 @@ This adds no lifecycle authority or extra approval stage.
    that personal request before another request. If using a web browser, follow
    [Browser access](../../../GITHUB_WORKFLOW.md#browser-access). Codex is the sole
    provider for new reviews. Reconcile historical Copilot records before changing
-   the selector. If Actions cannot execute, use the root-owned local CI and direct Codex review
-   [fallback](../../../GITHUB_WORKFLOW.md#actions-non-execution-fallback), preserving request
-   deduplication, numbered history, provider snapshots, and all findings.
+   the selector. If Actions cannot execute, follow the
+   [outage policy](../../../GITHUB_WORKFLOW.md#actions-non-execution) for pending verification
+   and direct Codex review. Preserve numbered history, provider snapshots and findings.
 
 ## Reconcile and fix
 
@@ -88,8 +87,7 @@ This adds no lifecycle authority or extra approval stage.
    request; further rounds need material uncertainty and evidence. Continue independent
    work while review/CI runs.
 4. Stop at verified closure: accepted criteria, evidence-backed resolution/rejection of every
-   confirmed High/Critical finding, passing current applicable CI evidence (hosted or canonical
-   local fallback), all enforced required checks/approvals, and inspection
+   confirmed High/Critical finding, passing current applicable GitHub Actions evidence, all enforced required checks/approvals, and inspection
    of the final diff. An additional clean AI review is unnecessary. Audit every blocking
    finding and all required conversation-resolution protections.
 

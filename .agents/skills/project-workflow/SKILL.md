@@ -29,6 +29,20 @@ For design-related scope, apply only this stage's conditional handoff in the
 Root decides applicability; ordinary development skips Figma and designer work.
 This adds no lifecycle authority or extra approval stage.
 
+## Live agent test environment
+
+When this workflow tests a real Story agent call, use model `gpt-6.1-sol` with
+reasoning effort `low`. Confirm the selected settings before the call and record
+the actual model and effort with the test evidence. If the combination is
+unavailable or its use cannot be verified, record the cause and leave the
+affected criterion unverified; do not count a substitute model as a pass.
+
+This constraint does not change Story's default settings, deterministic tests,
+or the selection of development requirements analysts and PR reviewers. Run actual
+agent calls and actual client scenarios directly when verifying them locally, and stop
+the owned run when done. Follow the existing provider authorization and source
+requirements for live calls.
+
 ## Coordinate the stages
 
 Load each independent skill when its stage is reached. The active invocation supplies the

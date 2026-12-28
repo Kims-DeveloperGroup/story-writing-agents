@@ -470,6 +470,7 @@ class DesktopOutline:
         view = session.view()
         todo_statuses = dict(view.todo_statuses)
         changed, current = view.item_review_scopes()
+        review_sources = view.item_review_source_current()
         evaluation = view.review.evaluation
         evaluation_display = None if evaluation is None else asdict(evaluation)
         if evaluation_display is not None:
@@ -503,7 +504,8 @@ class DesktopOutline:
                     "results": [
                         {"id": item.id, "message": item.message, "current": list(item.current),
                          "current_todo_id": item.current_todo_id,
-                         "items": [{"scope": row.scope, "coverage": row.coverage, "summary": row.summary}
+                         "items": [{"scope": row.scope, "coverage": row.coverage, "summary": row.summary,
+                                    "source_current": review_sources.get((item.id, row.scope))}
                                    for row in item.items],
                          "relationship": asdict(item.relationship) if item.relationship is not None else None}
                         for item in view.review.item_review_results

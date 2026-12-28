@@ -8,12 +8,12 @@ import os
 from pathlib import Path
 from typing import Callable, Iterable, Sequence, TextIO
 from tests import suite_policy
-from tests.local_ci_state import LocalCIError, snapshot
 from .contracts import CANONICAL_INVENTORY_PATH, CanonicalCollection, RUNNER_NAME, RunnerError, SCHEMA_VERSION
 from .selection import suite_policy_metadata
 from .evidence import load_json_object, manifest, required_dict, required_durations, required_ids, required_report_identity
 from .execution import Execution
 from .profile import METHOD_TOKEN_ENV, execution_metadata
+from .source_snapshot import SourceSnapshotError, snapshot
 
 
 def run_report(canonical: CanonicalCollection, selection: CanonicalCollection,
@@ -198,7 +198,7 @@ def verify_report_source(source: dict[str, object], paths: Sequence[str]) -> Non
     root = Path(__file__).resolve().parents[2]
     try:
         current = snapshot(root, exclude=tuple(paths))
-    except LocalCIError as error:
+    except SourceSnapshotError as error:
         raise RunnerError(f"cannot verify reconciliation source: {error}") from error
     if (source["checkout_sha"] != current["checkout_sha"]
             or source["checkout_tree"] != current["checkout_tree"]
