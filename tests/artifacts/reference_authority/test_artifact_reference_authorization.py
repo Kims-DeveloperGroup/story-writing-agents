@@ -1528,7 +1528,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         async def indexed_wrapper_delivery():
             labels = {"zero": 0, "negative": -1, "string": "source-label", "null": None,
                       "object": {"source": "untrusted"}, "bool": True, "array": [1], "float": 1.5}
-            for mode in ("complete", "same-label", "rejected", "host-failure", "unrelated", "consumed-errors", "errors-only", "errors-missing-response", *labels):
+            modes = (
+                "complete", "same-label", "rejected", "host-failure", "unrelated", "consumed-errors",
+                "errors-only", "errors-missing-response", *labels, "flat", "flat-same-index",
+                "flat-rejected", "flat-invalid-index", "flat-altered", "flat-extra", "flat-duplicate",
+            )
+            for mode in modes:
                 history = []
                 capture = (NativeReadInvocation.capture_virtual((NativeVirtualSnapshot(
                     "outline/draft", b"First line.\nSecond line.\n", 1, 2),), max_output_utf8_bytes=1024)
@@ -1559,11 +1564,30 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if mode == "consumed-errors":
                         self.assertEqual([read.error_code for read in reads[1:]], ["read_id_consumed"] * 2)
                         self.assertEqual(reads[1].stdout, reads[2].stdout)
-                    frames = [{"type": "input_text", "text": json.dumps({"read": labels[mode] if mode in labels else 1 if mode == "same-label" else index + 1, "result": {
-                        "status": "rejected" if mode == "rejected" and index == 0 else "fulfilled", "value": {
-                            "chunk_id": "df3a2b", "wall_time_seconds": 0.01, "exit_code": 0,
-                            "original_token_count": 47, "output": read.stdout,
-                        }}})} for index, read in reversed(tuple(enumerate(reads)))]
+                    frames = []
+                    for index, read in reversed(tuple(enumerate(reads))):
+                        settled = {
+                            "status": "rejected" if index == 0 and mode in {"rejected", "flat-rejected"} else "fulfilled",
+                            "value": {
+                                "chunk_id": "df3a2b", "wall_time_seconds": 0.01, "exit_code": 0,
+                                "original_token_count": 47, "output": read.stdout,
+                            },
+                        }
+                        if index == 0 and mode == "flat-altered":
+                            settled["value"]["output"] = read.stdout[:-1]
+                        if mode.startswith("flat"):
+                            label = 0 if mode == "flat-same-index" else index
+                            if index == 0 and mode == "flat-invalid-index":
+                                label = True
+                            wrapper = {"i": label, **settled}
+                            if index == 0 and mode == "flat-extra":
+                                wrapper["extra"] = None
+                        else:
+                            wrapper = {"read": labels[mode] if mode in labels else 1 if mode == "same-label" else index + 1,
+                                       "result": settled}
+                        frames.append({"type": "input_text", "text": json.dumps(wrapper)})
+                    if mode == "flat-duplicate":
+                        frames.append(frames[0])
                     if mode == "unrelated":
                         frames.insert(1, {"type": "input_text", "text": json.dumps({"read": 3, "result": {
                             "status": "fulfilled", "value": {"chunk_id": "df3a2b", "wall_time_seconds": 0.01,
@@ -1578,13 +1602,24 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if mode == "errors-missing-response":
                         with self.assertRaisesRegex(RuntimeError, "response identity is invalid"):
                             await exchange
+                    elif mode == "flat-duplicate":
+                        with self.assertRaisesRegex(RuntimeError, "repeated a read frame"):
+                            await exchange
+                        self.assertNotIn("source_delivery", [kind for kind, _ in history])
                     else:
                         await exchange
                         current._record_native_outcome(success=True)
                     if mode.startswith("errors-"):
                         self.assertNotIn("source_read", [kind for kind, _ in history])
                         self.assertNotIn("source_delivery", [kind for kind, _ in history])
-                expected = [] if mode.startswith("errors-") else reads[1:] if mode == "rejected" else reads[:1] if mode in ("host-failure", "consumed-errors") else reads
+                if mode.startswith("errors-") or mode == "flat-duplicate":
+                    expected = []
+                elif mode in {"rejected", "flat-rejected", "flat-invalid-index", "flat-altered", "flat-extra"}:
+                    expected = reads[1:]
+                elif mode in {"host-failure", "consumed-errors"}:
+                    expected = reads[:1]
+                else:
+                    expected = reads
                 self.assertEqual({receipt.read_id for receipt in current.receipts},
                                  {read.request.read_id for read in expected})
                 delivered = [data for kind, data in history if kind == "source_delivery"]
