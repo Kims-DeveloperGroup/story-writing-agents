@@ -29,6 +29,7 @@ from .agents import (
 from .errors import AdvisoryResponseTimeout, WorkspaceFormatError, WorkspaceSecurityError
 from .provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from .structured_output_validation import diagnose_value
+from .writing_advice_availability import AvailabilityDecision
 from .writing_advisory_continuation import WritingAdvisoryTurn
 from .writing_advisory_history import AdvisoryHistoryError
 from .writing_artifacts.authorization import ReferenceAuthorizationError
@@ -46,6 +47,7 @@ __all__ = (
     "AdviceMessage",
     "AdviceProviderBinding",
     "AdvicePurpose",
+    "AdviceSelectionUnavailable",
     "AdviceSourceFailure",
     "AdviceStale",
     "AdviceUnavailable",
@@ -102,6 +104,10 @@ class AdviceUnavailable(RuntimeError):
         self.provider = provider
 
 
+class AdviceSelectionUnavailable(AdviceUnavailable):
+    """The selected model or model-qualified effort cannot be admitted."""
+
+
 class AdviceFailure(RuntimeError):
     """The single advisory request did not produce a usable result."""
 
@@ -128,6 +134,7 @@ class AdviceProviderBinding:
     timeout_seconds: float = 60.0
     language: str | None = None
     effort: str | None = None
+    unavailable_reason: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.provider) is not str or not self.provider:
@@ -142,7 +149,7 @@ class AdviceProviderBinding:
             or self.timeout_seconds <= 0
         ):
             raise ValueError("advice provider timeout must be positive and finite")
-        for value in (self.model, self.language, self.effort):
+        for value in (self.model, self.language, self.effort, self.unavailable_reason):
             if value is not None and (type(value) is not str or not value.strip()):
                 raise ValueError("advice model, language and effort must be nonblank text")
 
@@ -173,9 +180,11 @@ class WritingAdviceService:
         repository: NativeReadSourceReader,
         *,
         bindings: Mapping[str, AdviceProviderBinding],
+        availability: Mapping[str, AvailabilityDecision] | None = None,
     ) -> None:
         self._repository = repository
         self._bindings = dict(bindings)
+        self._availability = dict(availability or {})
 
     async def explain(
         self, warnings: tuple[WritingWarning, ...], *, observer: Callable[[str, dict[str, object]], None] | None = None,
@@ -261,6 +270,16 @@ class WritingAdviceService:
         binding = self._bindings.get(agent_id)
         if type(binding) is not AdviceProviderBinding:
             raise AdviceUnavailable("No writing advice provider is configured.")
+        if binding.unavailable_reason is not None:
+            raise AdviceSelectionUnavailable(binding.unavailable_reason, provider=binding.provider)
+        decision = self._availability.get(agent_id)
+        if (decision is not None and decision.profile.agent_id == agent_id
+                and decision.profile.provider == binding.provider and decision.profile.model == binding.model
+                and decision.profile.effort == binding.effort and decision.blocks(decision.profile, binding.executable)):
+            raise AdviceSelectionUnavailable(
+                "선택한 모델 또는 추론 수준을 사용할 수 없습니다. 설정에서 변경하거나 다시 확인하세요.",
+                provider=binding.provider,
+            )
         provider = resolve_advisory_provider(binding.provider)
         if provider is None or provider.provider_id != binding.provider:
             raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.", provider=binding.provider)

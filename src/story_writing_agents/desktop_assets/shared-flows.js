@@ -366,7 +366,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     const label = !override && effective ? "기본값 (" + effective + ")" : "기본값";
     const options = [{ value: "", label }, ...choices];
     if (override && !choices.some(choice => choice.value === override)) {
-      options.push({ value: override, label: override + " · 사용 불가", disabled: true });
+      options.push({ value: override, label: override + " · 지원 여부 미확인", disabled: true });
     }
     setOptions(control, options, override || "");
   }
@@ -383,24 +383,25 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     const codex = profile?.provider === "codex";
     setChoices(fields.provider, [
       { value: "codex", label: "Codex" },
-      { value: "antigravity", label: "AGY · 지원하지 않음", disabled: true }
-    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY · 지원하지 않음"));
+      { value: "antigravity", label: "AGY", disabled: true }
+    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY"));
     fields.provider.disabled = pending || !profile;
 
     const models = snapshot?.models || [];
     const model = models.find(item => item.identity === profile?.model);
     setChoices(fields.model, models.map(item => ({ value: item.identity, label: item.label })),
       profile?.modelOverride, model?.label || profile?.model);
-    fields.model.disabled = pending || !codex || !models.length;
+    fields.model.disabled = pending || !codex || (!models.length && !profile?.modelOverride);
 
     const efforts = model?.efforts || [];
     setChoices(fields.effort, efforts.map(item => ({ value: item.identity, label: item.label })),
       profile?.effortOverride, profile?.effort);
-    fields.effort.disabled = pending || !codex || !efforts.length;
+    fields.effort.disabled = pending || !codex || (!efforts.length && !profile?.effortOverride);
 
-    const message = error || (
+    const warnings = [error, snapshot?.refreshWarning, snapshot?.cleanupWarning].filter(Boolean).join(" ");
+    const message = warnings || (
       !hasWorkspace ? "에이전트 설정을 변경하려면 v3 집필 워크스페이스를 여세요." :
-      profile && !codex ? "모델과 추론 수준을 선택하려면 Codex를 선택하세요." :
+      profile && !codex ? "이 화면에서 AGY 모델과 추론 수준을 변경할 수 없습니다." :
       !snapshot || snapshot.catalogState === "loading" ? "Codex 모델 불러오는 중…" :
       snapshot.catalogState !== "ready" ? "Codex 모델 목록을 사용할 수 없습니다." :
       !model ? "목록에서 모델을 선택하여 추론 수준을 확인하세요." :
@@ -410,10 +411,10 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     status.hidden = !message;
   }
 
-  async function refresh(read, afterEdit = false) {
+  async function refresh(read, afterEdit = false, recheck = false) {
     if (!isCurrent(read)) return;
     try {
-      const result = await request("advice-settings");
+      const result = await request("advice-settings", recheck ? { recheck: true } : {});
       if (!isCurrent(read)) return;
       if (afterEdit || !snapshot || snapshot.catalogState !== "loading" || result.catalogState !== "loading") {
         snapshot = result;
@@ -439,7 +440,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     error = "";
     if (!dialog.open) return;
     render();
-    if (workspace !== null) refresh(read);
+    if (workspace !== null) refresh(read, false, true);
   }
 
   agent.addEventListener("change", () => {

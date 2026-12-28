@@ -3252,11 +3252,605 @@ class CliTests(unittest.TestCase):
             ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
         )
 
+        # Isolate migration/CAS inputs from the graphical scenario below.
+        from tempfile import TemporaryDirectory
+        from story_writing_agents import writing_cli_settings as settings_module
+        from story_writing_agents.writing_codex_path import LocalPathIdentity
+        from story_writing_agents.writing_advice_catalog import catalog_executable_digest
+        with TemporaryDirectory() as temporary:
+            isolated = Path(temporary) / "preferences"
+            initialize_writing_workspace(isolated)
+            legacy = isolated / ".git" / "story-advice-settings.json"
+            current = isolated / ".git" / "story-advice-settings-v2.json"
+            choices = {
+                PLOT_ARCHITECT: {"provider": "codex", "providers": {
+                    "codex": {"model": "saved-C", "effort": "xhigh", "effort_model": "saved-C"},
+                    "antigravity": {"model": "saved-A", "effort": "low", "effort_model": "saved-A"},
+                }},
+                CHARACTER_CUSTODIAN: {"provider": "antigravity", "providers": {
+                    "codex": {"model": "other-C", "effort": "high", "effort_model": "other-C"},
+                    "antigravity": {"model": "other-A", "effort": "max", "effort_model": "other-A"},
+                }},
+            }
+            tail = json.dumps({"version": 2, "agents": choices})[1:]
+            current.write_text('{"timeout_seconds":137,' + tail)
+            intact = AdviceSettings(None).for_workspace(isolated)
+            self.assertEqual(intact.timeout_seconds, 137)
+            for numeric_token in ("1e1000", "9" * 5000):
+                raw = ('{"timeout_seconds":' + numeric_token + ',' + tail).encode()
+                current.write_bytes(raw)
+                recovered = AdviceSettings(None).for_workspace(isolated)
+                self.assertEqual(recovered.timeout_seconds, 60)
+                self.assertEqual(recovered._agents, intact._agents)
+                self.assertEqual(recovered._options(PLOT_ARCHITECT).provider, "codex")
+                self.assertEqual(recovered._options(CHARACTER_CUSTODIAN).provider, "antigravity")
+                self.assertTrue(writing_advice_preferences.load_preferences_snapshot(isolated).writable)
+                self.assertEqual(current.read_bytes(), raw)
+            current.unlink()
+            # Ambiguous/non-JSON numeric fields permit read-only salvage, never
+            # silently publishing v2 over the damaged original.
+            legacy_choices = {agent: {"provider": "codex", **row["providers"]["codex"]}
+                              for agent, row in choices.items()}
+            for version, selected_file, rows in ((1, legacy, legacy_choices), (2, current, choices)):
+                selected_file.write_text(json.dumps({"version": version, "agents": rows, "timeout_seconds": 137}))
+                expected = AdviceSettings(None).for_workspace(isolated)
+                for token in ("NaN", "Infinity", "-Infinity", '137,"timeout_seconds":173'):
+                    raw = ('{"version":' + str(version) + ',"timeout_seconds":' + token
+                           + ',"agents":' + json.dumps(rows) + '}').encode()
+                    selected_file.write_bytes(raw)
+                    snapshot = writing_advice_preferences.load_preferences_snapshot(isolated)
+                    self.assertFalse(snapshot.writable)
+                    self.assertEqual(snapshot.legacy, version == 1)
+                    recovered = AdviceSettings(None).for_workspace(isolated)
+                    self.assertEqual(recovered._agents, expected._agents)
+                    self.assertEqual(recovered.timeout_seconds, 60)
+                    with self.assertRaises(OSError):
+                        recovered.update_timeout("173").save(isolated)
+                    self.assertEqual(selected_file.read_bytes(), raw)
+                    if version == 1:
+                        self.assertFalse(current.exists())
+                for provider in (("codex",) if version == 1 else ("codex", "antigravity")):
+                    for field in ("model", "effort", "effort_model"):
+                        for token, protected in (("1e1000", False), ("9" * 5000, False),
+                                                 ("NaN", True), ("Infinity", True), ("-Infinity", True)):
+                            damaged_rows = json.loads(json.dumps(rows))
+                            target = (damaged_rows[PLOT_ARCHITECT] if version == 1 else
+                                      damaged_rows[PLOT_ARCHITECT]["providers"][provider])
+                            target[field] = "RAW-NUMERIC-PLACEHOLDER"
+                            raw = json.dumps({"version": version, "agents": damaged_rows, "timeout_seconds": 137})
+                            raw = raw.replace('"RAW-NUMERIC-PLACEHOLDER"', token).encode()
+                            selected_file.write_bytes(raw)
+                            snapshot = writing_advice_preferences.load_preferences_snapshot(isolated)
+                            public = writing_advice_preferences.load_preferences(isolated)
+                            self.assertEqual(json.loads(json.dumps(snapshot.value, allow_nan=False)), snapshot.value)
+                            self.assertEqual(json.loads(json.dumps(public, allow_nan=False)), public)
+                            recovered = AdviceSettings(None).for_workspace(isolated)
+                            choice = recovered._options(PLOT_ARCHITECT).for_provider(provider)
+                            self.assertIsNone(choice.effort)
+                            self.assertIsNone(choice.effort_model)
+                            if field == "model":
+                                self.assertIsNone(choice.model)
+                            else:
+                                self.assertEqual(choice.model, expected._options(PLOT_ARCHITECT).for_provider(provider).model)
+                            self.assertEqual(recovered._options(CHARACTER_CUSTODIAN), expected._options(CHARACTER_CUSTODIAN))
+                            if version == 2:
+                                other = "antigravity" if provider == "codex" else "codex"
+                                self.assertEqual(recovered._options(PLOT_ARCHITECT).for_provider(other),
+                                                 expected._options(PLOT_ARCHITECT).for_provider(other))
+                            if protected:
+                                with self.assertRaises(OSError):
+                                    writing_advice_preferences.save_preferences(isolated, public, revision=snapshot.revision)
+                                self.assertFalse(snapshot.writable)
+                                with self.assertRaises(OSError):
+                                    recovered.save(isolated)
+                                if version == 1:
+                                    self.assertFalse(current.exists())
+                            self.assertEqual(selected_file.read_bytes(), raw)
+                selected_file.unlink()
+            # Two invalid locations must receive independent JSON-compatible
+            # arrays, and the raw read API must obey the same save/CAS contract.
+            for numeric_token, protected in (("1e1000", False), ("NaN", True)):
+                raw = ('{"version":2,"timeout_seconds":' + numeric_token
+                       + ',"agents":' + json.dumps(choices).replace('"effort": "xhigh"',
+                           '"effort":' + numeric_token, 1) + '}').encode()
+                current.write_bytes(raw)
+                snapshot = writing_advice_preferences.load_preferences_snapshot(isolated)
+                timeout_invalid = snapshot.value["timeout_seconds"]
+                effort_invalid = snapshot.value["agents"][PLOT_ARCHITECT]["providers"]["codex"]["effort"]
+                self.assertEqual((timeout_invalid, effort_invalid), ([], []))
+                self.assertIsNot(timeout_invalid, effort_invalid)
+                timeout_invalid.append("mutation is local")
+                self.assertEqual(effort_invalid, [])
+                public = writing_advice_preferences.load_preferences(isolated)
+                self.assertEqual(public["timeout_seconds"], [])
+                self.assertEqual(json.loads(json.dumps(public, allow_nan=False)), public)
+                if protected:
+                    self.assertFalse(snapshot.writable)
+                    with self.assertRaises(OSError):
+                        writing_advice_preferences.save_preferences(isolated, public, revision=snapshot.revision)
+                    self.assertEqual(current.read_bytes(), raw)
+                else:
+                    self.assertTrue(snapshot.writable)
+                    revision = writing_advice_preferences.save_preferences(isolated, public, revision=snapshot.revision)
+                    self.assertEqual(writing_advice_preferences.load_preferences_snapshot(isolated).revision, revision)
+                    self.assertEqual(writing_advice_preferences.load_preferences(isolated), public)
+                    with self.assertRaises(OSError):
+                        writing_advice_preferences.save_preferences(isolated, public, revision=snapshot.revision)
+            current.unlink()
+            nested = json.dumps({"version": 2, "agents": choices, "timeout_seconds": 137})
+            raw = nested.replace('"model": "saved-C"', '"model":"saved-C","model":"ambiguous-C"', 1).encode()
+            current.write_bytes(raw)
+            recovered = AdviceSettings(None).for_workspace(isolated)
+            self.assertEqual(recovered._options(PLOT_ARCHITECT).antigravity, intact._options(PLOT_ARCHITECT).antigravity)
+            self.assertEqual(recovered._options(CHARACTER_CUSTODIAN), intact._options(CHARACTER_CUSTODIAN))
+            self.assertFalse(writing_advice_preferences.load_preferences_snapshot(isolated).writable)
+            with self.assertRaises(OSError):
+                recovered.save(isolated)
+            self.assertEqual(current.read_bytes(), raw)
+            for raw in (b'{"version":2,"version":2,"agents":{}}',
+                        ('{"version":2,"agents":' + json.dumps(choices) + ',"agents":{}}').encode()):
+                current.write_bytes(raw)
+                recovered = AdviceSettings(None).for_workspace(isolated)
+                self.assertEqual(recovered._agents, ())
+                self.assertFalse(writing_advice_preferences.load_preferences_snapshot(isolated).writable)
+                with self.assertRaises(OSError):
+                    recovered.save(isolated)
+                self.assertEqual(current.read_bytes(), raw)
+            current.unlink()
+            legacy_bytes = json.dumps({"version": 1, "timeout_seconds": 137, "agents": {
+                PLOT_ARCHITECT: {"provider": "codex", "model": "safe-unlisted", "effort": "xhigh", "effort_model": "safe-unlisted"},
+                CHARACTER_CUSTODIAN: {"provider": "codex", "model": None, "effort": "max", "effort_model": "default-fixture"},
+            }}).encode()
+            legacy.write_bytes(legacy_bytes)
+            restored = AdviceSettings(None).for_workspace(isolated)
+            self.assertEqual(restored._options(PLOT_ARCHITECT).codex.model, "safe-unlisted")
+            self.assertEqual(restored._options(PLOT_ARCHITECT).codex.effort, "xhigh")
+            self.assertEqual(restored._options(CHARACTER_CUSTODIAN).codex.effort, "max")
+            config_path = isolated / "config" / "agent_configs.json"
+            config = json.loads(config_path.read_text())
+            config[CHARACTER_CUSTODIAN]["codex_model"] = "default-fixture"
+            config_path.write_text(json.dumps(config))
+            admitted_profiles = restored.profiles(isolated)
+            admitted_availability = restored.availability_for(admitted_profiles)
+            self.assertTrue(admitted_availability[CHARACTER_CUSTODIAN].exact_choice_safe)
+            self.assertIsNone(restored.execution_after_catalog(isolated, lambda: None))
+            config[CHARACTER_CUSTODIAN]["codex_model"] = "changed-default"
+            config_path.write_text(json.dumps(config))
+            failed_lookup = ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED)
+            refreshed_profiles, refreshed_availability = restored.execution_after_catalog(isolated, lambda: failed_lookup)
+            self.assertFalse(refreshed_availability[CHARACTER_CUSTODIAN].exact_choice_safe)
+            self.assertEqual(admitted_profiles[CHARACTER_CUSTODIAN].model, "default-fixture")
+            self.assertTrue(admitted_availability[CHARACTER_CUSTODIAN].exact_choice_safe)
+
+            first = restored.save(isolated)
+            self.assertEqual(legacy.read_bytes(), legacy_bytes)
+            self.assertEqual(current.stat().st_mode & 0o777, 0o600)
+            accepted = current.read_bytes()
+            with self.assertRaises(OSError):
+                restored.update_timeout("173").save(isolated)
+            self.assertEqual(current.read_bytes(), accepted)
+            with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=OSError("atomic failure")):
+                with self.assertRaises(OSError):
+                    first.update_timeout("173").save(isolated)
+            self.assertEqual(current.read_bytes(), accepted)
+            self.assertFalse(list(current.parent.glob(".story-advice-settings-v2.json-*")))
+            executable = Path(temporary) / "provider"
+            executable.write_bytes(b"fixture identity")
+            identity = LocalPathIdentity.capture(executable, directory=False)
+            discovery = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", (
+                ProviderModel("verified-model", "Verified", None, "low", (ProviderEffort("low", "Low"),)),
+                ProviderModel("unselected-model", "Unselected", None, "low", (ProviderEffort("low", "Low"),)),
+            )), executable_identity=(identity.path, identity.device, identity.inode),
+                    executable_digest=catalog_executable_digest(identity))
+            with mock.patch.object(settings_module, "_selected_executable", return_value=identity):
+                selected = first.update_agent(isolated, PLOT_ARCHITECT, "model", "verified-model", discovery)
+                self.assertEqual(selected._options(PLOT_ARCHITECT).codex.model, "verified-model")
+                with self.assertRaises(ValueError):
+                    first.update_agent(isolated, PLOT_ARCHITECT, "effort", "unverified", discovery)
+                from story_writing_agents.writing_advice_selection import AgentSelection, ProviderSelection
+                launch = AdviceSettings("codex-launch", launch_antigravity_model="agy-launch", _agents=(
+                    AgentSelection(PLOT_ARCHITECT, "codex", ProviderSelection("confirmed-codex")),
+                    AgentSelection(CHARACTER_CUSTODIAN, "antigravity"),
+                ))
+                launch_profiles = launch.profiles(isolated)
+                self.assertEqual((launch_profiles[PLOT_ARCHITECT].provider, launch_profiles[PLOT_ARCHITECT].model),
+                                 ("codex", "confirmed-codex"))
+                self.assertEqual((launch_profiles[CHARACTER_CUSTODIAN].provider, launch_profiles[CHARACTER_CUSTODIAN].model),
+                                 ("antigravity", "agy-launch"))
+                self.assertEqual(current.read_bytes(), accepted)
+                from story_writing_agents.writing_advice_availability import (
+                    AvailabilityDecision, AvailabilityState, ProviderObservationScope,
+                )
+                from story_writing_agents.writing_advice import (
+                    AdviceProviderBinding, AdviceSelectionUnavailable, AdviceSourceFailure, WritingAdviceService,
+                )
+                scope = ProviderObservationScope("codex", identity.path, identity.device, identity.inode, "controlled-generation")
+                profile = selected.profiles(isolated)[PLOT_ARCHITECT]
+                for decision in (AvailabilityDecision(profile, None, AvailabilityState.UNKNOWN, exact_choice_safe=False),
+                                 AvailabilityDecision(profile, scope, AvailabilityState.UNAVAILABLE)):
+                    repository = mock.Mock()
+                    service = WritingAdviceService(repository, bindings={PLOT_ARCHITECT: AdviceProviderBinding(
+                        "codex", identity.path, profile.model, effort=profile.effort)}, availability={PLOT_ARCHITECT: decision})
+                    with self.assertRaises(AdviceSelectionUnavailable) as blocked:
+                        service._binding(PLOT_ARCHITECT)
+                    self.assertNotIsInstance(blocked.exception, AdviceSourceFailure)
+                    self.assertEqual(repository.mock_calls, [])
+                from dataclasses import replace as replace_profile
+                from story_writing_agents.writing_session import _matching_availability
+                from story_writing_agents.provider_adapter import ExecutionValueSource
+                for source in ExecutionValueSource:
+                    relabelled = replace_profile(profile, model_source=source, effort_source=source)
+                    for original in (AvailabilityDecision(profile, None, AvailabilityState.UNKNOWN, exact_choice_safe=False),
+                                     AvailabilityDecision(profile, scope, AvailabilityState.UNAVAILABLE)):
+                        rebound = _matching_availability({PLOT_ARCHITECT: relabelled}, {PLOT_ARCHITECT: original})
+                        self.assertIn(PLOT_ARCHITECT, rebound)
+                        self.assertTrue(rebound[PLOT_ARCHITECT].blocks(relabelled, identity.path))
+                self.assertTrue(decision.blocks(profile, identity.path))
+                self.assertFalse(decision.blocks(profile, identity.path.with_name("different-provider")))
+                before_change = executable.stat()
+                executable.write_bytes(b"changed contents, same inode")
+                self.assertEqual(executable.stat().st_ino, before_change.st_ino)
+                self.assertIs(selected.update_agent(isolated, PLOT_ARCHITECT, "model", "verified-model", discovery), selected)
+                with self.assertRaises(ValueError):
+                    selected.update_agent(isolated, PLOT_ARCHITECT, "model", "unselected-model", discovery)
+                self.assertEqual(selected._options(PLOT_ARCHITECT).codex.model, "verified-model")
+                from threading import Event as CancelEvent
+                cancelled_digest = CancelEvent()
+                cancelled_digest.set()
+                self.assertIsNone(advice_catalog.catalog_executable_digest(identity, cancel=cancelled_digest))
+                with mock.patch.object(advice_catalog, "monotonic", side_effect=(0.0, 6.0)):
+                    self.assertIsNone(advice_catalog.catalog_executable_digest(identity))
+                with mock.patch.object(advice_catalog.os, "open", side_effect=OSError("digest unavailable")):
+                    self.assertIsNone(advice_catalog.catalog_executable_digest(identity))
+                startup = object.__new__(advice_catalog.WritingAdviceCatalog)
+                startup._cancel = CancelEvent()
+                def changed_during_lookup(_provider):
+                    executable.write_bytes(b"modified while catalog lookup was pending")
+                    return discovery
+                with mock.patch.object(advice_catalog, "find_story_codex", return_value=identity), mock.patch.object(
+                    advice_catalog.ProviderCatalogService, "discover", side_effect=changed_during_lookup,
+                ):
+                    uncertain_catalog = startup._discover(isolated)
+                self.assertIs(uncertain_catalog.state, ProviderCatalogState.UNAVAILABLE)
+                self.assertIsNone(uncertain_catalog.executable_identity)
+                self.assertIsNone(uncertain_catalog.executable_digest)
+                replacement = executable.with_name("replacement")
+                replacement.write_bytes(b"different inode")
+                replacement.replace(executable)
+                self.assertIs(selected.update_agent(isolated, PLOT_ARCHITECT, "model", "verified-model", discovery), selected)
+                with self.assertRaises(ValueError):
+                    selected.update_agent(isolated, PLOT_ARCHITECT, "model", "unselected-model", discovery)
+                self.assertEqual(selected._options(PLOT_ARCHITECT).codex.model, "verified-model")
+            from contextlib import contextmanager
+            real_git_directory = writing_advice_preferences._git_directory
+
+            @contextmanager
+            def committed_close_failure(directory):
+                with real_git_directory(directory) as descriptor:
+                    yield descriptor
+                raise OSError("fixture post-commit close failure")
+
+            with mock.patch.object(writing_advice_preferences, "_git_directory", committed_close_failure):
+                with self.assertLogs(writing_advice_preferences.__name__, level="WARNING") as diagnostics:
+                    committed = first.update_timeout("173").save(isolated)
+            self.assertEqual(committed.timeout_seconds, 173)
+            self.assertEqual(AdviceSettings(None).for_workspace(isolated).timeout_seconds, 173)
+            self.assertNotEqual(current.read_bytes(), accepted)
+            self.assertEqual(legacy.read_bytes(), legacy_bytes)
+            self.assertTrue(any("committed" in message for message in diagnostics.output))
+            real_replace = writing_advice_preferences.os.replace
+            def replaced_then_failed(*args, **kwargs):
+                real_replace(*args, **kwargs)
+                raise OSError("ambiguous replacement acknowledgement")
+            with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=replaced_then_failed):
+                reconciled = committed.update_timeout("174").save(isolated)
+            self.assertEqual(AdviceSettings(None).for_workspace(isolated).timeout_seconds, 174)
+            self.assertEqual(reconciled.timeout_seconds, 174)
+            real_snapshot = writing_advice_preferences._snapshot
+            snapshots = []
+            def unreadable_after_replace(directory):
+                snapshots.append(True)
+                if len(snapshots) > 1:
+                    raise OSError("post-replace reread unavailable")
+                return real_snapshot(directory)
+            with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=replaced_then_failed), mock.patch.object(
+                writing_advice_preferences, "_snapshot", side_effect=unreadable_after_replace,
+            ):
+                with self.assertRaisesRegex(OSError, "저장 여부를 확인할 수 없습니다"):
+                    reconciled.update_timeout("175").save(isolated)
+            self.assertEqual(AdviceSettings(None).for_workspace(isolated).timeout_seconds, 175)
+
+            from story_writing_agents.writing_cli_settings import AdviceSettingsUpdate
+            from story_writing_agents.writing_advice_preferences import PreferenceCommitState
+            import asyncio
+            for after_replace, error_type in ((False, OSError), (True, OSError),
+                                               (False, KeyboardInterrupt), (True, KeyboardInterrupt),
+                                               (True, InterruptedError), (True, asyncio.CancelledError)):
+                previous = AdviceSettings(None).for_workspace(isolated)
+                before_bytes = current.read_bytes()
+                update = AdviceSettingsUpdate.begin(isolated, previous, previous.update_timeout("181"))
+                def interrupted_replace(*args, **kwargs):
+                    if after_replace:
+                        real_replace(*args, **kwargs)
+                    raise error_type("fixture replacement interruption")
+                with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=interrupted_replace):
+                    if after_replace and error_type is OSError:
+                        saved = update.save()
+                        self.assertEqual(saved.timeout_seconds, 181)
+                    else:
+                        with self.assertRaises(error_type):
+                            update.save()
+                expected_state = PreferenceCommitState.COMMITTED if after_replace else PreferenceCommitState.PREVIOUS
+                self.assertIs(update.ticket.observation[0], expected_state)
+                confirmed = update.reconcile()
+                self.assertIsNotNone(confirmed)
+                self.assertEqual(confirmed.timeout_seconds, 181 if after_replace else previous.timeout_seconds)
+                self.assertEqual(confirmed._agents, previous._agents)
+                if not after_replace:
+                    self.assertEqual(current.read_bytes(), before_bytes)
+                self.assertEqual(legacy.read_bytes(), legacy_bytes)
+                update.ticket.settle()
+                self.assertFalse(update.ticket.pending)
+                # Ensure the next case has a genuinely different candidate revision.
+                baseline = AdviceSettings(None).for_workspace(isolated)
+                baseline.update_timeout("180").save(isolated)
+            previous = AdviceSettings(None).for_workspace(isolated)
+            uncertain_update = AdviceSettingsUpdate.begin(isolated, previous, previous.update_timeout("182"))
+            snapshots.clear()
+            with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=replaced_then_failed), mock.patch.object(
+                writing_advice_preferences, "_snapshot", side_effect=unreadable_after_replace,
+            ):
+                with self.assertRaises(OSError):
+                    uncertain_update.save()
+            self.assertTrue(uncertain_update.ticket.pending)
+            current_snapshot = AdviceSettings(None).for_workspace(isolated)
+            current_snapshot.update_timeout("183").save(isolated)
+            third_bytes = current.read_bytes()
+            self.assertIsNone(uncertain_update.reconcile())
+            self.assertEqual(current.read_bytes(), third_bytes)
+            accepted_current = uncertain_update.reconcile(accept_current=True)
+            self.assertIsNotNone(accepted_current)
+            self.assertEqual(accepted_current.timeout_seconds, 183)
+            self.assertEqual(accepted_current._agents, previous._agents)
+            self.assertEqual(current.read_bytes(), third_bytes)
+            uncertain_update.ticket.settle()
+
+            def assert_terminal_snapshot(actual, expected):
+                for field in ("_agents", "_revision", "timeout_seconds", "launch_model", "model_override",
+                              "language_override", "launch_antigravity_model"):
+                    self.assertEqual(getattr(actual, field), getattr(expected, field), field)
+
+            from story_writing_agents.writing_cli_terminal import _WritingMenu
+            for interface, conflicting in (("desktop", False), ("terminal", False),
+                                           ("desktop", True), ("terminal", True)):
+                before_ui = AdviceSettings(None).for_workspace(isolated)
+                pending_ui = AdviceSettingsUpdate.begin(isolated, before_ui, before_ui.update_timeout("184"))
+                if conflicting:
+                    # Two genuine snapshots of R0: the winner publishes R1,
+                    # then the losing UI attempts its stale write.
+                    winner = AdviceSettings(None).for_workspace(isolated)
+                    winner.update_timeout("185").save(isolated)
+                    with self.assertRaises(OSError):
+                        pending_ui.save()
+                else:
+                    write_owner = object()
+                    pending_ui.ticket.begin_write(write_owner)
+                    self.assertIsNone(pending_ui.reconcile(accept_current=True))
+                    pending_ui.ticket.before_replace(before_ui._revision, "a" * 64)
+                    pending_ui.ticket.finish_write(write_owner, failed=True)
+                    before_ui.update_timeout("185").save(isolated)
+                third_revision_bytes = current.read_bytes()
+                if interface == "desktop":
+                    with mock.patch.object(advice_catalog, "find_story_codex", return_value=None), contextlib.closing(
+                        desktop._DesktopLobby(isolated, None)
+                    ) as lobby:
+                        lobby._advice = before_ui
+                        lobby._settings_updates[isolated] = pending_ui
+                        reply = lobby.receive(json.dumps({"id": "automatic", "action": "advice-settings", "data": {}}).encode())
+                        self.assertIs(reply["ok"], conflicting, reply)
+                        assert_terminal_snapshot(lobby._advice, before_ui)
+                        self.assertIs(pending_ui.ticket.pending, not conflicting)
+                        if conflicting:
+                            self.assertEqual(reply["result"]["timeoutSeconds"], before_ui.timeout_seconds)
+                        reply = lobby.receive(json.dumps({"id": "explicit", "action": "advice-settings", "data": {"recheck": True}}).encode())
+                        self.assertTrue(reply["ok"], reply)
+                        self.assertEqual(reply["result"]["timeoutSeconds"], 185)
+                else:
+                    menu = _WritingMenu(isolated, mock.Mock(), before_ui, preference=isolated.parent / "appearance",
+                        theme=mock.Mock(), catalog=mock.Mock(), settings_updates={isolated: pending_ui})
+                    assert_terminal_snapshot(menu.settings, before_ui)
+                    self.assertIs(pending_ui.ticket.pending, not conflicting)
+                    self.assertIs(menu._reconcile_settings(), conflicting)
+                    assert_terminal_snapshot(menu.settings, before_ui)
+                    self.assertIs(pending_ui.ticket.pending, not conflicting)
+                    self.assertTrue(menu._reconcile_settings(accept_current=True))
+                    self.assertTrue(menu._refresh_settings())
+                    self.assertEqual(menu.settings.timeout_seconds, 185)
+                self.assertFalse(pending_ui.ticket.pending)
+                self.assertEqual(current.read_bytes(), third_revision_bytes)
+                self.assertEqual(legacy.read_bytes(), legacy_bytes)
+                # Restore a different previous revision for the next UI instance.
+                AdviceSettings(None).for_workspace(isolated).update_timeout("183").save(isolated)
+
+            confirmed_bytes = current.read_bytes()
+            def damage_saved_selection(kind):
+                if kind in ("deleted", "legacy-ambiguous"):
+                    current.unlink()
+                elif kind == "malformed":
+                    current.write_bytes(b'{"version":2,"agents":')
+                else:
+                    current.write_bytes(b'{"version":999,"agents":{}}')
+                if kind == "legacy-ambiguous":
+                    legacy.write_bytes(b'{"version":1,"timeout_seconds":137,"timeout_seconds":173}')
+            for interface in ("desktop", "terminal"):
+                for damage in ("deleted", "malformed", "future", "legacy-ambiguous"):
+                    current.write_bytes(confirmed_bytes)
+                    legacy.write_bytes(legacy_bytes)
+                    previous = AdviceSettings(None).for_workspace(isolated)
+                    try:
+                        if interface == "desktop":
+                            with mock.patch.object(advice_catalog, "find_story_codex", return_value=None), contextlib.closing(
+                                desktop._DesktopLobby(isolated, None)
+                            ) as lobby:
+                                lobby._advice = previous
+                                damage_saved_selection(damage)
+                                observed_current = current.read_bytes() if current.exists() else None
+                                observed_legacy = legacy.read_bytes()
+                                reply = lobby.receive(json.dumps({"id": "damaged-recheck", "action": "advice-settings",
+                                                                  "data": {"recheck": True}}).encode())
+                                self.assertTrue(reply["ok"], reply)
+                                self.assertIsNotNone(reply["result"]["refreshWarning"])
+                                self.assertIs(lobby._advice, previous)
+                                self.assertEqual(reply["result"]["timeoutSeconds"], previous.timeout_seconds)
+                        else:
+                            menu = _WritingMenu(isolated, mock.Mock(), previous, preference=isolated.parent / "appearance",
+                                theme=mock.Mock(), catalog=mock.Mock())
+                            damage_saved_selection(damage)
+                            observed_current = current.read_bytes() if current.exists() else None
+                            observed_legacy = legacy.read_bytes()
+                            self.assertFalse(menu._refresh_settings())
+                            assert_terminal_snapshot(menu.settings, previous)
+                        self.assertEqual(current.read_bytes() if current.exists() else None, observed_current)
+                        self.assertEqual(legacy.read_bytes(), observed_legacy)
+                    finally:
+                        current.write_bytes(confirmed_bytes)
+                        legacy.write_bytes(legacy_bytes)
+
+            for interface in ("desktop", "terminal"):
+                for damage in ("deleted", "malformed", "future", "legacy-ambiguous"):
+                    current.write_bytes(confirmed_bytes)
+                    legacy.write_bytes(legacy_bytes)
+                    previous = AdviceSettings(None).for_workspace(isolated)
+                    uncertain = AdviceSettingsUpdate.begin(isolated, previous, previous.update_timeout("191"))
+                    attempt_owner = object()
+                    uncertain.ticket.begin_write(attempt_owner)
+                    uncertain.ticket.before_replace(previous._revision, "b" * 64)
+                    uncertain.ticket.finish_write(attempt_owner, failed=True)
+                    updates = {isolated: uncertain}
+                    try:
+                        if interface == "desktop":
+                            with mock.patch.object(advice_catalog, "find_story_codex", return_value=None), contextlib.closing(
+                                desktop._DesktopLobby(isolated, None)
+                            ) as lobby:
+                                lobby._advice = previous
+                                lobby._settings_updates.update(updates)
+                                damage_saved_selection(damage)
+                                reply = lobby.receive(json.dumps({"id": "uncertain-recheck", "action": "advice-settings",
+                                                                  "data": {"recheck": True}}).encode())
+                                self.assertFalse(reply["ok"], reply)
+                                self.assertIs(lobby._advice, previous)
+                                self.assertIs(lobby._settings_updates[isolated], uncertain)
+                                other_workspace = isolated.parent / "ticket-independent-workspace"
+                                if not other_workspace.exists():
+                                    initialize_writing_workspace(other_workspace)
+                                moved = lobby.receive(json.dumps({"id": "move-away", "action": "workspace-open",
+                                                                  "data": {"path": str(other_workspace)}}).encode())
+                                self.assertTrue(moved["ok"], moved)
+                                self.assertIs(lobby._settings_updates[isolated], uncertain)
+                                returned = lobby.receive(json.dumps({"id": "return-pending", "action": "workspace-open",
+                                                                     "data": {"path": str(isolated)}}).encode())
+                                self.assertTrue(returned["ok"], returned)
+                                self.assertEqual(lobby.root, isolated)
+                                self.assertEqual(lobby._advice._agents, previous._agents)
+                                self.assertEqual(lobby._advice.timeout_seconds, previous.timeout_seconds)
+                                self.assertIs(lobby._settings_updates[isolated], uncertain)
+                                blocked = lobby.receive(json.dumps({"id": "pending-read", "action": "advice-settings", "data": {}}).encode())
+                                self.assertFalse(blocked["ok"], blocked)
+                                self.assertTrue(uncertain.ticket.pending)
+
+                        else:
+                            damage_saved_selection(damage)
+                            for _reentry in range(2):
+                                menu = _WritingMenu(isolated, mock.Mock(), previous, preference=isolated.parent / "appearance",
+                                    theme=mock.Mock(), catalog=mock.Mock(), settings_updates=updates)
+                                self.assertFalse(menu._reconcile_settings(accept_current=True))
+                                assert_terminal_snapshot(menu.settings, previous)
+                                self.assertIs(updates[isolated], uncertain)
+                            if damage == "deleted":
+                                from story_writing_agents import writing_cli_terminal as terminal_module
+                                from story_writing_agents.writing_lobby_view import LobbySelection
+                                from story_writing_agents.writing_recent_workspaces import RecentWorkspaces
+                                from story_writing_agents.writing_commands import AskSpecialist
+                                other_workspace = isolated.parent / "ticket-independent-workspace"
+                                if not other_workspace.exists():
+                                    initialize_writing_workspace(other_workspace)
+                                recent = RecentWorkspaces(isolated.parent / "ticket-terminal-recent.json")
+                                recent.record(isolated)
+                                recent.record(other_workspace)
+                                menu._recent = recent
+                                menu.catalog.snapshot.return_value = None
+                                visited = []
+                                selections = iter((
+                                    LobbySelection("open-recent", workspace_path=other_workspace),
+                                    LobbySelection("open-recent", workspace_path=isolated),
+                                    LobbySelection("quit"),
+                                ))
+
+                                def select_workspace(*args, **kwargs):
+                                    visited.append(kwargs["root"])
+                                    return next(selections)
+
+                                def render_wait(_terminal, _theme, _title, _detail, operation, **kwargs):
+                                    return operation()
+
+                                with mock.patch.object(terminal_module, "run_lobby", side_effect=select_workspace), mock.patch.object(
+                                    terminal_module, "run_writing_wait", side_effect=render_wait,
+                                ), mock.patch.object(terminal_module, "confirm_story_quit", return_value=True):
+                                    self.assertTrue(menu._run_lobby())
+                                self.assertEqual(visited, [isolated, other_workspace, isolated])
+                                self.assertEqual(menu.root, isolated)
+                                assert_terminal_snapshot(menu.settings, previous)
+                                self.assertIs(updates[isolated], uncertain)
+                                attached = menu._attach_session("ticket-return", create=True)
+                                try:
+                                    self.assertIs(attached._settings_ticket, uncertain.ticket)
+                                    with self.assertRaisesRegex(ValueError, "설정.*다시 확인"):
+                                        attached.start_advice_request(AskSpecialist("plot_architect", "확인해 주세요"),
+                                            document_path="core_documents/global_outline.md")
+                                    self.assertIsNone(attached._advice_requests._thread)
+                                    self.assertTrue(uncertain.ticket.pending)
+                                finally:
+                                    menu._replace_session(None)
+                        self.assertTrue(uncertain.ticket.pending)
+                        self.assertEqual(current.read_bytes() if current.exists() else None,
+                            None if damage in ("deleted", "legacy-ambiguous") else
+                            b'{"version":2,"agents":' if damage == "malformed" else b'{"version":999,"agents":{}}')
+                        self.assertEqual(legacy.read_bytes(), b'{"version":1,"timeout_seconds":137,"timeout_seconds":173}'
+                                         if damage == "legacy-ambiguous" else legacy_bytes)
+                    finally:
+                        current.write_bytes(confirmed_bytes)
+                        legacy.write_bytes(legacy_bytes)
+
+            safe_memory = AdviceSettings(None).for_workspace(isolated)
+            for damaged_bytes in (b'{"version":999}', b'{"version":2,"agents":'):
+                current.write_bytes(damaged_bytes)
+                failed_before_replace = AdviceSettingsUpdate.begin(isolated, safe_memory, safe_memory.update_timeout("190"))
+                with self.assertRaises(OSError):
+                    failed_before_replace.save()
+                self.assertIs(failed_before_replace.ticket.observation[0], PreferenceCommitState.NOT_PUBLISHED)
+                self.assertIs(failed_before_replace.reconcile(), safe_memory)
+                self.assertEqual(current.read_bytes(), damaged_bytes)
+                failed_before_replace.ticket.settle()
+
+            current.write_text('{"version":999}', encoding="utf-8")
+            future = AdviceSettings(None).for_workspace(isolated)
+            with self.assertRaises(OSError):
+                future.update_timeout("173").save(isolated)
+            self.assertEqual(current.read_text(), '{"version":999}')
+
         models = (
             ProviderModel("fixture-story", "Story fixture", None, "low", (ProviderEffort("low", "Low"),)),
             ProviderModel("fixture-other", "Other fixture", None, "high", (ProviderEffort("high", "High"),)),
         )
-        ready = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", models))
+        binary = root.parent / "catalog-fixture-binary"
+        binary.write_bytes(b"controlled executable identity")
+        binary_identity = LocalPathIdentity.capture(binary, directory=False)
+        selected_binary = mock.patch.object(settings_module, "_selected_executable", return_value=binary_identity)
+        selected_binary.start()
+        self.addCleanup(selected_binary.stop)
+        ready = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", models),
+            executable_identity=(binary_identity.path, binary_identity.device, binary_identity.inode),
+            executable_digest=advice_catalog.catalog_executable_digest(binary_identity))
         started, release = Event(), Event()
 
         def load(provider: str) -> ProviderCatalogDiscovery:
@@ -3281,8 +3875,7 @@ class CliTests(unittest.TestCase):
         def choose(lobby, field, value, *, ok=True):
             return request(lobby, "advice-setting", ok=ok, agent=PLOT_ARCHITECT, field=field, value=value)
 
-        executable = mock.Mock(path=Path("/fixture/codex"))
-        executable.current.return_value = True
+        executable = binary_identity
         with (
             mock.patch.object(advice_catalog, "find_story_codex", return_value=executable) as find,
             mock.patch.object(advice_catalog.ProviderCatalogService, "discover", side_effect=load) as discover,
@@ -3299,8 +3892,8 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(request(lobby), {**loading, "timeoutSeconds": 300})
                 finally:
                     release.set()
-                self.assertIs(await_snapshot(lobby._catalog), ready)
-                self.assertIs(lobby._catalog.snapshot(), ready)
+                self.assertEqual(await_snapshot(lobby._catalog), ready)
+                self.assertEqual(lobby._catalog.snapshot(), ready)
                 defaults = request(lobby)
                 self.assertEqual(defaults["catalogState"], "ready")
                 self.assertEqual(defaults["timeoutSeconds"], 300)
@@ -3308,7 +3901,8 @@ class CliTests(unittest.TestCase):
                 choose(lobby, "provider", "codex")
                 choose(lobby, "model", "fixture-story")
                 choose(lobby, "effort", "low")
-                self.assertEqual(choose(lobby, "provider", "antigravity", ok=False), "지원하지 않는 에이전트 제공자입니다.")
+                choose(lobby, "provider", "antigravity")
+                choose(lobby, "provider", "codex")
                 self.assertEqual(choose(lobby, "effort", "high", ok=False), "이 Codex 모델이 지원하는 추론 수준을 선택하세요.")
                 selected = {row["agent"]: row for row in request(lobby)["agents"]}
                 chosen = selected.pop(PLOT_ARCHITECT)
@@ -3345,7 +3939,7 @@ class CliTests(unittest.TestCase):
                 binding = lobby._session._commands._service._bindings[PLOT_ARCHITECT]
                 self.assertEqual((binding.provider, binding.model, binding.effort, binding.timeout_seconds),
                                  ("codex", "fixture-story", "low", 137))
-                preference = root / ".git" / "story-advice-settings.json"
+                preference = root / ".git" / "story-advice-settings-v2.json"
                 accepted_bytes = preference.read_bytes()
                 self.assertEqual(preference.stat().st_mode & 0o777, 0o600)
                 host = lobby._session._commands
@@ -3353,7 +3947,7 @@ class CliTests(unittest.TestCase):
                     self.assertIn("에이전트 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", request(lobby, "timeout", value="300", ok=False))
                     self.assertIn("에이전트 설정을 저장할 수 없습니다. 이전 설정을 유지했습니다.", choose(lobby, "model", "fixture-other", ok=False))
                 self.assertEqual([call.args[1] for call in replace_file.call_args_list], [preference.name] * 2)
-                self.assertFalse(list(preference.parent.glob(".story-advice-settings.json-*")))
+                self.assertFalse(list(preference.parent.glob(".story-advice-settings-v2.json-*")))
                 self.assertEqual(request(lobby), saved)
                 self.assertIs(lobby._session._commands, host)
                 self.assertEqual(preference.read_bytes(), accepted_bytes)
@@ -3379,23 +3973,24 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(request(lobby), {**independent, "timeoutSeconds": 300})
                 default_rows = {row["agent"]: row for row in defaults["agents"]}
                 invalid = json.loads(accepted_bytes)
-                invalid["agents"][LEAD_ORCHESTRATOR] = {
+                invalid["agents"][LEAD_ORCHESTRATOR] = {"provider": "codex", "providers": {"codex": {
                     "provider": "codex", "model": "fixture-other", "effort": "high", "effort_model": "fixture-other",
-                }
+                }}}
                 try:
                     for invalid_model, invalid_effort in (("fixture-unlisted", "high"), ([], "invalid effort")):
-                        invalid["agents"][PLOT_ARCHITECT]["effort"] = invalid_effort
-                        invalid["agents"][CHARACTER_CUSTODIAN] = {
+                        invalid["agents"][PLOT_ARCHITECT]["providers"]["codex"]["effort"] = invalid_effort
+                        invalid["agents"][CHARACTER_CUSTODIAN] = {"provider": "codex", "providers": {"codex": {
                             "provider": "codex", "model": invalid_model, "effort": "low", "effort_model": invalid_model,
-                        }
+                        }}}
                         preference.write_text(json.dumps(invalid), encoding="utf-8")
                         request(lobby, "workspace-open", path=str(worktree))
                         bindings = lobby._session._commands._service._bindings
                         rows = {row["agent"]: row for row in request(lobby)["agents"]}
                         expected = {
-                            PLOT_ARCHITECT: ("fixture-story", None, "fixture-story", None),
-                            CHARACTER_CUSTODIAN: (default_rows[CHARACTER_CUSTODIAN]["model"],
-                                                  default_rows[CHARACTER_CUSTODIAN]["effort"], None, None),
+                            PLOT_ARCHITECT: ("fixture-story", invalid_effort if invalid_effort == "high" else None,
+                                             "fixture-story", invalid_effort if invalid_effort == "high" else None),
+                            CHARACTER_CUSTODIAN: ((invalid_model, "low", invalid_model, "low") if isinstance(invalid_model, str) else
+                                (default_rows[CHARACTER_CUSTODIAN]["model"], default_rows[CHARACTER_CUSTODIAN]["effort"], None, None)),
                             LEAD_ORCHESTRATOR: ("fixture-other", "high", "fixture-other", "high"),
                         }
                         for agent, (model, effort, model_override, effort_override) in expected.items():
@@ -3415,8 +4010,15 @@ class CliTests(unittest.TestCase):
                 failure = await_snapshot(lobby._catalog)
                 self.assertEqual(failure, ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED))
                 self.assertIs(lobby._catalog.snapshot(), failure)
-                self.assertEqual(choose(lobby, "model", "fixture-story", ok=False), "Codex 모델 목록에서 모델을 선택하세요.")
                 failed = request(lobby)
+                before_selection = preference.read_bytes()
+                before_inode = preference.stat().st_ino
+                choose(lobby, "model", "fixture-story")
+                self.assertEqual(choose(lobby, "model", "fixture-unlisted", ok=False),
+                                 "Codex 모델 목록에서 모델을 선택하세요.")
+                self.assertEqual(request(lobby), failed)
+                self.assertEqual(preference.read_bytes(), before_selection)
+                self.assertEqual(preference.stat().st_ino, before_inode)
                 self.assertEqual((failed["catalogState"], failed["models"], failed["agents"]), ("failed", [], saved["agents"]))
                 self.assertEqual(failed["timeoutSeconds"], 137)
                 request(lobby, "timeout", value="9007199254740991")
@@ -3436,7 +4038,7 @@ class CliTests(unittest.TestCase):
                                      (defaults["agents"], 173))
                     invalid = json.loads(accepted_bytes)
                     invalid["timeout_seconds"] = 0
-                    invalid["agents"][PLOT_ARCHITECT]["effort"] = "invalid effort"
+                    invalid["agents"][PLOT_ARCHITECT]["providers"]["codex"]["effort"] = "invalid effort"
                     preference.write_text(json.dumps(invalid), encoding="utf-8")
                     partial = AdviceSettings(None).for_workspace(root)
                     self.assertEqual(partial.timeout_seconds, 60)
@@ -3444,7 +4046,7 @@ class CliTests(unittest.TestCase):
                                      {**row, "effort": None, "effortOverride": None} for row in saved["agents"])
                     self.assertEqual(partial.agent_choices(root), expected)
                     invalid["timeout_seconds"] = 300
-                    invalid["agents"][PLOT_ARCHITECT]["model"] = []
+                    invalid["agents"][PLOT_ARCHITECT]["providers"]["codex"]["model"] = []
                     preference.write_text(json.dumps(invalid), encoding="utf-8")
                     partial = AdviceSettings(None).for_workspace(root)
                     self.assertEqual(partial.timeout_seconds, 300)
@@ -4907,7 +5509,6 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("document", source="draft")["buffer"], written)
             self.assertEqual(edit["revision"], failed["revision"])
             direct = written + "\n별도로 적은 관찰.\n"
-            self.assertIn(replacement, direct)
             edited = outline("edit", revision=edit["revision"], buffer=direct)["outline"]
             stale, = exchange(frame(
                 "stale-outline", "editor-outline", operation="apply",
@@ -4919,12 +5520,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("apply", revision=edited["revision"], path=path, buffer=""),
                              {"buffer": direct, **clean})
 
-            resumed = outline("start", path=path, buffer=direct)["outline"]
-            self.assertTrue(resumed["restored_work"])
+            resumed = outline("start", path=path, buffer=direct)
+            self.assertNotIn("history_incomplete", [notice["code"] for notice in resumed["persistence_notices"]])
+            self.assertTrue(resumed["outline"]["restored_work"])
             self.assertEqual(outline("document", source="draft")["buffer"], direct)
             restored_turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
             self.assertEqual(next(turn for turn in restored_turns if turn["id"] == explanation["id"]), explanation)
-            outline("discard", revision=resumed["revision"])
+            outline("discard", revision=resumed["outline"]["revision"])
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]
             outline("transform", revision=started["revision"], preset="essay", proposal_id=None)

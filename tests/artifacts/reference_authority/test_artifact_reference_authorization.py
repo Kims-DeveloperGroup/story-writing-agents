@@ -1180,18 +1180,18 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         text = "response_text"
         citations = "cited_read_ids"
-        lead = {text: "가" * 500}
-        specialist = {text: "가" * 2000, citations: ["r01"] * 16}
+        lead = {text: "\U0001f318" * 500}
+        specialist = {text: "\U0001f318" * 2000, citations: ["r01"] * 16}
         extra = "$: contains 1 unexpected properties"
         missing = "required property is missing"
         for purpose, approved, valid, invalid in (
             (AdvicePurpose.WORKFLOW_ADVICE, (), lead, (
-                ({text: "가" * 501}, "$.response_text: expected at most 500 characters, got 501"),
+                ({text: "\U0001f318" * 501}, "$.response_text: expected at most 500 characters, got 501"),
                 ({**lead, citations: ["r01"]}, extra),
                 ({}, f"$.{text}: {missing}"),
             )),
             (AdvicePurpose.SPECIALIST_REVIEW, (ArtifactReference(_CORE_PATH),), specialist, (
-                ({**specialist, text: "가" * 2001}, "$.response_text: expected at most 2000 characters, got 2001"),
+                ({**specialist, text: "\U0001f318" * 2001}, "$.response_text: expected at most 2000 characters, got 2001"),
                 ({**specialist, "extra": True}, extra),
                 ({**specialist, citations: ["r17"]}, "$.cited_read_ids[0]: expected one of"),
                 ({**specialist, citations: ["r01"] * 17}, "$.cited_read_ids: expected at most 16 items, got 17"),

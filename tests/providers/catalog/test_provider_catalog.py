@@ -189,7 +189,7 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(field.name for field in fields(ProviderCatalogDiscovery)),
-            ("provider", "state", "catalog"),
+            ("provider", "state", "catalog", "executable_identity", "executable_digest"),
         )
 
         effort = ProviderEffort("future_2", "future_2", "Future-safe")
@@ -231,6 +231,23 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
                 self.assertFalse(hasattr(story_writing_agents, name))
 
     def test_projection_models_reject_unsafe_duplicates_and_bad_defaults(self) -> None:
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from story_writing_agents.writing_codex_path import LocalPathIdentity
+        from story_writing_agents.writing_advice_catalog import catalog_executable_digest
+        with TemporaryDirectory() as temporary:
+            binary = Path(temporary) / "provider"
+            binary.write_bytes(b"catalog identity")
+            identity = LocalPathIdentity.capture(binary, directory=False)
+            catalog = ProviderCatalog("codex", (ProviderModel("safe", "Safe", None, None, ()),))
+            ready = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, catalog,
+                executable_identity=(identity.path, identity.device, identity.inode),
+                    executable_digest=catalog_executable_digest(identity))
+            self.assertEqual(ready.executable_identity, (identity.path, identity.device, identity.inode))
+            with self.assertRaises((TypeError, ValueError)):
+                ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED,
+                    executable_identity=ready.executable_identity)
+
         effort = ProviderEffort("low", "low")
         invalid = (
             lambda: ProviderEffort("LOW", "low"),
