@@ -2377,6 +2377,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 from story_writing_agents.writing_advice_availability import AvailabilityDecision, AvailabilityState
                 for named_request in (False, True):
                     for reviewing in (False, True):
+                        (worktree / outline_path).write_text(
+                            missing_ending + f"\nWarning fixture {named_request=}, {reviewing=}.\n", encoding="utf-8",
+                        )
                         a_profile = replace(original_profiles[PLOT_ARCHITECT], model="warning-A", effort="low")
                         b_profile = replace(a_profile, model="warning-B", effort="high")
                         session.update_advice_settings({**original_profiles, PLOT_ARCHITECT: a_profile}, None, timeout_seconds=60,

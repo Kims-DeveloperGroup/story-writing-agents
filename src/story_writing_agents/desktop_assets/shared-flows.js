@@ -366,7 +366,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     const label = !override && effective ? "기본값 (" + effective + ")" : "기본값";
     const options = [{ value: "", label }, ...choices];
     if (override && !choices.some(choice => choice.value === override)) {
-      options.push({ value: override, label: override + " · 사용 불가", disabled: true });
+      options.push({ value: override, label: override + " · 지원 여부 미확인", disabled: true });
     }
     setOptions(control, options, override || "");
   }
@@ -391,12 +391,12 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     const model = models.find(item => item.identity === profile?.model);
     setChoices(fields.model, models.map(item => ({ value: item.identity, label: item.label })),
       profile?.modelOverride, model?.label || profile?.model);
-    fields.model.disabled = pending || !codex || !models.length;
+    fields.model.disabled = pending || !codex || (!models.length && !profile?.modelOverride);
 
     const efforts = model?.efforts || [];
     setChoices(fields.effort, efforts.map(item => ({ value: item.identity, label: item.label })),
       profile?.effortOverride, profile?.effort);
-    fields.effort.disabled = pending || !codex || !efforts.length;
+    fields.effort.disabled = pending || !codex || (!efforts.length && !profile?.effortOverride);
 
     const warnings = [error, snapshot?.refreshWarning, snapshot?.cleanupWarning].filter(Boolean).join(" ");
     const message = warnings || (

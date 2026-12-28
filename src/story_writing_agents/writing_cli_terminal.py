@@ -555,7 +555,7 @@ class _WritingMenu:
         current = profile[f"{field}Override"]
         selected = "default" if current is None else f"value:{current}"
         if current is not None and not any(item.identity == selected for item in choices):
-            choices += (Choice(selected, f"{current} · 사용 불가", enabled=False),)
+            choices += (Choice(selected, f"{current} · 지원 여부 미확인", enabled=False),)
         if not any(item.enabled and item.identity == selected for item in choices):
             selected = None
         action = self.ui.choose(

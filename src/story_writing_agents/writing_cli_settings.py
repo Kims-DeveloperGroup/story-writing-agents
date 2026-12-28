@@ -251,7 +251,7 @@ class AdviceSettings:
                 choice = option.for_provider(provider)
                 if value == choice.model:
                     return self
-                if value is None:
+                if value is None and choice.effort is None:
                     return self._with_options(option.with_provider_selection(provider, replace(choice, model=None)))
                 executable = _selected_executable(root, provider)
                 catalog = _catalog_for_executable(discovery, provider, executable)

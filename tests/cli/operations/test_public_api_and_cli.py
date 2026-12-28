@@ -3647,9 +3647,11 @@ class CliTests(unittest.TestCase):
                         lobby._advice = before_ui
                         lobby._settings_updates[isolated] = pending_ui
                         reply = lobby.receive(json.dumps({"id": "automatic", "action": "advice-settings", "data": {}}).encode())
-                        self.assertFalse(reply["ok"])
-                        self.assertIs(lobby._advice, before_ui)
-                        self.assertTrue(pending_ui.ticket.pending)
+                        self.assertIs(reply["ok"], conflicting, reply)
+                        assert_terminal_snapshot(lobby._advice, before_ui)
+                        self.assertIs(pending_ui.ticket.pending, not conflicting)
+                        if conflicting:
+                            self.assertEqual(reply["result"]["timeoutSeconds"], before_ui.timeout_seconds)
                         reply = lobby.receive(json.dumps({"id": "explicit", "action": "advice-settings", "data": {"recheck": True}}).encode())
                         self.assertTrue(reply["ok"], reply)
                         self.assertEqual(reply["result"]["timeoutSeconds"], 185)
@@ -3658,8 +3660,11 @@ class CliTests(unittest.TestCase):
                         theme=mock.Mock(), catalog=mock.Mock(), settings_updates={isolated: pending_ui})
                     assert_terminal_snapshot(menu.settings, before_ui)
                     self.assertTrue(pending_ui.ticket.pending)
-                    self.assertFalse(menu._reconcile_settings())
+                    self.assertIs(menu._reconcile_settings(), conflicting)
+                    assert_terminal_snapshot(menu.settings, before_ui)
+                    self.assertIs(pending_ui.ticket.pending, not conflicting)
                     self.assertTrue(menu._reconcile_settings(accept_current=True))
+                    self.assertTrue(menu._refresh_settings())
                     self.assertEqual(menu.settings.timeout_seconds, 185)
                 self.assertFalse(pending_ui.ticket.pending)
                 self.assertEqual(current.read_bytes(), third_revision_bytes)
