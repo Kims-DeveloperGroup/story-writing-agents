@@ -335,7 +335,9 @@ class AdvicePanel:
         segments = margin
         start = 0
         for end in range(1, len(cells) + 1):
-            if end == len(cells) or cells[end][1] != cells[start][1]:
+            # A highlight can start on the continuation of a wide glyph.
+            # Keep that cell in the same segment as the glyph's first cell.
+            if end == len(cells) or (cells[end][0] and cells[end][1] != cells[start][1]):
                 segments.append((start, "".join(char for char, _ in cells[start:end]), cells[start][1]))
                 start = end
         return tuple(segments)
