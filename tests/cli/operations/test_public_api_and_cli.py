@@ -3659,7 +3659,7 @@ class CliTests(unittest.TestCase):
                     menu = _WritingMenu(isolated, mock.Mock(), before_ui, preference=isolated.parent / "appearance",
                         theme=mock.Mock(), catalog=mock.Mock(), settings_updates={isolated: pending_ui})
                     assert_terminal_snapshot(menu.settings, before_ui)
-                    self.assertTrue(pending_ui.ticket.pending)
+                    self.assertIs(pending_ui.ticket.pending, not conflicting)
                     self.assertIs(menu._reconcile_settings(), conflicting)
                     assert_terminal_snapshot(menu.settings, before_ui)
                     self.assertIs(pending_ui.ticket.pending, not conflicting)
