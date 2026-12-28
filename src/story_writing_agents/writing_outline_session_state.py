@@ -535,7 +535,7 @@ def _hydrate_history(
     incomplete = False
     total = 0
     for ref in frame.history_refs:
-        if ref.answer_id is None and (not ref.plot_accepted or ref.work_key == "evaluation"):
+        if ref.answer_id is None and (not ref.plot_accepted or ref.work_key in ("evaluation", "item-review")):
             turns.append(OutlineRestoredTurn(ref, None, None, None))
             continue
         if total >= _MAX_HISTORY_BYTES:
