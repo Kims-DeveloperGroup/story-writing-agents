@@ -62,7 +62,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const overlay = element("outline-evaluation-overlay");
   const composerPending = element("outline-composer-pending");
   const transcript = element("outline-transcript");
+  const dialogue = element("outline-dialogue");
   const guideScroll = element("outline-guide-scroll");
+  const dialogueJump = element("outline-dialogue-jump");
   const proposalCard = element("outline-edit-review");
   const proposalFallback = element("outline-proposal-fallback");
   const reviewBanner = element("outline-item-review");
@@ -1076,6 +1078,140 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
+  const dialogueScrollState = () => ({
+    follow: true, initial: true, serial: 0, direction: 0, distance: 0, arrival: false, authors: new Map()
+  });
+
+  function dialogueItems() {
+    return [...dialogue.children].flatMap(item => item === transcript ? [...transcript.children] : [item]);
+  }
+
+  const dialogueKey = item => item.dataset.outlineDialogueKey || item.id;
+  const markDialogueItem = (item, key) => {
+    item.dataset.outlineDialogueKey = key;
+    transcript.append(item);
+  };
+
+  function guideGeometry() {
+    const height = guideScroll.clientHeight;
+    if (!dialog.open || !height) return null;
+    const content = guideScroll.scrollHeight;
+    const top = Math.min(Math.max(0, content - height), Math.max(0, guideScroll.scrollTop));
+    const edge = guideScroll.getBoundingClientRect().top + guideScroll.clientTop;
+    const bounds = dialogue.getBoundingClientRect();
+    const first = Math.max(0, top + bounds.top - edge);
+    const last = Math.max(first, Math.min(content - height, top + bounds.bottom - edge - height));
+    return { top, edge, height, content, width: guideScroll.clientWidth, first, last };
+  }
+
+  function rememberGuidePosition(scroll, view) {
+    scroll.viewport = view;
+    const item = dialogueItems().find(card => {
+      const rect = card.getBoundingClientRect();
+      return dialogueKey(card) && rect.height > 0 && rect.bottom > view.edge && rect.top < view.edge + view.height;
+    });
+    scroll.anchor = item && { key: dialogueKey(item), offset: item.getBoundingClientRect().top - view.edge };
+  }
+
+  function clearDialogueJump(scroll) {
+    scroll.direction = 0;
+    scroll.distance = 0;
+    scroll.arrival = false;
+  }
+
+  function showDialogueJump(scroll, view) {
+    const direction = scroll.arrival ? 1 : scroll.distance >= 64 ? scroll.direction : 0;
+    const canJump = view && view.last - view.first > 1 &&
+      (direction < 0 ? view.top - view.first > 1 : direction > 0 && view.last - view.top > 1);
+    if (!canJump) {
+      if (document.activeElement === dialogueJump && view) guideScroll.focus({ preventScroll: true });
+      dialogueJump.hidden = true;
+      return;
+    }
+    dialogueJump.dataset.direction = direction < 0 ? "first" : "last";
+    const label = direction < 0 ? "↑ 첫 대화" : "↓ 마지막 대화";
+    if (dialogueJump.textContent !== label) dialogueJump.textContent = label;
+    dialogueJump.hidden = false;
+  }
+
+  function sameGuideLayout(view, previous) {
+    return view && previous && previous.height === view.height &&
+      previous.width === view.width && previous.content === view.content;
+  }
+
+  function trackDialogueScroll(s, view) {
+    const scroll = s.dialogueScroll;
+    const previous = scroll.viewport;
+    if (!sameGuideLayout(view, previous)) return false;
+    const withinDialogue = top => Math.max(view.first, Math.min(top, view.last));
+    const delta = withinDialogue(view.top) - withinDialogue(previous.top);
+    if (!delta) {
+      if (view.top !== previous.top) rememberGuidePosition(scroll, view);
+      return false;
+    }
+    scroll.initial = false;
+    const direction = Math.sign(delta);
+    const atLast = view.last - view.top <= 1;
+    scroll.follow = atLast || (direction > 0 && scroll.follow);
+    if (atLast || view.top - view.first <= 1) clearDialogueJump(scroll);
+    else {
+      if (scroll.direction !== direction) scroll.distance = 0;
+      if (direction < 0) scroll.arrival = false;
+      scroll.direction = direction;
+      scroll.distance += Math.abs(delta);
+    }
+    rememberGuidePosition(scroll, view);
+    return true;
+  }
+
+  function visibleDialogueItem(keys, items) {
+    for (const key of keys) {
+      const item = items.find(card => dialogueKey(card) === key && card.getClientRects().length);
+      if (item) return item;
+    }
+    return null;
+  }
+
+  function syncDialogueScroll(s) {
+    const scroll = s.dialogueScroll;
+    let view = guideGeometry();
+    if (!view) {
+      showDialogueJump(scroll, null);
+      return;
+    }
+    const items = dialogueItems();
+    const target = scroll.target && visibleDialogueItem(scroll.target.keys, items);
+    let top = scroll.viewport?.top ?? 0;
+    if (scroll.anchor) {
+      const anchor = visibleDialogueItem([scroll.anchor.key], items);
+      if (anchor) top = view.top + anchor.getBoundingClientRect().top - view.edge - scroll.anchor.offset;
+    }
+    if (target) {
+      if (scroll.follow || scroll.target.kind === "author") {
+        top = Math.min(view.last, view.top + target.getBoundingClientRect().top - view.edge);
+        clearDialogueJump(scroll);
+      } else if (scroll.target.kind === "result" && view.last - top > 1) {
+        clearDialogueJump(scroll);
+        scroll.arrival = true;
+      }
+      scroll.target = undefined;
+      scroll.initial = false;
+    } else if (scroll.initial && (s.historyReady || (!s.historyGroup && s.view))) {
+      const latest = visibleDialogueItem(scroll.latest || [], items) ||
+        visibleDialogueItem(["outline-message", "outline-question", "outline-proposal-fallback"], items);
+      if (latest) {
+        top = Math.min(view.last, view.top + latest.getBoundingClientRect().top - view.edge);
+        scroll.initial = false;
+      }
+    }
+    // Leave native momentum alone if rendering has not moved the reading anchor.
+    if (Math.abs(guideScroll.scrollTop - top) >= 0.5) guideScroll.scrollTop = top;
+    view = guideGeometry();
+    if (scroll.arrival && view.last - view.top <= 1) clearDialogueJump(scroll);
+    showDialogueJump(scroll, view);
+    rememberGuidePosition(scroll, view);
+  }
+
   function drawTranscript(s) {
     const records = s.view?.proposal_history || [];
     const itemReviews = new Map((s.view?.item_review?.results || []).map(item => [item.id, item]));
@@ -1120,8 +1256,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const signature = JSON.stringify([shown, records, [...history], activeId, [...itemReviews], changed, reviewFreshness,
       s.labelSignature, currentRecords, s.currentTurn?.accepted, resumedResponse]);
     if (s.transcriptSignature !== signature) {
-      const top = guideScroll.scrollTop;
-      const closeToEnd = guideScroll.scrollHeight - guideScroll.clientHeight - top < 30;
+      const scroll = s.dialogueScroll;
       const focused = document.activeElement;
       const activeControl = focused?.dataset.outlineProposalControl;
       const detailFocus = focused?.dataset.outlineReviewDetail;
@@ -1131,17 +1266,27 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const seen = new Set();
       function appendProposal(record, correlated) {
         seen.add(record.edit.id);
-        if (record.edit.id === activeId) transcript.append(proposalCard);
-        else transcript.append(pastProposalCard(s, record, correlated));
+        const card = record.edit.id === activeId ? proposalCard : pastProposalCard(s, record, correlated);
+        const key = "proposal:" + record.edit.id;
+        markDialogueItem(card, key);
+        return key;
       }
       const renderedReviews = new Set();
+      function appendReview(review) {
+        const key = "review:" + review.id;
+        markDialogueItem(itemReviewCard(s, review, changed, latestCompleted), key);
+        renderedReviews.add(review.id);
+        return key;
+      }
+      scroll.latest = [];
       for (const turn of shown) {
         const review = itemReviews.get(turn.id);
         if (review) {
-          if (!renderedReviews.has(review.id)) transcript.append(itemReviewCard(s, review, changed, latestCompleted));
-          renderedReviews.add(review.id);
+          if (!renderedReviews.has(review.id)) scroll.latest = [appendReview(review)];
           continue;
         }
+        const key = turn.scrollId || turn.id;
+        const entry = [];
         if (turn.text) {
           const currentRecord = currentRecords.includes(turn.id);
           const accepted = turn.accepted || (currentRecord && s.currentTurn?.accepted);
@@ -1150,7 +1295,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
               turn.state === "completed" ? "완료됨" : "확인되지 않음";
           const card = plotCard("나", turn.text, state, "author");
           card.dataset.state = turn.state;
-          transcript.append(card);
+          const author = "author:" + (scroll.authors.get(turn.id) || key);
+          entry.push(author);
+          markDialogueItem(card, author);
         }
         const related = records.find(record => record.edit.id === turn.action_proposal_id);
         const label = actionResults[turn.action] || (turn.phase === "outline_review" ? "전체 개요 평가" : "");
@@ -1160,7 +1307,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const todo = !historical && kind === "todo" ? s.view?.todos.find(item => item.id === target) : null;
         const scope = historical || related?.edit.section || todo?.scope || (kind === "scope" ? target : null);
         const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(" · ");
-        if (targetLabel) transcript.append(node("p", targetLabel, "outline-task-meta"));
+        if (targetLabel) markDialogueItem(node("p", targetLabel, "outline-task-meta"), "context:" + key);
         if (turn.response) {
           const state = resumedResponse === turn.id ? "이전 논의 이어가기" : "";
           const card = plotCard("플롯 및 구성 설계", turn.response, state, "agent");
@@ -1168,17 +1315,28 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           if (turn.state === "completed" && turn.response_metadata) {
             card.append(responseMetadataFooter(turn.response_metadata));
           }
-          transcript.append(card);
+          const response = "reply:" + key;
+          entry.push(response);
+          markDialogueItem(card, response);
         }
         if (turn.error || ["failed", "cancelled", "interrupted"].includes(turn.state)) {
-          transcript.append(node("p", turn.error || "요청 미완료", "error"));
+          const error = "error:" + key;
+          entry.push(error);
+          markDialogueItem(node("p", turn.error || "요청 미완료", "error"), error);
         }
         const linked = records.find(record => record.edit.id === turn.proposal_id && record.history_record_id === turn.id);
-        if (linked && !seen.has(linked.edit.id)) appendProposal(linked, true);
+        if (linked && !seen.has(linked.edit.id)) entry.push(appendProposal(linked, true));
+        if (entry.length) scroll.latest = entry;
       }
-      for (const record of records) if (!seen.has(record.edit.id)) appendProposal(record, false);
+      const hasTurnStart = scroll.latest.length > 0;
+      for (const record of records) if (!seen.has(record.edit.id)) {
+        const key = appendProposal(record, false);
+        if (!hasTurnStart) scroll.latest = [key];
+      }
       for (const review of itemReviews.values()) {
-        if (!renderedReviews.has(review.id)) transcript.append(itemReviewCard(s, review, changed, latestCompleted));
+        if (renderedReviews.has(review.id)) continue;
+        const key = appendReview(review);
+        if (!hasTurnStart) scroll.latest = [key];
       }
       s.transcriptSignature = signature;
       if (staticFocused && focused.isConnected && !focused.hidden) focused.focus({ preventScroll: true });
@@ -1186,16 +1344,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         control.dataset.outlineProposalControl === activeControl)?.focus({ preventScroll: true });
       else if (detailFocus) [...transcript.querySelectorAll("[data-outline-review-detail]")].find(control =>
         control.dataset.outlineReviewDetail === detailFocus)?.focus({ preventScroll: true });
-      guideScroll.scrollTop = closeToEnd || s.scrollResult ? guideScroll.scrollHeight : top;
-      s.scrollResult = undefined;
-    }
-    if (s.scrollResponseId && guideScroll.clientHeight) {
-      const answer = [...transcript.querySelectorAll("[data-outline-history-id]")].find(card =>
-        card.dataset.outlineHistoryId === s.scrollResponseId);
-      if (answer) {
-        guideScroll.scrollTop += answer.getBoundingClientRect().top - guideScroll.getBoundingClientRect().top;
-        s.scrollResponseId = undefined;
-      }
     }
     for (const control of transcript.querySelectorAll("[data-outline-proposal-control]")) {
       control.disabled = busy(s) || Boolean(s.pending || s.opinion) || conflict(s);
@@ -1220,7 +1368,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           before = data.next_cursor;
         } while (before);
         s.historyUnavailable = false;
+        s.historyReady = true;
         s.turns = previous.reverse();
+        const authors = s.dialogueScroll.authors;
+        for (const turn of s.localTurns) {
+          if (!turn.text) continue;
+          const replacement = s.turns.find(record => record.text === turn.text &&
+            (turn.recordIds ? turn.recordIds.includes(record.id) :
+              turn === s.currentTurn && !turn.baseline.includes(record.id)));
+          if (replacement) authors.set(replacement.id, turn.scrollId);
+        }
         const ids = new Set(previous.map(turn => turn.id));
         s.localTurns = s.localTurns.filter(turn => turn === s.currentTurn || !turn.recordIds?.some(id => ids.has(id)));
         render(s);
@@ -1228,23 +1385,52 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         // The authoritative card and draft remain accessible if History is unavailable.
         if (live(s) && s.historyLoadKey === key) {
           s.historyUnavailable = true;
+          s.historyReady = true;
           render(s);
         }
       }
     })();
   }
 
+  function dialogueResultKeys(view) {
+    const keys = (view?.item_review?.results || []).map(review => "review:" + review.id);
+    if (view?.proposed_edit) keys.push("proposal:" + view.proposed_edit.id);
+    for (const record of view?.proposal_history || []) keys.push("proposal:" + record.edit.id);
+    return keys;
+  }
+
+  function queueDialogueResult(s, turn, settled) {
+    if (turn.scrollGroup !== s.historyGroup) return;
+    const keys = turn.state === "failed"
+      ? ["error:" + turn.scrollId, ...(turn.recordIds || []).map(id => "error:" + id)]
+      : [
+        ...(settled?.responses || []).filter(item => item.response_id && item.response && item.response_metadata)
+          .map(item => item.record_id || item.response_id).reverse().flatMap(id => ["reply:" + id, "review:" + id]),
+        ...(turn.response ? ["reply:" + turn.scrollId] : []),
+        ...dialogueResultKeys(s.view).filter(key => !turn.resultBaseline.has(key)),
+        ...(turn.recordIds || []).flatMap(id => ["reply:" + id, "review:" + id])
+      ];
+    if (keys.length) s.dialogueScroll.target = { kind: turn.state === "failed" ? "error" : "result", keys };
+  }
+
   function beginTurn(s, operation, args, options = {}) {
     if (!providerAction(s, operation)) return;
     s.startedAt = performance.now();
     const text = args.answer ?? args.request ?? args.topic ?? null;
+    const scroll = s.dialogueScroll;
     s.currentTurn = { text, response: null, accepted: false, state: "sending", operation,
       answerCount: s.view.answers.length, baseline: [...historyRecordIds(s.view)], targetSerial: s.targetSerial,
-      todoId: args.todo_id, opinion: options.opinion, opinionText: options.opinionText };
+      todoId: args.todo_id, opinion: options.opinion, opinionText: options.opinionText,
+      scrollId: "local-" + ++scroll.serial, scrollGroup: s.historyGroup, resultBaseline: new Set(dialogueResultKeys(s.view)) };
     s.accepted = false;
     s.localTurns.push(s.currentTurn);
     if (text !== null && !options.opinion) reply.value = "";
-    s.scrollResult = s.currentTurn;
+    if (text) {
+      scroll.follow = true;
+      scroll.initial = false;
+      clearDialogueJump(scroll);
+      scroll.target = { kind: "author", keys: ["author:" + s.currentTurn.scrollId] };
+    }
   }
 
   function finishTurn(s, result) {
@@ -1284,7 +1470,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       else if (turn.text && !reply.value && s.view.answers.length <= turn.answerCount) reply.value = turn.text;
     }
     if (turn.state === "completed" && turn.operation === "propose") s.requestEdit = false;
-    s.scrollResult = turn;
+    queueDialogueResult(s, turn, settled);
     s.currentTurn = undefined;
     s.feedbackProposalId = undefined;
     s.initialEvaluationActive = false;
@@ -1558,6 +1744,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function render(s) {
+    trackDialogueScroll(s, guideGeometry());
     const view = s.view;
     const locked = busy(s);
     const reviewing = locked || Boolean(s.pending);
@@ -1903,6 +2090,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     renderTodos(s);
     renderSections(s, fresh);
     renderContext(s);
+    syncDialogueScroll(s);
     if (wasProtected !== protectedTarget) {
       wasProtected = protectedTarget;
       updateControls?.();
@@ -1962,9 +2150,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.liveResponses.clear();
       s.historyLoadKey = undefined;
       s.historyUnavailable = false;
+      s.historyReady = false;
       s.transcriptSignature = undefined;
-      s.scrollResult = undefined;
-      s.scrollResponseId = undefined;
+      s.dialogueScroll = dialogueScrollState();
     }
     if (view.history_refs) {
       const activeIds = historyRecordIds(view);
@@ -1979,7 +2167,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (!response.response_id || !response.response || !response.response_metadata ||
           s.liveResponses.has(response.response_id)) continue;
       s.liveResponses.set(response.response_id, { ...response, request_id: settled.request_id });
-      s.scrollResponseId = response.record_id || response.response_id;
     }
     const turnTargetSerial = s.currentTurn?.targetSerial ?? s.targetSerial;
     finishTurn(s, result);
@@ -2558,7 +2745,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           const turn = s.currentTurn;
           turn.state = "failed";
           turn.error = error.message;
-          if (turn.error) s.scrollResult = turn;
+          if (turn.error) queueDialogueResult(s, turn);
           if (turn.operation === "start-todo" && turn.todoId) s.failedTodoStarts.add(turn.todoId);
           if (!turn.opinion && turn.text && !reply.value) reply.value = turn.text;
           s.currentTurn = undefined;
@@ -2657,6 +2844,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function close(s, restore) {
     closeReferencePicker(s, false);
     current = undefined;
+    dialogueJump.hidden = true;
     structuredEditor.reset();
     renderWaitingSummary(element("editor-outline-pending-summary"), "");
     renderWaitingSummary(element("outline-evaluation-summary"), "");
@@ -2688,6 +2876,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       entry, restore, pane: "guide", reader: "draft", selected: new Set(),
       todosOpen: true, sectionsExpanded: false, expandedSectionGroups: new Set(),
       raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], liveResponses: new Map(),
+      dialogueScroll: dialogueScrollState(),
       ideaHistoryOpen: new Set(), failedTodoStarts: new Set(), expandedReviewItems: new Set(),
       editorNodes: new Map(), fieldEdits: new Map()
     };
@@ -2816,6 +3005,34 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       sectionTabStop(event.target);
       rememberSectionViewport();
     }
+  });
+  guideScroll.addEventListener("scroll", () => {
+    const s = current;
+    const view = s && guideGeometry();
+    if (!view) return;
+    const scroll = s.dialogueScroll;
+    // A clamp from content or viewport layout is not an author scroll.
+    if (!sameGuideLayout(view, scroll.viewport)) rememberGuidePosition(scroll, view);
+    else trackDialogueScroll(s, view);
+    showDialogueJump(scroll, view);
+  }, { passive: true });
+  const observeDialogueLayout = new ResizeObserver(() => {
+    if (current) syncDialogueScroll(current);
+  });
+  observeDialogueLayout.observe(guideScroll);
+  observeDialogueLayout.observe(dialogue);
+  dialogueJump.addEventListener("click", () => {
+    const s = current;
+    const view = s && guideGeometry();
+    if (!view || dialogueJump.hidden) return;
+    const scroll = s.dialogueScroll;
+    scroll.follow = dialogueJump.dataset.direction === "last";
+    scroll.initial = false;
+    clearDialogueJump(scroll);
+    guideScroll.scrollTop = scroll.follow ? view.last : view.first;
+    const position = guideGeometry();
+    showDialogueJump(scroll, position);
+    rememberGuidePosition(scroll, position);
   });
   sectionList.addEventListener("scroll", () => {
     // Keep intentional browsing away from the focused row intact. A scroll

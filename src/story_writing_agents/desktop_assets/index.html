@@ -347,7 +347,9 @@
           <p id="outline-work-paused" hidden>현재 작업을 마쳤습니다.</p>
         </div>
         </div>
-        <div id="outline-guide-scroll">
+        <div id="outline-guide-viewport">
+        <div id="outline-guide-scroll" role="region" aria-label="플롯 설계 대화" tabindex="0">
+        <div id="outline-dialogue">
         <div id="outline-transcript" class="advice-transcript" aria-label="플롯 설계 대화 메시지"></div>
         <p id="outline-dialogue-warning" class="outline-task-meta" hidden></p>
         <p id="outline-message" hidden></p>
@@ -374,6 +376,7 @@
           </div>
         </section>
         </div>
+        </div>
         <div id="outline-conversion" hidden>
           <div id="outline-preset-fields">
             <label class="editor-field">
@@ -398,6 +401,8 @@
           <div id="outline-answers"></div>
           <button type="button" data-outline-action="add">선택한 답변 추가</button>
         </fieldset>
+        </div>
+          <button type="button" id="outline-dialogue-jump" aria-controls="outline-dialogue" hidden></button>
         </div>
         <div class="outline-composer">
           <p id="outline-queued-review" role="status" hidden></p>
