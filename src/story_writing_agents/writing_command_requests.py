@@ -101,6 +101,8 @@ class _CommandRequest:
     authentication: RequestAuthentication
     task: asyncio.Task[AdvisoryCommandOutcome]
     login: _LoginWorker | None = None
+    started: bool = False
+    interactive: bool = True
 
 
 class WritingCommandRequests:
@@ -135,6 +137,9 @@ class WritingCommandRequests:
         authentication = RequestAuthentication(run_external=run_external)
 
         async def execute() -> AdvisoryCommandOutcome:
+            request.started = True
+            if not request.interactive:
+                return await operation()
             with authentication.observe():
                 return await operation()
 
@@ -147,6 +152,19 @@ class WritingCommandRequests:
         request = self._get(operation_id)
         if not request.task.done():
             self._runner.run(asyncio.sleep(0), context=copy_context())
+        return self._snapshot(request)
+
+    def finish_without_authentication(self, operation_id: str) -> WritingCommandRequestSnapshot:
+        """Run the existing command once when the terminal could not present it."""
+        request = self._get(operation_id)
+        if request.started or request.task.done():
+            raise ValueError("이미 시작된 파일 요청에는 로그인 화면이 필요합니다.")
+        request.interactive = False
+
+        async def wait() -> None:
+            await asyncio.wait((request.task,))
+
+        self._runner.run(wait(), context=copy_context())
         return self._snapshot(request)
 
     def begin_authentication(self, operation_id: str) -> WritingCommandRequestSnapshot:

@@ -127,6 +127,32 @@ class ExternalViewContractTests(unittest.TestCase):
         operation.assert_not_called()
         self.assertEqual(writes, [])
 
+        from asyncio import Runner
+        from story_writing_agents.interactive_terminal import MenuTheme
+        from story_writing_agents.writing_advisory_host import AdvisoryCommandOutcome
+        from story_writing_agents.writing_command_requests import WritingCommandRequests
+        from story_writing_agents.writing_command_terminal import run_file_command
+        from story_writing_agents.writing_commands import CommandResult, CommandStatus
+        from story_writing_agents.writing_request_auth import request_browser_authentication
+
+        login = mock.AsyncMock()
+        local = mock.Mock(return_value=AdvisoryCommandOutcome(CommandResult(CommandStatus.COMPLETED)))
+
+        async def file_command():
+            self.assertFalse(await request_browser_authentication("antigravity", login))
+            return local()
+
+        with Runner() as runner:
+            owner = WritingCommandRequests(runner)
+            original = owner.start(file_command)
+            result = run_file_command(terminal, MenuTheme.LIGHT, owner, original)
+            self.assertIs(result.result.status, CommandStatus.COMPLETED)
+            with self.assertRaises(ValueError):
+                owner.poll(original.operation_id)
+        local.assert_called_once_with()
+        login.assert_not_called()
+        self.assertEqual(writes, [])
+
     def test_viewer_and_callback_opener_reject_non_boolean_transient_flag(self) -> None:
         writes: list[str] = []
         read_line = mock.Mock(return_value="q")

@@ -125,10 +125,13 @@ def run_file_command(
     except ExternalViewUnavailableError:
         if started:
             raise
-        _cancel_and_drain(requests, snapshot)
-        return AdvisoryCommandOutcome(CommandResult(
-            CommandStatus.FAILED, message="이 터미널에서 로그인 안내를 표시할 수 없습니다.",
-        ))
+        try:
+            completed = requests.finish_without_authentication(snapshot.operation_id)
+        except BaseException:
+            _cancel_and_drain(requests, snapshot)
+            raise
+        requests.release(snapshot.operation_id)
+        return _outcome(completed)
     except BaseException:
         if not started:
             _cancel_and_drain(requests, snapshot)
