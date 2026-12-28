@@ -24,7 +24,7 @@ from .writing_advisory_host import ADVICE_CLEANUP_WARNING, AdviceCleanupPending
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_cli_settings import AdviceSettings, AdviceSettingsUpdate
 from .writing_advice_preferences import PreferenceCommitState, PreferenceWriteUncertain
-from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, DesktopArchive
+from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, ARCHIVE_BACKGROUND_ACTIONS, DesktopArchive
 from .writing_desktop_auth import DesktopCodexAuth
 from .writing_desktop_editor import (
     BACKGROUND_ADVICE_ACTIONS, EDITOR_ACTION_FIELDS, HISTORY_ACTIONS, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION,
@@ -604,10 +604,15 @@ class _DesktopLobby:
             error = str(problem)
         response = {"id": identifier, "ok": error is None}
         if (not isinstance(action, str) or action not in (PREVIEW_ACTION, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION)
-                and action not in HISTORY_ACTIONS and action not in BACKGROUND_ADVICE_ACTIONS):
+                and action not in HISTORY_ACTIONS and action not in BACKGROUND_ADVICE_ACTIONS
+                and action not in ARCHIVE_BACKGROUND_ACTIONS):
             # A main-workspace switch already verified its inventory in this request.
             admitted = error is None and self._locations.active is not previous_location and self._session is None
             response["state"] = self._state(error, admitted_rows=admitted)
+        elif (action == "editor-command-poll" and isinstance(result, dict)
+              and result.get("state") != "running"):
+            # File effects occur after the initial bridge response; publish their current inventory now.
+            response["state"] = self._state(error)
         if result is not None:
             response["result"] = result
         if error is not None:
@@ -628,11 +633,15 @@ def _prepare_editor(session: WritingSession) -> DesktopEditor:
 
 def _close_attachment(editor: DesktopEditor | None, session: WritingSession | None) -> None:
     try:
-        if session is not None:
-            session.close()
-    finally:
         if editor is not None:
-            editor.close()
+            editor.cancel_pending_file_command()
+    finally:
+        try:
+            if session is not None:
+                session.close()
+        finally:
+            if editor is not None:
+                editor.close()
 
 
 def _request_id(value: object) -> str | int:

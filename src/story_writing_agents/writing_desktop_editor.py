@@ -23,6 +23,7 @@ from .writing_advice import AdviceMessage, AdvicePurpose
 from .writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn
 from .writing_advisory_host import AdvisoryCommandOutcome
 from .writing_advice_requests import AdviceRequestSnapshot
+from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
 from .writing_artifacts import MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference
 from .writing_commands import (
     AskSpecialist,
@@ -58,7 +59,8 @@ HISTORY_ACTIONS = frozenset({"editor-history-list", "editor-history-read", "edit
 RETRY_ACTIONS = frozenset({"editor-conversation-ask", "editor-conversation-review"})
 BACKGROUND_ADVICE_ACTIONS = frozenset({
     "editor-advice-start", "editor-advice-list", "editor-advice-poll",
-    "editor-advice-decide", "editor-advice-cancel",
+    "editor-advice-decide", "editor-advice-cancel", "editor-advice-sign-in", "editor-advice-sign-in-code",
+    "editor-command-poll", "editor-command-sign-in", "editor-command-sign-in-code", "editor-command-cancel",
 })
 OUTLINE_DIALOGUE_ACTION = "editor-outline-dialogue"
 _ADVICE_ACTIONS = frozenset({"editor-ask", "editor-review"}) | RETRY_ACTIONS
@@ -90,10 +92,17 @@ EDITOR_ACTION_FIELDS = {
     "editor-advice-poll": {"request_id"},
     "editor-advice-decide": {"request_id", "pending_id", "choice"},
     "editor-advice-cancel": {"request_id"},
+    "editor-advice-sign-in": {"request_id"},
+    "editor-advice-sign-in-code": {"request_id", "code"},
+    "editor-command-poll": {"operation_id"},
+    "editor-command-sign-in": {"operation_id"},
+    "editor-command-sign-in-code": {"operation_id", "code"},
+    "editor-command-cancel": {"operation_id"},
     "commit-candidates": set(),
     "commit-preview": {"paths", "message"},
     "commit-confirm": {"preview_id"},
     "commit-decide": {"pending_id", "choice"},
+    "commit-finish-confirmation": {"pending_id", "approved"},
     "commit-status": set(),
     "commit-session-status": {"session_id"},
 }
@@ -114,13 +123,23 @@ class DesktopEditor:
     def __init__(self, session: WritingSession) -> None:
         self._session = session
         self._runner = Runner()
+        self._file_requests = WritingCommandRequests(self._runner)
+        self._file_arguments: WritingArguments | None = None
+        self._file_completed: tuple[str, dict[str, object]] | None = None
         self._outline = DesktopOutline(session.open_outline_help)
         self._pending: tuple[str, WritingArguments, str | None] | None = None
 
+    def cancel_pending_file_command(self) -> None:
+        """Revoke an unfinished login before retiring its session attachment."""
+        self._file_requests.close()
+
     def close(self) -> None:
         self._pending = None
-        self._outline.close()
-        self._runner.close()
+        self.cancel_pending_file_command()
+        try:
+            self._outline.close()
+        finally:
+            self._runner.close()
 
     def dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
         try:
@@ -136,6 +155,19 @@ class DesktopEditor:
         if action == OUTLINE_DIALOGUE_ACTION:
             return self._outline_dialogue(_text(data["group_id"]), _optional_text(data["before"]))
         match action:
+            case "editor-command-poll":
+                operation_id = _text(data["operation_id"])
+                if self._file_completed is not None and self._file_completed[0] == operation_id:
+                    return self._file_completed[1]
+                return self._file_snapshot(self._file_requests.poll(operation_id))
+            case "editor-command-sign-in":
+                return self._file_snapshot(self._file_requests.begin_authentication(_text(data["operation_id"])))
+            case "editor-command-sign-in-code":
+                return self._file_snapshot(self._file_requests.provide_authentication_code(
+                    _text(data["operation_id"]), _text(data["code"]),
+                ))
+            case "editor-command-cancel":
+                return self._file_snapshot(self._file_requests.cancel(_text(data["operation_id"])))
             case "editor-advice-start":
                 return self._start_advice(data)
             case "editor-advice-list":
@@ -148,6 +180,12 @@ class DesktopEditor:
                 ))
             case "editor-advice-cancel":
                 return self._advice_snapshot(self._session.cancel_advice_request(_text(data["request_id"])))
+            case "editor-advice-sign-in":
+                return self._advice_snapshot(self._session.begin_advice_authentication(_text(data["request_id"])))
+            case "editor-advice-sign-in-code":
+                return self._advice_snapshot(self._session.provide_advice_authentication_code(
+                    _text(data["request_id"]), _text(data["code"]),
+                ))
             case "editor-open":
                 return self._submit(OpenDocument(_mode(data["mode"]), _optional_text(data["path"])))
             case "editor-save":
@@ -259,6 +297,13 @@ class DesktopEditor:
                 return _command(self._session.confirm_commit(_text(data["preview_id"])))
             case "commit-decide":
                 return _command(self._session.decide_commit(_decision(data)))
+            case "commit-finish-confirmation":
+                approved = data["approved"]
+                if type(approved) is not bool:
+                    raise ValueError("최종 커밋 승인 또는 취소를 선택하세요.")
+                return _command(self._session.finish_commit_confirmation(
+                    _text(data["pending_id"]), approved=approved,
+                ))
             case "commit-status":
                 return self._commit_status(self._session.session_id)
             case "commit-session-status":
@@ -314,7 +359,7 @@ class DesktopEditor:
                 "line_range": None if span is None else {"start": span.start, "end": span.end},
                 "expected_sha256": arguments.expected_sha256,
             }
-        return {
+        result: dict[str, object] = {
             "request_id": snapshot.request_id, "document_path": snapshot.document_path,
             "agent_id": snapshot.agent_id, "conversation_id": snapshot.conversation_id,
             "question": arguments.question if isinstance(arguments, AskSpecialist) else None,
@@ -329,6 +374,11 @@ class DesktopEditor:
                 "response_metadata": response_metadata_payload(snapshot.lead_explanation.response_metadata),
             },
         }
+        if snapshot.authentication is not None:
+            result["authentication"] = {
+                "provider": snapshot.authentication.provider, "status": snapshot.authentication.status,
+            }
+        return result
 
     def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
         page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
@@ -348,9 +398,23 @@ class DesktopEditor:
         self, arguments: WritingArguments, *, conversation_id: str | None = None,
         prior_review_id: str | None = None, retry_of_request_id: str | None = None,
     ) -> dict[str, object]:
+        generation = None
+        if conversation_id is None and isinstance(arguments, (
+            OpenDocument, SaveDocument, CreateManuscript, RenameManuscript, DeleteManuscript,
+        )):
+            antigravity, generation = self._session.file_command_route()
+            if antigravity:
+                self._file_completed = None
+                snapshot = self._file_requests.start(lambda: self._session.submit(
+                    arguments, interactive_authentication=True, expected_advice_generation=generation,
+                ))
+                self._file_arguments = arguments
+                return self._file_snapshot(snapshot)
         if conversation_id is None:
             # Even a local file command may execute a Lead warning explanation.
-            outcome = self._run_advice(self._session.submit(arguments))
+            outcome = self._run_advice(self._session.submit(
+                arguments, **({"expected_advice_generation": generation} if generation is not None else {}),
+            ))
         else:
             assert isinstance(arguments, (AskSpecialist, ReviewDocument))
             outcome = self._run_advice(self._session.submit_advisory_turn(
@@ -360,6 +424,36 @@ class DesktopEditor:
         if outcome.result.pending_id is not None:
             self._pending = outcome.result.pending_id, arguments, outcome.result.request_id
         return self._project(outcome, arguments)
+
+    def _file_snapshot(self, snapshot: WritingCommandRequestSnapshot) -> dict[str, object]:
+        result: dict[str, object] = {
+            "status": "command_pending", "operation_id": snapshot.operation_id, "state": snapshot.state,
+        }
+        if snapshot.authentication is not None:
+            result["authentication"] = {
+                "provider": snapshot.authentication.provider, "status": snapshot.authentication.status,
+            }
+        if snapshot.state != "running":
+            arguments = self._file_arguments
+            if arguments is None:
+                raise ValueError("이 파일 요청은 더 이상 유효하지 않습니다.")
+            if snapshot.outcome is not None:
+                outcome = snapshot.outcome
+                if outcome.result.pending_id is not None:
+                    self._pending = outcome.result.pending_id, arguments, outcome.result.request_id
+                projected = self._project(outcome, arguments)
+                if outcome.result.status is CommandStatus.STALE and snapshot.authentication is not None:
+                    projected["request_stale"] = True
+                result["result"] = projected
+            else:
+                status = CommandStatus.CANCELLED if snapshot.state == "cancelled" else CommandStatus.FAILED
+                result["result"] = self._project(AdvisoryCommandOutcome(CommandResult(
+                    status, message=snapshot.error or "파일 요청이 중단되었습니다.",
+                )), arguments)
+            self._file_requests.release(snapshot.operation_id)
+            self._file_arguments = None
+            self._file_completed = snapshot.operation_id, result
+        return result
 
     def _run_advice(
         self, operation: Coroutine[Any, Any, AdvisoryCommandOutcome], *,

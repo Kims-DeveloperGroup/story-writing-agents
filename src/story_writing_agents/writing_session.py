@@ -47,9 +47,13 @@ from .writing_advisory_host import (
     ADVICE_CLEANUP_WARNING,
     AdviceCleanupPending,
     RunWritingAdvice,
+    ResumeAdviceGuard,
     WritingAdvisoryHost,
+    observe_advice_resume_guard,
 )
+from .writing_advice import AdviceProviderBinding, AdviceStale
 from .writing_advice_requests import AdviceRequestSnapshot, WritingAdviceRequests
+from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
 from .writing_artifacts import (ArtifactContentSnapshot, ArtifactReference, ArtifactSelectionAccess, canonical_artifact_kind)
 from .writing_artifacts.outline_review import SavedOutlineReviewSnapshot
 from .writing_commands import (
@@ -66,7 +70,7 @@ from .writing_commands import (
     WritingArguments,
     WritingWarningAcknowledgements,
 )
-from .writing_codex_path import find_story_antigravity, find_story_codex
+from .writing_codex_path import LocalPathIdentity, find_story_antigravity, find_story_codex
 from .writing_commit_host import WritingCommitHost, inspect_writing_commit
 from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
@@ -152,6 +156,7 @@ class WritingSession:
         self._staged_commands: WritingAdvisoryHost | None = None
         self._retired_commands: list[WritingAdvisoryHost] = []
         self._advice_guard = RLock()
+        self._advice_generation = 0
         self._close_guard = RLock()
         self._closed_resources: set[str] = set()
         self._advice_requests = WritingAdviceRequests()
@@ -446,6 +451,8 @@ class WritingSession:
             try:
                 response = await run()
             except AdvisoryProviderAuthenticationRequired as error:
+                if not error.before_submit:
+                    raise OutlineUnavailable(str(error)) from None
                 adapter = resolve_advisory_provider(call.profile.provider)
                 executable = call.executable
                 outline = self._outline_help
@@ -574,6 +581,8 @@ class WritingSession:
 
     async def submit(
         self, arguments: WritingArguments, *, run_advice: RunWritingAdvice | None = None,
+        interactive_authentication: bool = False,
+        expected_advice_generation: int | None = None,
     ) -> AdvisoryCommandOutcome:
         """Admit one explicit file or advisory command in the current binding."""
         self._ensure_binding()
@@ -582,7 +591,25 @@ class WritingSession:
                 return self._busy_command()
             if not allow_advice and isinstance(arguments, (AskSpecialist, ReviewDocument)):
                 return self._unavailable_advice_command()
-            outcome = await commands.submit(arguments, run_advice=run_advice if allow_advice else _blocked_advice)
+            with self._advice_guard:
+                if (expected_advice_generation is not None
+                        and expected_advice_generation != self._advice_generation):
+                    return AdvisoryCommandOutcome(CommandResult(
+                        CommandStatus.NEEDS_INPUT, message="설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.",
+                    ))
+                guard = (self._advice_auth_snapshot(
+                    self._binding, dict(self._profiles), dict(self._languages), self._timeout_seconds,
+                )[3] if interactive_authentication else None)
+            if interactive_authentication:
+                assert guard is not None
+                with observe_advice_resume_guard(guard):
+                    outcome = await commands.submit(
+                        arguments, run_advice=run_advice if allow_advice else _blocked_advice,
+                    )
+            else:
+                outcome = await commands.submit(
+                    arguments, run_advice=run_advice if allow_advice else _blocked_advice,
+                )
             if isinstance(arguments, CreateManuscript):
                 result = outcome.result
                 if result.status is CommandStatus.COMPLETED:
@@ -590,6 +617,15 @@ class WritingSession:
                 elif result.status is CommandStatus.AWAITING_DECISION and result.pending_id is not None:
                     self._pending_create = result.pending_id, arguments.path
             return outcome
+
+    def file_command_route(self) -> tuple[bool, int]:
+        """Capture the Lead route and its generation without starting provider work."""
+        with self._advice_guard:
+            self._ensure_binding()
+            if not self._settings_recheck_required():
+                self._refresh_advice_profiles()
+            profile = self._profiles.get(LEAD_ORCHESTRATOR)
+            return profile is not None and profile.provider == "antigravity", self._advice_generation
 
     async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
         """Consume one current advisory/file warning decision for its exact command."""
@@ -654,6 +690,58 @@ class WritingSession:
                 run_advice=run_advice if allow_advice else _blocked_advice,
             )
 
+    def _advice_auth_snapshot(
+        self, binding: SessionArtifactBinding, profiles: dict[str, AgentExecutionProfile],
+        languages: dict[str, str], timeout: float,
+    ) -> tuple[LocalPathIdentity | None, tuple[int, int, int, int] | None, Path | None, ResumeAdviceGuard]:
+        """Capture the session and executable once for a request-bound login."""
+        agy = (find_story_antigravity(self.root)
+               if any(profile.provider == "antigravity" for profile in profiles.values()) else None)
+
+        def executable_stamp() -> tuple[int, int, int, int] | None:
+            if agy is None or not agy.current():
+                return None
+            try:
+                status = agy.path.lstat()
+                if (status.st_dev, status.st_ino) != (agy.device, agy.inode):
+                    return None
+                return status.st_mode, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+            except OSError:
+                return None
+
+        agy_stamp = executable_stamp()
+        agy_executable = agy.path if agy is not None and agy_stamp is not None else None
+        generation = self._advice_generation
+
+        def require_resume_current(agent: str, selected: AdviceProviderBinding) -> None:
+            # Commit/detach may wait for a worker while holding this guard.
+            if not self._advice_guard.acquire(blocking=False):
+                raise AdviceStale("세션 상태를 확인한 뒤 다시 요청하세요.")
+            try:
+                if (self._closed or self._rebind_after_commit or self._binding is not binding
+                        or self._settings_recheck_required()
+                        or self._advice_generation != generation or self._profiles != profiles
+                        or self._languages != languages or self._timeout_seconds != timeout
+                        or agent not in profiles or profiles[agent].provider != selected.provider
+                        or profiles[agent].model != selected.model or profiles[agent].effort != selected.effort
+                        or selected.language != languages.get(agent) or selected.timeout_seconds != timeout
+                        or agy is None or agy_stamp is None or selected.executable != agy_executable
+                        or find_story_antigravity(self.root) != agy or executable_stamp() != agy_stamp):
+                    raise AdviceStale("로그인 중 요청이나 설정이 변경되었습니다. 다시 요청하세요.")
+                try:
+                    current = binding.transfer_to_current_thread()
+                    pin = current.acquire_generation_pin()
+                    try:
+                        current.require_generation_pin(pin)
+                    finally:
+                        pin.close()
+                except (SessionArtifactBindingError, OSError, ValueError):
+                    raise AdviceStale("로그인 중 세션이 변경되었습니다. 다시 요청하세요.") from None
+            finally:
+                self._advice_guard.release()
+
+        return agy, agy_stamp, agy_executable, require_resume_current
+
     def start_advice_request(
         self, arguments: AskSpecialist | ReviewDocument, *, document_path: str,
         conversation_id: str | None = None, prior_review_id: str | None = None,
@@ -691,9 +779,19 @@ class WritingSession:
             codex_executable = (
                 _codex_path(self._explicit_codex_executable, profiles, self.root) if "codex" in providers else None
             )
+            agy_active = "antigravity" in providers
+            agy: LocalPathIdentity | None = None
+            agy_stamp: tuple[int, int, int, int] | None = None
+            agy_executable: Path | None = None
+            require_resume_current: ResumeAdviceGuard | None = None
+            if agy_active:
+                agy, agy_stamp, agy_executable, require_resume_current = self._advice_auth_snapshot(
+                    binding, profiles, languages, timeout,
+                )
+            generation = self._advice_generation
             executables = {
                 "codex": codex_executable,
-                "antigravity": _antigravity_path(self.root) if "antigravity" in providers else None,
+                "antigravity": agy_executable,
             }
 
             def open_host() -> WritingAdvisoryHost:
@@ -701,10 +799,14 @@ class WritingSession:
                     binding.transfer_to_current_thread(), profiles, codex_executable=codex_executable,
                     language_by_agent=languages, timeout_seconds=timeout, history=history, trace_history=trace,
                     availability=availability, provider_executables=executables, acknowledgements=acknowledgements,
+                    resume_guard=require_resume_current,
                 )
 
+            configuration = (profiles, languages, timeout, executables, availability)
+            if agy_active:
+                configuration = (*configuration, agy, agy_stamp, generation)
             return self._advice_requests.start(
-                arguments, document_path, conversation, (profiles, languages, timeout, executables, availability), open_host,
+                arguments, document_path, conversation, configuration, open_host,
             )
 
     def poll_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
@@ -729,6 +831,16 @@ class WritingSession:
         """Request interruption and retain the operation until the owning task settles."""
         self._require_open()
         return self._advice_requests.cancel(request_id)
+
+    def begin_advice_authentication(self, request_id: str) -> AdviceRequestSnapshot:
+        """Start the provider login bound to this still-current Advice request."""
+        self._require_open()
+        return self._advice_requests.begin_authentication(request_id)
+
+    def provide_advice_authentication_code(self, request_id: str, code: str) -> AdviceRequestSnapshot:
+        """Forward the one-time login code only to its originating request."""
+        self._require_open()
+        return self._advice_requests.provide_authentication_code(request_id, code)
 
     def load_document(self, path: str) -> DocumentRevision:
         """Inspect one guarded saved revision without initiating an advisory call."""
@@ -849,6 +961,12 @@ class WritingSession:
         self._after_commit(result)
         return result
 
+    def finish_commit_confirmation(self, final_id: str, *, approved: bool) -> CommandResult:
+        """Approve or cancel the one-use Commit confirmation after warnings."""
+        result = self._commits().finish_confirmation(final_id, approved=approved)
+        self._after_commit(result)
+        return result
+
     def _commits(self) -> WritingCommitHost:
         self._ensure_binding()
         if self._commit_host is None:
@@ -950,6 +1068,7 @@ class WritingSession:
                     self._plot_settings_revision += 1
                 self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
                 self._availability = decisions
+                self._advice_generation += 1
                 self._refresh_profiles = refresh_profiles
                 staged, self._staged_commands = self._staged_commands, replacement
                 if staged is not None:
@@ -1200,6 +1319,26 @@ class _EditorCommands:
     def __init__(self, session: WritingSession, runner: Runner) -> None:
         self._session = session
         self._runner = runner
+        self._file_requests = WritingCommandRequests(runner)
+
+    def file_command_route(self) -> tuple[bool, int]:
+        return self._session.file_command_route()
+
+    def submit_file_command(
+        self, arguments: WritingArguments, generation: int,
+        present: Callable[[WritingCommandRequests, WritingCommandRequestSnapshot], AdvisoryCommandOutcome],
+    ) -> AdvisoryCommandOutcome:
+        snapshot = self._file_requests.start(lambda: self._session.submit(
+            arguments, interactive_authentication=True, expected_advice_generation=generation,
+        ))
+        return present(self._file_requests, snapshot)
+
+    def submit_file_command_without_authentication(
+        self, arguments: WritingArguments, generation: int,
+    ) -> AdvisoryCommandOutcome:
+        return self._runner.run(self._session.submit(
+            arguments, expected_advice_generation=generation,
+        ), context=copy_context())
 
     def open_outline_help(self, buffer: str, *, path: str) -> OutlineHelp:
         return self._session.open_outline_help(buffer, path=path)
@@ -1256,6 +1395,12 @@ class _EditorCommands:
 
     def cancel_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
         return self._session.cancel_advice_request(request_id)
+
+    def begin_advice_authentication(self, request_id: str) -> AdviceRequestSnapshot:
+        return self._session.begin_advice_authentication(request_id)
+
+    def provide_advice_authentication_code(self, request_id: str, code: str) -> AdviceRequestSnapshot:
+        return self._session.provide_advice_authentication_code(request_id, code)
 
     def list_history(
         self, *, conversation_id: str | None = None, agent_id: str | None = None,

@@ -16,12 +16,16 @@ _current: ContextVar[RequestAuthentication | None] = ContextVar("request_authent
 class RequestAuthentication:
     """Wait for one explicit login decision on the owning request's event loop."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, run_external: Callable[[Callable[[], Awaitable[None]]], Awaitable[None]] | None = None,
+    ) -> None:
         self._guard = Lock()
         self._provider: str | None = None
         self._status: str | None = None
         self._decision: asyncio.Future[None] | None = None
         self._code: asyncio.Future[str] | None = None
+        self._cancelled = False
+        self._run_external = run_external
 
     @contextmanager
     def observe(self) -> Iterator[None]:
@@ -47,10 +51,20 @@ class RequestAuthentication:
         with self._guard:
             return self._provider
 
+    @property
+    def cancelled(self) -> bool:
+        with self._guard:
+            return self._cancelled
+
+    def cancel(self) -> None:
+        """Revoke this request before its worker observes asynchronous cancellation."""
+        with self._guard:
+            self._cancelled = True
+
     def begin(self) -> bool:
         with self._guard:
             decision = self._decision
-            if decision is None or self._status != "required":
+            if self._cancelled or decision is None or self._status != "required":
                 return False
             self._status = "signing_in"
             decision.get_loop().call_soon_threadsafe(_confirm, decision)
@@ -58,6 +72,8 @@ class RequestAuthentication:
 
     async def wait_for_code(self) -> str:
         with self._guard:
+            if self._cancelled:
+                raise asyncio.CancelledError
             if self._status != "signing_in" or self._code is not None:
                 raise RuntimeError("The authorization request cannot accept a login code.")
             decision = asyncio.get_running_loop().create_future()
@@ -72,7 +88,7 @@ class RequestAuthentication:
     def provide_code(self, code: str) -> bool:
         with self._guard:
             decision = self._code
-            if self._status != "code_required" or decision is None:
+            if self._cancelled or self._status != "code_required" or decision is None:
                 return False
             self._status = "signing_in"
             decision.get_loop().call_soon_threadsafe(_complete_code, decision, code)
@@ -80,6 +96,8 @@ class RequestAuthentication:
 
     async def request(self, provider: str, start: Callable[[], Awaitable[None]]) -> bool:
         with self._guard:
+            if self._cancelled:
+                raise asyncio.CancelledError
             if self._status is not None:
                 return False
             decision = asyncio.get_running_loop().create_future()
@@ -88,6 +106,8 @@ class RequestAuthentication:
             self._status = "required"
         try:
             await decision
+            if self.cancelled:
+                raise asyncio.CancelledError
             await start()
         except BaseException:
             with self._guard:
@@ -112,6 +132,21 @@ async def request_browser_authentication(
     """Run sign-in only under a client that can collect an explicit author action."""
     request = _current.get()
     return False if request is None else await request.request(provider, start)
+
+
+def request_authentication_cancelled() -> bool:
+    """Report the owning request's synchronous cancellation marker."""
+    request = _current.get()
+    return request is not None and request.cancelled
+
+
+async def run_request_authentication_work(start: Callable[[], Awaitable[None]]) -> None:
+    """Use the owning request's nonblocking login worker when one is supplied."""
+    request = _current.get()
+    if request is not None and request._run_external is not None:
+        await request._run_external(start)
+    else:
+        await start()
 
 
 def _complete_code(decision: asyncio.Future[str], code: str) -> None:

@@ -437,9 +437,13 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const old = prior?.request || retry;
 
       const range = retry ? retry.target_range : old?.target_range;
+      const rangeOutsideSaved = Boolean(range && range.end > saved.lines);
       let selectedRange = range && range.end <= saved.lines ? range : null;
+      let scopeConfirmed = !rangeOutsideSaved;
       const controls = savedReferenceRangeFields(saved, selectedRange, node, field);
+      if (rangeOutsideSaved) controls.start.value = controls.end.value = "";
       function send(span) {
+        if (!scopeConfirmed) return;
         const data = { agent_id: target?.agent_id || selected.id, path, expected_sha256: saved.sha256,
           sources: [...references], line_range: span };
         if (target) Object.assign(data, { conversation_id: target.id, prior_review_id: prior?.request_id ?? null,
@@ -450,8 +454,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
       function scope(backTo = display) {
         page({ view: "review-scope", title: "검토 범위", back: backTo, items: [
-          option("저장 문서 전체", () => { selectedRange = null; display(); }, undefined, !selectedRange),
-          option("저장본 줄 범위", linePage, undefined, Boolean(selectedRange))
+          option("저장 문서 전체", () => { selectedRange = null; scopeConfirmed = true; display(); },
+            undefined, scopeConfirmed && !selectedRange),
+          option("저장본 줄 범위", linePage, undefined, scopeConfirmed && Boolean(selectedRange))
         ] });
         if (!saved.lines) fields.lastElementChild.disabled = true;
       }
@@ -465,6 +470,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
             const result = controls.read();
             if (result.error) return;
             selectedRange = result;
+            scopeConfirmed = true;
             return target ? display() : send(result);
           }] });
         function validate() {
@@ -481,14 +487,18 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (!target && selectedRange) return linePage();
         const items = [detail("문서", nameOf(path))];
         if (old) items.push(detail("이전", shortRevision(old.expected_sha256) + " · " + rangeLabel(old.target_range)));
+        if (rangeOutsideSaved && retry && retry !== old) {
+          items.push(detail("이전 요청", shortRevision(retry.expected_sha256) + " · " + rangeLabel(range)));
+        }
         items.push(detail(target ? "현재" : "저장 버전",
-          shortRevision(saved.sha256) + (target ? " · " + rangeLabel(selectedRange) : "")));
-        items.push(option(target ? "범위 변경" : "저장 문서 전체", scope, "F8"));
+          shortRevision(saved.sha256) + (target ? " · " + (scopeConfirmed ? rangeLabel(selectedRange) : "범위 선택 필요") : "")));
+        if (!scopeConfirmed) items.push(note("이전 줄 범위가 현재 저장본을 벗어났습니다. 범위를 다시 선택하세요."));
+        items.push(option(target ? (scopeConfirmed ? "범위 변경" : "범위 다시 선택") : "저장 문서 전체", scope, "F8"));
         if (target) items.push(option("참고 자료 선택", () => pickReferences(display), "F6"), note(refCount()));
         else items.push(note("저장하지 않은 편집 내용은 원고에 남습니다."));
         const approve = page({ view: "review", title: prior ? "수정된 문단 검토" : target ? "저장 버전 검토" : "저장본 검토",
-          items, back, primary: ["검토 요청", () => send(selectedRange), Boolean(activeRequest(key))] });
-        updateSubmit = () => { approve.disabled = Boolean(activeRequest(key)); };
+          items, back, primary: ["검토 요청", () => send(selectedRange), !scopeConfirmed || Boolean(activeRequest(key))] });
+        updateSubmit = () => { approve.disabled = !scopeConfirmed || Boolean(activeRequest(key)); };
       }
       display();
     }
@@ -634,6 +644,10 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   function pendingLabel(item) {
+    if (item.authentication?.status === "required") return "Google 로그인 필요";
+    if (item.authentication?.status === "signing_in") return "Google 로그인 진행 중";
+    if (item.authentication?.status === "code_required") return "Google 인증 코드 필요";
+    if (item.authentication?.status === "authenticated") return "Google 로그인 완료 · 요청 준비 중";
     if (item.state === "awaiting_decision") return "워크플로 경고 확인";
     if (item.state === "sending") return "요청 전송 중";
     return item.review ? "저장 원고 검토 중" : "응답 준비 중";
@@ -688,14 +702,17 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const reason = note("");
     const summary = node("div", undefined, "waiting-summary");
     summary.hidden = true;
-    pending.append(head, track, reason, summary);
+    const authentication = node("div");
+    pending.append(head, track, reason, summary, authentication);
     const back = context.thread ? conversations : ready;
     const submitButton = page({ view: "advice-conversation", title: context.thread?.conversation.title || context.expert.label,
       items: [transcript], back, skipFocus, primary: ["질문 보내기", send, true] });
+    const backButton = actions.firstElementChild;
     // Keep the composer outside the scrolling transcript and footer controls.
     composer.hidden = false;
     composer.replaceChildren(pending, field("내 메시지", input));
-    laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, submitButton, signature: "" };
+    laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, authentication,
+      authKey: "", backButton, submitButton, signature: "" };
     input.addEventListener("input", () => { submitButton.disabled = Boolean(activeRequest(context.key)) || !input.value.trim(); });
     function send() {
       if (activeRequest(context.key) || !input.value.trim()) return;
@@ -713,7 +730,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const records = laneRequests(context.key);
     const active = activeRequest(context.key);
     const signature = JSON.stringify([records.map(item =>
-      [item.request_id, item.state, item.accepted, item.outcome, item.lead_explanation, item.error]),
+      [item.request_id, item.state, item.accepted, item.outcome, item.lead_explanation, item.error, item.authentication]),
       context.thread?.turns, context.thread?.pending, [...decidingIds]]);
 
     if (signature !== view.signature || initial) {
@@ -732,7 +749,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           isReviewTurn && !active ? () => review(context.thread, turn) : undefined);
       }
       for (const item of records) {
-        const label = item.accepted ? "✓ 전송됨" : item.state === "sending" ? "전송 중…" :
+        const awaitingAuthentication = ["required", "signing_in", "code_required"].includes(item.authentication?.status);
+        const label = item.accepted ? "✓ 전송됨" : item.state === "sending"
+          ? (awaitingAuthentication ? "인증 대기 중" : "전송 중…") :
           item.state === "awaiting_decision" ? "결정 대기 중" :
           item.state === "cancelled" ? "취소됨" : item.state === "failed" ? "확인되지 않음" : "완료됨";
         const card = messageCard("나", requestText(item), label, "author");
@@ -749,6 +768,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           }));
         }
         transcript.append(card);
+        if (item.authentication?.status === "authenticated") transcript.append(note("Google 로그인을 완료했습니다."));
         if (item.error) transcript.append(node("p", item.error, "error"));
         if (item.outcome?.history_warning) transcript.append(node("p", item.outcome.history_warning, "history-recording-warning"));
         if (item.state === "awaiting_decision") {
@@ -814,6 +834,64 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
     }
     renderWaitingSummary(summary, active?.state === "waiting" ? active.reasoning_summary : "");
+    renderRequestAuthentication(view, active);
+  }
+
+  function renderRequestAuthentication(view, item) {
+    const state = item?.authentication?.status;
+    const key = item ? item.request_id + ":" + (state || "") : "";
+    if (view.authKey === key) return;
+    view.authKey = key;
+    const box = view.authentication;
+    box.replaceChildren();
+    view.backButton.setAttribute("aria-keyshortcuts", "Escape");
+    if (!item || !["required", "signing_in", "code_required", "authenticated"].includes(state)) return;
+    if (state === "authenticated") {
+      box.append(note("원래 요청을 다시 확인하고 있습니다."));
+      return;
+    }
+    if (state === "required") {
+      box.append(note("이 요청을 계속하려면 Google 로그인이 필요합니다."),
+        control("Google로 로그인", () => requestAuthentication(item, "editor-advice-sign-in"), undefined, "primary"));
+    } else if (state === "signing_in") {
+      box.append(note("브라우저에서 Google 로그인을 진행하세요."));
+    } else {
+      const code = node("input");
+      code.type = "password";
+      code.autocomplete = "off";
+      code.maxLength = 2048;
+      const submit = control("코드 확인", () => {
+        const value = code.value.trim();
+        code.value = "";
+        if (value) requestAuthentication(item, "editor-advice-sign-in-code", value);
+      }, undefined, "primary");
+      code.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
+        event.preventDefault();
+        submit.click();
+      });
+      box.append(note("Google에서 발급한 인증 코드를 입력하세요."), field("Google 인증 코드", code), submit);
+      if (visible() && !document.querySelector("dialog:modal")) focusControl(code);
+    }
+    view.backButton.removeAttribute("aria-keyshortcuts");
+    box.append(control("취소", () => requestAuthentication(item, "editor-advice-cancel"), "Escape"));
+  }
+
+  async function requestAuthentication(item, action, code) {
+    if (decidingIds.has(item.request_id)) return;
+    decidingIds.add(item.request_id);
+    const owner = attachment;
+    try {
+      const data = { request_id: item.request_id };
+      if (code !== undefined) data.code = code;
+      const result = await request(action, data);
+      if (owner === attachment) requests.set(result.request_id, result);
+    } catch (problem) {
+      if (owner === attachment) message(problem.message);
+    } finally {
+      decidingIds.delete(item.request_id);
+      if (owner === attachment) { if (laneView) laneView.authKey = ""; drawLane(); schedulePoll(); }
+    }
   }
 
   async function decideRequest(item, choice) {

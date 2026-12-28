@@ -127,6 +127,52 @@ class ExternalViewContractTests(unittest.TestCase):
         operation.assert_not_called()
         self.assertEqual(writes, [])
 
+        from asyncio import Runner
+        from story_writing_agents.interactive_terminal import MenuTheme
+        from story_writing_agents.writing_advisory_host import AdvisoryCommandOutcome
+        from story_writing_agents.writing_advice_requests import AdviceAuthenticationSnapshot
+        from story_writing_agents.writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
+        from story_writing_agents.writing_command_terminal import run_file_command, run_file_command_on_host
+        from story_writing_agents.writing_commands import CommandResult, CommandStatus
+        from story_writing_agents.writing_request_auth import request_browser_authentication
+
+        login = mock.AsyncMock()
+        local = mock.Mock(return_value=AdvisoryCommandOutcome(CommandResult(CommandStatus.COMPLETED)))
+
+        async def file_command():
+            self.assertFalse(await request_browser_authentication("antigravity", login))
+            return local()
+
+        with Runner() as runner:
+            owner = WritingCommandRequests(runner)
+            original = owner.start(file_command)
+            result = run_file_command(terminal, MenuTheme.LIGHT, owner, original)
+            self.assertIs(result.result.status, CommandStatus.COMPLETED)
+            with self.assertRaises(ValueError):
+                owner.poll(original.operation_id)
+        local.assert_called_once_with()
+        login.assert_not_called()
+        self.assertEqual(writes, [])
+
+        outcome = AdvisoryCommandOutcome(CommandResult(CommandStatus.COMPLETED))
+        states = [
+            WritingCommandRequestSnapshot("operation", "running", AdviceAuthenticationSnapshot("antigravity", status))
+            for status in ("required", "signing_in", "authenticated")
+        ]
+        terminal_labels = ("Google 로그인이 필요합니다.", "브라우저에서 로그인하세요.", "로그인 완료 · 원래 요청 확인 중")
+        for size in ((38, 12), (100, 30)):
+            host = mock.Mock()
+            host.terminal_size.return_value = size
+            host.color_enabled.return_value = False
+            host.read_event.return_value = "key\tnoop"
+            requests = mock.Mock()
+            requests.poll.side_effect = [*states, WritingCommandRequestSnapshot("operation", "settled", outcome=outcome)]
+            self.assertIs(run_file_command_on_host(host, MenuTheme.LIGHT, requests, states[0]), outcome)
+            frames = [call.args[0] for call in host.present.call_args_list]
+            self.assertEqual(len(frames), len(terminal_labels))
+            for label, frame in zip(terminal_labels, frames, strict=True):
+                self.assertIn(label, frame)
+
     def test_viewer_and_callback_opener_reject_non_boolean_transient_flag(self) -> None:
         writes: list[str] = []
         read_line = mock.Mock(return_value="q")

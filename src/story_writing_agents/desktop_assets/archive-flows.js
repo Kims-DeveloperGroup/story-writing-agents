@@ -710,16 +710,101 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   }
 
   function receiveCopy(result, preview) {
-    if (result.status === "completed") {
+    if (result.status === "command_pending") {
+      waitForCopy(result, preview, draft);
+    } else if (result.status === "completed") {
       draft = undefined;
       copyReceipt(result);
     } else if (result.status === "warning" || result.status === "awaiting_decision") {
       copyWarning(result, preview);
     } else if (result.status === "canceled" || result.status === "cancelled") {
       copyForm();
+      if (result.cleanup_warning) showError(result.cleanup_warning);
     } else {
-      throw new Error(result.message || "Story에서 보관함 복사본을 저장할 수 없습니다.");
+      throw new Error([result.message || "Story에서 보관함 복사본을 저장할 수 없습니다.",
+        result.cleanup_warning].filter(Boolean).join(" "));
     }
+  }
+
+  function waitForCopy(initial, preview, owner) {
+    const operationId = initial.operation_id;
+    let state = initial;
+    let visible = "";
+    let cancelling = false;
+
+    async function cancel() {
+      if (cancelling) return;
+      cancelling = true;
+      try {
+        await request("archive-copy-interrupt", { operation_id: operationId });
+      } catch (problem) {
+        cancelling = false;
+        throw problem;
+      }
+    }
+
+    function display(status) {
+      let caption = "이 복사 요청의 경고를 확인하고 있습니다.";
+      const fields = [];
+      const controls = [{ label: "취소", run: cancel }];
+      let focus;
+      if (cancelling) caption = "요청을 안전하게 중단하고 있습니다.";
+      else if (status === "required") {
+        caption = "이 요청을 계속하려면 Google 로그인이 필요합니다.";
+        controls.push({ label: "Google 로그인", style: "primary", run: () =>
+          request("archive-copy-sign-in", { operation_id: operationId }) });
+      } else if (status === "signing_in") {
+        caption = "Google 로그인을 진행하고 있습니다. 브라우저의 안내를 확인하세요.";
+      } else if (status === "code_required") {
+        caption = "Google에서 발급한 인증 코드를 입력하세요.";
+        const code = field("인증 코드", "", { type: "password", id: "archive-auth-code" });
+        code.input.autocomplete = "off";
+        code.input.maxLength = 2048;
+        fields.push(code.group);
+        focus = code.input;
+        const submitCode = () => {
+          const value = code.input.value.trim();
+          code.input.value = "";
+          return request("archive-copy-sign-in-code", { operation_id: operationId, code: value });
+        };
+        code.input.addEventListener("keydown", event => {
+          if (event.key === "Enter") { event.preventDefault(); invoke(submitCode); }
+        });
+        controls.push({ label: "코드 확인", style: "primary", run: submitCode });
+      } else if (status === "authenticated") {
+        caption = "Google 로그인을 완료했습니다. 원래 요청을 확인하고 있습니다.";
+      }
+      showDialog({ name: "copy-authentication", heading: "파일 요청", caption, fields, controls, cancel, focus });
+    }
+
+    async function poll() {
+      try {
+        if (draft !== owner || !dialog.open || dialog.dataset.view !== "copy-authentication") {
+          await cancel();
+        }
+        state = await request("archive-copy-poll", { operation_id: operationId });
+        if (state.state !== "running") {
+          if (draft === owner) receiveCopy(state.result, preview);
+          return;
+        }
+        const status = cancelling ? "cancelling" : state.authentication?.status || "running";
+        if (draft === owner && status !== visible) {
+          visible = status;
+          display(status);
+        }
+        setTimeout(poll, 150);
+      } catch (problem) {
+        if (draft === owner) {
+          try { await request("archive-copy-cancel"); } catch (_) { /* attachment may already have closed */ }
+          copyForm();
+          showError(problem.message);
+        }
+      }
+    }
+
+    visible = initial.authentication?.status || "running";
+    display(visible);
+    setTimeout(poll, 150);
   }
 
   function copyWarning(result, preview) {
@@ -767,7 +852,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       name: "copied",
       heading: "Markdown을 v3로 복사함",
       caption: "보관함은 원래 위치에서 계속 사용할 수 있습니다.",
-      fields: [successBox(`저장한 세션: ${receipt.session}`, receipt.destination)],
+      fields: [successBox(`저장한 세션: ${receipt.session}`, receipt.destination),
+        ...(receipt.cleanup_warning ? [element("p", receipt.cleanup_warning, "archive-guidance")] : [])],
       controls: [
         { label: "보관함으로 돌아가기", run: dismiss },
         { label: "v3 워크스페이스 열기", style: "primary", run: async () => {

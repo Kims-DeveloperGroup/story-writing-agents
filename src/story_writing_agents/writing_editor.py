@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib import import_module
@@ -24,6 +25,7 @@ from .interactive_terminal import (
 from .writing_advice import AdviceMessage, AdvicePurpose
 from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_advisory_host import AdvisoryCommandOutcome
+from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
 from .writing_artifacts import (
     MAX_REFERENCE_COUNT,
     MAX_VIEWER_UTF8_BYTES,
@@ -115,6 +117,22 @@ class WritingEditorCommands(Protocol):
 
 
 @runtime_checkable
+class WritingEditorFileCommands(Protocol):
+    """Optional presentation for a file command's request-bound sign-in."""
+
+    def file_command_route(self) -> tuple[bool, int]: ...
+
+    def submit_file_command(
+        self, arguments: WritingArguments, generation: int,
+        present: Callable[[WritingCommandRequests, WritingCommandRequestSnapshot], AdvisoryCommandOutcome],
+    ) -> AdvisoryCommandOutcome: ...
+
+    def submit_file_command_without_authentication(
+        self, arguments: WritingArguments, generation: int,
+    ) -> AdvisoryCommandOutcome: ...
+
+
+@runtime_checkable
 class WritingEditorRequests(Protocol):
     """Nonblocking Advice capability of the attached writing session."""
 
@@ -129,6 +147,15 @@ class WritingEditorRequests(Protocol):
     def decide_advice_request(self, request_id: str, decision: CommandDecision) -> AdviceRequestSnapshot: ...
 
     def cancel_advice_request(self, request_id: str) -> AdviceRequestSnapshot: ...
+
+
+@runtime_checkable
+class WritingEditorAuthentication(Protocol):
+    """Optional request-scoped provider sign-in for the terminal editor."""
+
+    def begin_advice_authentication(self, request_id: str) -> AdviceRequestSnapshot: ...
+
+    def provide_advice_authentication_code(self, request_id: str, code: str) -> AdviceRequestSnapshot: ...
 
 
 @runtime_checkable
@@ -293,6 +320,8 @@ class WritingEditor:
     ) -> None:
         self._api = import_module("terminal_markdown_editor")
         self._commands = commands
+        self._file_commands = commands if isinstance(commands, WritingEditorFileCommands) else None
+        self._file_context: tuple[tuple[bool, int], WritingEditorView] | None = None
         self._workspace = workspace
         self._conversations = conversations
         self._outline = commands if isinstance(commands, WritingEditorOutline) else None
@@ -608,7 +637,8 @@ class WritingEditor:
             self._notice("전체 개요 평가 중입니다. 편집이 잠겼습니다.")
             return
         match action:
-            case EditorAction.REQUEST_OPEN | EditorAction.REQUEST_RESPONSE | EditorAction.REQUEST_INTERRUPT | EditorAction.REQUEST_DECISION:
+            case (EditorAction.REQUEST_OPEN | EditorAction.REQUEST_RESPONSE | EditorAction.REQUEST_INTERRUPT
+                  | EditorAction.REQUEST_DECISION | EditorAction.REQUEST_SIGN_IN | EditorAction.REQUEST_CODE):
                 self._request_action(view, action.value)
             case EditorAction.DOCUMENT:
                 self._choose_document(view)
@@ -805,7 +835,8 @@ class WritingEditor:
                 self._dispatch(view, self._api.ChangeMode(AuthoringTarget.GLOBAL_OUTLINE.value))
 
         try:
-            reply = self._submit(command)
+            with self._file_presentation(view):
+                reply = self._submit(command)
         except KeyboardInterrupt:
             warning = self._drain_history_warning(clear=True)
             self._notice(_with_warning("작업이 중단되었습니다. 현재 편집 초안을 유지했습니다.", warning))
@@ -926,6 +957,17 @@ class WritingEditor:
             try:
                 if action == "request interrupt" and request_active(current):
                     requests.cancel_advice_request(current.request_id)
+                elif action == "request sign in" and isinstance(requests, WritingEditorAuthentication):
+                    requests.begin_advice_authentication(current.request_id)
+                elif action == "request code" and isinstance(requests, WritingEditorAuthentication):
+                    code = view.prompt("Google 인증 코드", field="인증 코드", submit="확인", secret=True)
+                    if code is None:
+                        requests.cancel_advice_request(current.request_id)
+                    else:
+                        try:
+                            requests.provide_advice_authentication_code(current.request_id, code.strip())
+                        finally:
+                            del code
                 elif action == "request decision" and current.state == "awaiting_decision" and current.outcome is not None:
                     outcome = current.outcome
                     result = outcome.result
@@ -1285,29 +1327,74 @@ class WritingEditor:
         self, view: WritingEditorView, host: WritingEditorConversations, conversation: AdvisoryConversation,
         prior: AdvisoryHistoryTurn | None, *, retry: dict[str, object] | None = None,
     ) -> ReviewDocument | None:
-        saved = _review_target(retry if retry is not None else (prior.request if prior else {}))
+        original = retry if retry is not None else (prior.request if prior else {})
+        saved = _review_target(original)
         path = saved.path if saved else self._state.document.path
         if not path:
             raise ValueError("먼저 집필 문서를 열어 주세요.")
         revision = host.load_document(path)
         if revision.sha256 is None:
             raise ValueError("검토하기 전에 문서를 저장해 주세요.")
-        if saved is not None:
-            choice = view.choose("검토 범위", (
-                ("same", _review_range(saved.line_range)), ("change", "검토 범위 선택"),
-            ), selected="same")
-            if choice is None:
+        text = revision.text or ""
+        line_count = 0
+        if saved is not None and saved.line_range is not None:
+            line_count = (
+                text.count("\n") + text.count("\r") - text.count("\r\n")
+                + int(bool(text) and text[-1] not in "\r\n")
+            )
+        if saved is not None and saved.line_range is not None and saved.line_range.end > line_count:
+            detail = (
+                f"이전 {_short_revision(original.get('expected_sha256'))} · {_review_range(saved.line_range)}\n"
+                f"현재 {_short_revision(revision.sha256)} · 저장된 줄 {line_count}\n"
+                "이전 줄 범위가 현재 저장본을 벗어났습니다. 범위를 다시 선택하세요."
+            )
+            if not view.page("검토 범위 다시 선택", detail, confirm="범위 다시 선택"):
                 return None
+            while True:
+                choice = view.choose("검토 범위 다시 선택", (
+                    ("whole", "현재 저장본 전체"), ("range", "현재 줄 범위"),
+                ))
+                if choice == "whole":
+                    approved = None
+                    break
+                if choice != "range":
+                    return None
+                if not line_count:
+                    view.page("줄 범위 선택", "현재 저장본에 선택할 줄이 없습니다. 전체를 선택하거나 취소하세요.")
+                    continue
+                while True:
+                    start = view.prompt(f"시작 줄 (1–{line_count})", field="시작 줄")
+                    if start is None:
+                        return None
+                    end = view.prompt(f"끝 줄 (1–{line_count})", field="끝 줄")
+                    if end is None:
+                        return None
+                    try:
+                        selected = ArtifactLineRange(int(start), int(end))
+                        select_reference_bytes(text.encode("utf-8"), selected)
+                    except (ValueError, ReferenceAuthorizationError):
+                        view.page("줄 범위 선택", "현재 저장본에서 유효한 줄 범위와 크기를 선택하세요.")
+                        continue
+                    approved = selected
+                    break
+                break
         else:
-            choice = "change"
-        if choice == "same" and saved is not None:
-            approved = saved.line_range
-        else:
-            scope = self._select_review_scope(view, path, revision.sha256, revision.text or "")
-            if scope is None:
-                return None
-            start, end = scope
-            approved = ArtifactLineRange(start, end) if start is not None and end is not None else None
+            if saved is not None:
+                choice = view.choose("검토 범위", (
+                    ("same", _review_range(saved.line_range)), ("change", "검토 범위 선택"),
+                ), selected="same")
+                if choice is None:
+                    return None
+            else:
+                choice = "change"
+            if choice == "same" and saved is not None:
+                approved = saved.line_range
+            else:
+                scope = self._select_review_scope(view, path, revision.sha256, text)
+                if scope is None:
+                    return None
+                start, end = scope
+                approved = ArtifactLineRange(start, end) if start is not None and end is not None else None
 
         def summary(label: str, sha: object, bounds: ArtifactLineRange | None) -> str:
             scope = f"{bounds.start}–{bounds.end}" if bounds else "전체 파일"
@@ -1410,8 +1497,37 @@ class WritingEditor:
         elif isinstance(event, (self._api.Ask, self._api.Review)):
             detail = dict(_SPECIALIST_LABELS).get(event.specialist, "")
             waiting = ("응답 대기 중", detail)
-        reply = view.wait(*waiting, lambda: self._guarded_reply(event)) if waiting else self._guarded_reply(event)
+        if isinstance(event, (self._api.ChangeMode, self._api.Save)):
+            try:
+                with self._file_presentation(view) as antigravity:
+                    reply = (view.wait(*waiting, lambda: self._guarded_reply(event))
+                             if waiting and not antigravity else self._guarded_reply(event))
+            except KeyboardInterrupt:
+                warning = self._drain_history_warning(clear=True)
+                reply = self._api.EditorReply(
+                    self._api.ReplyStatus.CANCELLED, _with_warning("작업 중단. 편집 내용을 유지했습니다.", warning),
+                )
+            except Exception:
+                warning = self._drain_history_warning()
+                reply = self._api.EditorReply(
+                    self._api.ReplyStatus.FAILED, _with_warning("호스트 작업 실패. 편집 내용을 유지했습니다.", warning),
+                )
+        else:
+            reply = view.wait(*waiting, lambda: self._guarded_reply(event)) if waiting else self._guarded_reply(event)
         self._deliver(view, reply, lambda result: self._receive(event, result), waiting=waiting)
+
+    @contextmanager
+    def _file_presentation(self, view: WritingEditorView) -> Iterator[bool]:
+        previous = self._file_context
+        try:
+            if self._file_commands is None:
+                yield False
+            else:
+                route = self._file_commands.file_command_route()
+                self._file_context = route, view
+                yield route[0]
+        finally:
+            self._file_context = previous
 
     def _deliver(
         self, view: WritingEditorView, reply: EditorReply, receive: Callable[[EditorReply], None],
@@ -1550,7 +1666,18 @@ class WritingEditor:
         return references
 
     def _submit(self, arguments: _EditorCommand) -> EditorReply:
-        return self._project(arguments, self._commands.submit(arguments))
+        context = self._file_context
+        if context is not None and self._file_commands is not None and isinstance(arguments, (
+            OpenDocument, SaveDocument, CreateManuscript, RenameManuscript, DeleteManuscript,
+        )):
+            (antigravity, generation), view = context
+            outcome = (self._file_commands.submit_file_command(arguments, generation, view.file_command)
+                       if antigravity else self._file_commands.submit_file_command_without_authentication(
+                           arguments, generation,
+                       ))
+        else:
+            outcome = self._commands.submit(arguments)
+        return self._project(arguments, outcome)
 
     def _decide(self, pending_id: str, ignore: bool) -> EditorReply:
         if self._pending is None or self._pending[0] != pending_id:
