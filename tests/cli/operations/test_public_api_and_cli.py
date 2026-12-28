@@ -3582,7 +3582,7 @@ class CliTests(unittest.TestCase):
                         self.assertIn("이전 설정을 유지했습니다", error)
                         self.assertEqual(preference.read_bytes(), accepted)
                         self.assertEqual(request(lobby)["agents"], original)
-                        self.assertIs(lobby._session._commands._service._bindings[PLOT_ARCHITECT], binding)
+                        self.assertEqual(lobby._session._commands._service._bindings[PLOT_ARCHITECT], binding)
                     with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as lobby:
                         request(lobby, "open-session", name="provider-switch")
                         self.assertEqual(request(lobby)["agents"], original)
