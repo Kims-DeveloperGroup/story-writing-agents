@@ -2349,9 +2349,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         from story_writing_agents.agents import LEAD_ORCHESTRATOR
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_advice import (
-            AdviceProviderBinding, AdvicePurpose, AdviceSourceFailure, AdviceStale, WritingAdviceService,
+            AdviceFailure, AdviceProviderBinding, AdvicePurpose, AdviceSourceFailure, AdviceStale, WritingAdviceService,
             _response_schema,
         )
+        from story_writing_agents.writing_artifacts.repository import ManualDocumentAction, ManualDocumentEdit
         from story_writing_agents.writing_commands import AskSpecialist, ReviewDocument, WarningCode, WritingWarning
 
         large_source = ArtifactReference("manuscript/part-01/native-large.md")
@@ -2365,7 +2366,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             public = fault in ("public_warning", "public_tool")
             auth = fault == "authentication"
             unreadable = fault in ("repeated_denied_page", "unclosed_denied_page")
-            lazy = unreadable or fault in ("large_optional", "large_whole", "large_truncated")
+            optional_large = fault in ("large_optional", "citation_overflow")
+            lazy = unreadable or optional_large or fault in ("large_whole", "large_truncated")
             stale = fault == "stale_before_submit"
             invocation = None if public or auth or lazy or stale else NativeReadInvocation.capture(
                 self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
@@ -2376,6 +2378,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process.wait = mock.AsyncMock()
             sent = []
             submissions = []
+            resuming = False
+            opening_resumed_session, allow_resumed_session = asyncio.Event(), asyncio.Event()
             choices = {"mode": "plan", "model": "gemini-4-hydrogen", "thought_level": "low"}
             options = [
                 {"id": key, "currentValue": value, "options": [{"value": value}]}
@@ -2417,9 +2421,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
             async def replies():
                 yield {"id": 1, "result": {"protocolVersion": 1}}
-                if auth:
+                if auth and not resuming:
                     yield {"id": 2, "error": {"code": -32000, "message": "sign in required"}}
                     return
+                if resuming:
+                    self.assertEqual(sent[-1]["method"], "session/new")
+                    opening_resumed_session.set()
+                    await allow_resumed_session.wait()
                 yield {"id": 2, "result": opened}
                 prompt = sent[-1]
                 self.assertEqual(prompt["method"], "session/prompt")
@@ -2430,10 +2438,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertNotIn("Private page line", text)
                     manifest = json.loads(text.split("Approved source manifest: ", 1)[1].split("\n\n", 1)[0])
                     schema = json.loads(text.rsplit("Expected response schema: ", 1)[1])
-                    read_ids = iter(schema["properties"]["cited_read_ids"]["items"]["enum"])
+                    citations = schema["properties"]["cited_read_ids"]
+                    addresses = citations["items"]["enum"]
+                    self.assertEqual((len(addresses), citations["maxItems"]), (64, 16))
+                    read_ids = iter(addresses)
                     source = unreadable_source if unreadable else large_source
                     self.assertEqual({entry["path"]: entry["required"] for entry in manifest},
-                                     {source.path: not unreadable and fault != "large_optional", role_path: True})
+                                     {source.path: not unreadable and not optional_large, role_path: True})
                     large_entry = next(entry for entry in manifest if entry["path"] == source.path)
                     self.assertEqual(large_entry["page_count"], 1 if unreadable else 5)
                     self.assertIs(large_entry["has_unreadable_pages"], unreadable)
@@ -2479,6 +2490,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                 tool, lambda: f"Showing lines {page}-{page} of {entry['page_count']}\n{page}: " + page_line,
                             ):
                                 yield event
+                    if fault == "citation_overflow":
+                        cited = ["r01"] * 17
+                    elif fault == "large_whole":
+                        cited.extend([cited[0]] * (16 - len(cited)))
                     if not unreadable:
                         yield answer({"response_text": "Consider pacing.", "cited_read_ids": cited})
                     yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
@@ -2584,8 +2599,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             self.assertNotIn("source_read", [event.args[0] for event in observer.call_args_list])
                             stop.assert_awaited_once_with(process)
                             return
-                        if fault == "large_optional":
+                        if optional_large:
                             ask = AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.", (large_source,))
+                            if fault == "citation_overflow":
+                                with self.assertRaises(AdviceFailure):
+                                    await service.advise(ask, observer=observer)
+                                failure, = (event.args[1] for event in observer.call_args_list
+                                            if event.args[0] == "outcome" and event.args[1]["status"] == "failed")
+                                self.assertEqual(failure["error"]["code"], "response")
+                                self.assertNotIn("source_read", [event.args[0] for event in observer.call_args_list])
+                                stop.assert_awaited_once_with(process)
+                                return
                             result = await service.advise(ask, observer=observer)
                             self.assertEqual(tuple(read.path for read in result.read_sources), (role_path,))
                             self.assertEqual(result.cited_sources, ())
@@ -2636,14 +2660,49 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         ),))
                         self.assertEqual([message["method"] for message in sent], ["initialize", "session/new"])
                         self.assertEqual(tuple(cwd.iterdir()), ())
+                        changed = original + b"Saved while opening the authenticated ACP session.\n"
+
+                        def save_role(content, previous):
+                            edit = ManualDocumentEdit(ManualDocumentAction.SAVE, role_path,
+                                                      hashlib.sha256(previous).hexdigest(), content)
+                            observed = self.repository.inspect_manual_documents((role_path,), edit)
+                            self.repository.apply_manual_document((role_path,), edit, expected_fingerprint=observed.fingerprint)
+
+                        save_role(changed, original)
                         try:
-                            (self.root / role_path).write_bytes(original + b"Changed after sign-in request.\n")
                             with self.assertRaises(AdviceStale):
                                 await service.advise(ask, expected_sources=sources)
                         finally:
-                            (self.root / role_path).write_bytes(original)
+                            save_role(original, changed)
                         prepare.assert_called_once_with(executable)
                         stop.assert_awaited_once_with(process)
+
+                        resuming = True
+                        events = replies()
+                        observer = mock.Mock()
+                        task = asyncio.create_task(service.advise(ask, expected_sources=sources, observer=observer))
+                        try:
+                            await asyncio.wait_for(opening_resumed_session.wait(), 5)
+                            snapshot, = (event.args[1] for event in observer.call_args_list if event.args[0] == "host_snapshot")
+                            self.assertEqual((snapshot["path"], snapshot["sha256"]),
+                                             (role_path, hashlib.sha256(original).hexdigest()))
+                            save_role(changed, original)
+                            allow_resumed_session.set()
+                            with self.assertRaises(AdviceStale):
+                                await asyncio.wait_for(task, 5)
+                            self.assertEqual((self.root / role_path).read_bytes(), changed)
+                        finally:
+                            if not task.done():
+                                task.cancel()
+                            await asyncio.gather(task, return_exceptions=True)
+                            if (self.root / role_path).read_bytes() == changed:
+                                save_role(original, changed)
+                        self.assertEqual([message["method"] for message in sent], ["initialize", "session/new"] * 2)
+                        observed = {event.args[0] for event in observer.call_args_list}
+                        self.assertIn("thread_configuration", observed)
+                        self.assertFalse({"turn_submit_attempt", "prompt", "turn_started", "source_read"} & observed)
+                        self.assertEqual(prepare.call_args_list, [mock.call(executable)] * 2)
+                        self.assertEqual(stop.await_args_list, [mock.call(process)] * 2)
                     return
 
                 assert invocation is not None
@@ -2682,7 +2741,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         try:
             for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
                           "response_before_reading", "timeout", "public_warning", "public_tool", "authentication",
-                          "large_optional", "large_whole", "large_truncated", "stale_before_submit",
+                          "large_optional", "large_whole", "large_truncated", "citation_overflow", "stale_before_submit",
                           "repeated_denied_page", "unclosed_denied_page"):
                 with TemporaryDirectory() as folder:
                     await exercise(Path(folder), fault)

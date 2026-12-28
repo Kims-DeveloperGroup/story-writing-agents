@@ -301,20 +301,29 @@ class WritingAdviceService:
         before_submit: Callable[[], None] | None = None,
     ) -> AdviceMessage:
         assert binding.executable is not None
+        acp = binding.provider == "antigravity"
+        expected_sha256 = _resume_source_hashes(approved, expected_sources, expected_sha256)
+        revalidate_sources = acp and expected_sources is not None
         on_submit = turn.on_submit if turn is not None else None
-        if before_submit is not None:
+        if before_submit is not None or revalidate_sources:
             original_submit = on_submit
 
+            def require_current() -> None:
+                if before_submit is not None:
+                    before_submit()
+                if revalidate_sources:
+                    _require_resumed_sources_current(self._repository, approved, expected_sha256)
+                    if before_submit is not None:
+                        before_submit()
+
             def guarded_submit() -> None:
-                before_submit()
+                require_current()
                 if original_submit is not None:
                     original_submit()
-                    before_submit()
+                    require_current()
 
             on_submit = guarded_submit
-        acp = binding.provider == "antigravity"
         expected_evidence = "acp_same_turn" if acp else "model_delivery"
-        expected_sha256 = _resume_source_hashes(approved, expected_sources, expected_sha256)
         try:
             invocation = NativeReadInvocation.capture(
                 self._repository, approved,
@@ -357,7 +366,8 @@ class WritingAdviceService:
                     ),
                     **({"public_no_tools": purpose is AdvicePurpose.WORKFLOW_ADVICE,
                         "require_citations": purpose is AdvicePurpose.SPECIALIST_REVIEW} if acp else {}),
-                    **({"on_submit": on_submit} if turn is not None or before_submit is not None else {}),
+                    **({"on_submit": on_submit}
+                       if turn is not None or before_submit is not None or revalidate_sources else {}),
                     **({"observer": observer} if observer is not None else {}),
                 )
             else:
@@ -456,6 +466,22 @@ def _resume_source_hashes(
     return hashes
 
 
+def _require_resumed_sources_current(
+    repository: NativeReadSourceReader, approved: tuple[ArtifactReference, ...],
+    expected: Mapping[str, str] | None,
+) -> None:
+    paths = tuple(dict.fromkeys(reference.path for reference in approved))
+    if expected is None or set(expected) != set(paths):
+        raise AdviceStale("The approved sources changed before advice resumed.")
+    try:
+        observed = repository.read_current(paths) if paths else ()
+        current = {item.path: item.source.source_sha256 for item in observed}
+    except (*_SOURCE_ERRORS, RuntimeError):
+        raise AdviceStale("The approved sources changed before advice resumed.") from None
+    if len(observed) != len(paths) or current != expected:
+        raise AdviceStale("The approved sources changed before advice resumed.")
+
+
 def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[str, object]:
     lead = purpose is AdvicePurpose.WORKFLOW_ADVICE
     properties = {
@@ -470,7 +496,7 @@ def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[
             "type": "array",
             "items": {"type": "string", "enum": list(read_ids)},
             "minItems": 0,
-            "maxItems": len(read_ids),
+            "maxItems": min(len(read_ids), MAX_REFERENCE_COUNT),
         }
     return {
         "type": "object", "additionalProperties": False,
