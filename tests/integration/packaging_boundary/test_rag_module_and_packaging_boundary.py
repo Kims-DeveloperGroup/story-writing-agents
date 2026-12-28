@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 560)
-        self.assertEqual(len(edges), 3509)
+        self.assertEqual(len(edges), 3510)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2715,7 +2715,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_outline', 'writing_outline._help', 'writing_outline.transport'),
             ),
             'writing_outline._review': (
-                ('writing_outline._catalog', 'writing_outline._document', 'writing_outline._references'),
+                ('writing_outline._catalog', 'writing_outline._document', 'writing_outline._references', 'writing_response_metadata'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline._persistence', 'writing_outline._plot',
                  'writing_outline._item_review'),
             ),
@@ -2784,7 +2784,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 (), ('writing_advice_requests', 'writing_advisory_history', 'writing_advisory_host', 'writing_desktop_editor',
                      'writing_editor', 'writing_editor_advice_panel', 'writing_editor_advice_view',
                      'writing_editor_view', 'writing_history', 'writing_outline._help',
-                     'writing_outline._persistence', 'writing_session', 'writing_ui_text'),
+                     'writing_outline._persistence', 'writing_outline._review', 'writing_session', 'writing_ui_text'),
             ),
             'writing_ui_text': (
                 ('writing_response_metadata',), ('interactive_terminal._advisory_progress', 'writing_cli_settings', 'writing_cli_terminal', 'writing_commit_view', 'writing_desktop_archive',
