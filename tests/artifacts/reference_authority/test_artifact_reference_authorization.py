@@ -1160,6 +1160,90 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertEqual(sent["params"]["environments"][0]["cwd"], executor.cwd)
             self.assertEqual(sent["params"]["input"], [{"type": "text", "text": read.request.read_id}])
 
+    @staticmethod
+    def _codex_final_answer_frames(raw_answer: str) -> tuple[bytes, ...]:
+        correlation = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN}
+        frames = (
+            {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}},
+            {"method": "item/completed", "params": {
+                **correlation, "item": {"type": "agentMessage", "id": "strict-answer", "text": raw_answer},
+            }},
+            {"method": "turn/completed", "params": {
+                **correlation, "turn": {"id": _CODEX_TURN, "status": "completed"},
+            }},
+        )
+        return tuple(json.dumps(frame).encode() + b"\n" for frame in frames)
+
+    async def _exercise_codex_advice_schema(self) -> None:
+        from story_writing_agents.structured_output_validation import diagnose_value
+        from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
+
+        text = "response_text"
+        citations = "cited_read_ids"
+        lead = {text: "가" * 500}
+        specialist = {text: "가" * 2000, citations: ["r01"] * 16}
+        extra = "$: contains 1 unexpected properties"
+        missing = "required property is missing"
+        for purpose, approved, valid, invalid in (
+            (AdvicePurpose.WORKFLOW_ADVICE, (), lead, (
+                ({text: "가" * 501}, "$.response_text: expected at most 500 characters, got 501"),
+                ({**lead, citations: ["r01"]}, extra),
+                ({}, f"$.{text}: {missing}"),
+            )),
+            (AdvicePurpose.SPECIALIST_REVIEW, (ArtifactReference(_CORE_PATH),), specialist, (
+                ({**specialist, text: "가" * 2001}, "$.response_text: expected at most 2000 characters, got 2001"),
+                ({**specialist, "extra": True}, extra),
+                ({**specialist, citations: ["r17"]}, "$.cited_read_ids[0]: expected one of"),
+                ({**specialist, citations: ["r01"] * 17}, "$.cited_read_ids: expected at most 16 items, got 17"),
+                ({citations: specialist[citations]}, f"$.{text}: {missing}"),
+                ({text: specialist[text]}, f"$.{citations}: {missing}"),
+                ({**specialist, citations: "r01"}, "$.cited_read_ids: expected array, got string"),
+                ({**specialist, citations: [1]}, "$.cited_read_ids[0]: expected string, got integer"),
+            )),
+        ):
+            invalid_text = (
+                ({**valid, text: value}, "$.response_text: expected pattern")
+                for value in (" \t\n", "\u00a0", "\u3000", "앞\x00뒤")
+            )
+            cases = ((valid, None), *invalid, *invalid_text,
+                     ({**valid, text: 1}, "$.response_text: expected string, got integer"))
+            for reply, problem in cases:
+                raw = json.dumps(reply, ensure_ascii=False)
+                process = mock.Mock()
+                process.stdin.drain = mock.AsyncMock()
+                process.stdin.is_closing.return_value = False
+                process.stdout.readline = mock.AsyncMock(side_effect=self._codex_final_answer_frames(raw))
+                invocation = NativeReadInvocation.capture(self.repository, approved, max_output_utf8_bytes=1024)
+                schema = _response_schema(purpose, invocation.read_ids)
+                events = []
+                with invocation:
+                    invocation._bind_stream()
+                    executor = CodexReadExecutor(invocation)
+                    executor.bind_thread(_CODEX_THREAD)
+                    call = _AppServer(process).turn(
+                        _CODEX_THREAD, "Check the writing advice.", schema, invocation, executor,
+                        observer=lambda kind, data: events.append((kind, data)),
+                    )
+                    if problem is None:
+                        self.assertEqual(await call, reply)
+                        self.assertEqual(events[-1], ("outcome", {"status": "completed", "stage": "turn"}))
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Codex advisory response violates its schema"):
+                            await call
+                        self.assertEqual(events[-1], ("outcome", {
+                            "status": "failed", "stage": "response_validation", "error": "RuntimeError",
+                        }))
+                sent = json.loads(process.stdin.write.call_args.args[0])
+                wire_schema = sent["params"]["outputSchema"]
+                self.assertEqual((sent["method"], wire_schema), ("turn/start", schema))
+                self.assertEqual([data["text"] for kind, data in events if kind == "raw_response"], [raw])
+                issues = diagnose_value(json.loads(raw), wire_schema)
+                if problem is None:
+                    self.assertEqual(issues, ())
+                else:
+                    issue, = issues
+                    self.assertTrue(issue.startswith(problem), (purpose, problem, issue))
+
     def test_complete_lifecycle_records_exact_states_and_closes_authorization(
         self,
     ) -> None:
@@ -1852,17 +1936,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     process.stdin.is_closing.return_value = False
                     acknowledgement = {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}}
                     if inner:
-                        incoming = [json.dumps(acknowledgement).encode() + b"\n", json.dumps({
-                            "method": "item/completed", "params": {
-                                "threadId": _CODEX_THREAD, "turnId": _CODEX_TURN,
-                                "item": {"type": "agentMessage", "id": "strict-answer", "text": raw.decode()},
-                            },
-                        }).encode() + b"\n", json.dumps({
-                            "method": "turn/completed", "params": {
-                                "threadId": _CODEX_THREAD, "turnId": _CODEX_TURN,
-                                "turn": {"id": _CODEX_TURN, "status": "completed"},
-                            },
-                        }).encode() + b"\n"]
+                        incoming = self._codex_final_answer_frames(raw.decode())
                     else:
                         incoming = [json.dumps(acknowledgement).encode()[:-1] + b',"untrusted":' + raw + b'}\n']
                     process.stdout.readline = mock.AsyncMock(side_effect=incoming)
@@ -1898,6 +1972,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(sent["params"]["outputSchema"], schema)
 
         asyncio.run(strict_raw_responses())
+        asyncio.run(self._exercise_codex_advice_schema())
 
         async def submission_boundaries():
             cases = (
