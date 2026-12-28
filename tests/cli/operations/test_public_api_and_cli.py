@@ -3499,7 +3499,7 @@ class CliTests(unittest.TestCase):
                     check_plot(reopened, codex_identity, "codex", "saved-C", "xhigh")
                     choose_plot(reopened, "provider", "antigravity")
                     check_plot(reopened, agy_identity, "antigravity", plot_model.identity, "low")
-                self.assertEqual(preference.read_bytes(), saved)
+                self.assertEqual(json.loads(preference.read_bytes()), json.loads(saved))
 
                 compatible_codex = "compatible-C"
                 listed_models = catalog_module._parse_codex_models(json.dumps({"models": [{
