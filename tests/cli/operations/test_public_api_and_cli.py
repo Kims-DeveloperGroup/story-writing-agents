@@ -4010,8 +4010,15 @@ class CliTests(unittest.TestCase):
                 failure = await_snapshot(lobby._catalog)
                 self.assertEqual(failure, ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED))
                 self.assertIs(lobby._catalog.snapshot(), failure)
-                self.assertEqual(choose(lobby, "model", "fixture-story", ok=False), "Codex 모델 목록에서 모델을 선택하세요.")
                 failed = request(lobby)
+                before_selection = preference.read_bytes()
+                before_inode = preference.stat().st_ino
+                choose(lobby, "model", "fixture-story")
+                self.assertEqual(choose(lobby, "model", "fixture-unlisted", ok=False),
+                                 "Codex 모델 목록에서 모델을 선택하세요.")
+                self.assertEqual(request(lobby), failed)
+                self.assertEqual(preference.read_bytes(), before_selection)
+                self.assertEqual(preference.stat().st_ino, before_inode)
                 self.assertEqual((failed["catalogState"], failed["models"], failed["agents"]), ("failed", [], saved["agents"]))
                 self.assertEqual(failed["timeoutSeconds"], 137)
                 request(lobby, "timeout", value="9007199254740991")
@@ -4039,7 +4046,7 @@ class CliTests(unittest.TestCase):
                                      {**row, "effort": None, "effortOverride": None} for row in saved["agents"])
                     self.assertEqual(partial.agent_choices(root), expected)
                     invalid["timeout_seconds"] = 300
-                    invalid["agents"][PLOT_ARCHITECT]["model"] = []
+                    invalid["agents"][PLOT_ARCHITECT]["providers"]["codex"]["model"] = []
                     preference.write_text(json.dumps(invalid), encoding="utf-8")
                     partial = AdviceSettings(None).for_workspace(root)
                     self.assertEqual(partial.timeout_seconds, 300)
