@@ -965,7 +965,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
         )
         from story_writing_agents.writing_advisory_continuation import _fresh_input, _source_digest
-        from story_writing_agents.writing_advisory_history import AdvisoryHistoryTurn
+        from story_writing_agents.writing_advisory_history import AdvisoryHistoryError, AdvisoryHistoryTurn
         from story_writing_agents.writing_cli_settings import AdviceSettings
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from story_writing_agents.workspace.writing_workspace import require_writing_workspace
@@ -992,6 +992,39 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 _fresh_input(followup, (earlier,), None, current_sources, _source_digest(current_sources)),
                 followup,
             )
+        previous_review = replace(earlier, request={
+            **earlier.request, "target_path": target[0], "target_range": target[1], "expected_sha256": target[2],
+        })
+        current_target = [target[0], [2, 4], "c" * 64]
+        current_sources = [current_target, outline]
+        current_digest = _source_digest(current_sources)
+        already_current = replace(earlier, request_id="1" * 32, advice={
+            **earlier.advice, "source_scope": current_digest, "text": "Earlier discussion under the current permission.",
+            "source_permissions": [{"path": path, "line_range": span} for path, span, _ in current_sources],
+        })
+        current_reference = {"path": target[0], "range": {"start": 2, "end": 4}}
+        old_reference = {"path": target[0], "range": {"start": 5, "end": 8}}
+        outline_reference = {"path": outline[0], "range": "whole"}
+        rescoped = {
+            "purpose": "specialist_review", "review_target": current_reference,
+            "review_target_saved_sha256": current_target[2],
+            "required_sources": [current_reference, outline_reference],
+        }
+        self.assertEqual(_fresh_input(
+            rescoped, (previous_review, already_current), previous_review, current_sources, current_digest,
+        ), rescoped)
+        same_range = {**rescoped, "review_target": old_reference, "required_sources": [old_reference, outline_reference]}
+        reapproved = [[target[0], target[1], current_target[2]], outline]
+        compared = _fresh_input(same_range, (previous_review,), previous_review, reapproved, _source_digest(reapproved))
+        self.assertEqual(compared["reassess_prior_review"]["prior_advice"], previous_review.advice["text"])
+        for unproven, current_proofs in (
+            ({**rescoped, "review_target_saved_sha256": target[2]}, current_sources),
+            ({**rescoped, "review_target_saved_sha256": "d" * 64}, current_sources),
+            (rescoped, [outline]),
+            ({**rescoped, "review_target": {"path": outline[0], "range": {"start": 2, "end": 4}}}, current_sources),
+        ):
+            with self.assertRaises(AdvisoryHistoryError):
+                _fresh_input(unproven, (previous_review,), previous_review, current_proofs, _source_digest(current_proofs))
         observed = []
         conversation_timeouts = []
         preference_started, preference_release = asyncio.Event(), asyncio.Event()

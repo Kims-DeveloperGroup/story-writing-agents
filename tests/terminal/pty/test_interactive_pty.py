@@ -4448,7 +4448,9 @@ raise SystemExit(main())
 
         from story_writing_agents.agents import PLOT_ARCHITECT
         from story_writing_agents.interactive_terminal import InteractiveTerminal, MenuTheme
-        from story_writing_agents.writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn
+        from story_writing_agents.writing_advisory_history import (
+            AdvisoryConversation, AdvisoryHistoryTurn, AdvisoryPendingTurn,
+        )
         from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
         from story_writing_agents.writing_commands import AuthoringTarget, DocumentRevision, OpenDocument, ReviewDocument
         from story_writing_agents.writing_editor import WritingEditor, WritingEditorRequests
@@ -4457,6 +4459,7 @@ raise SystemExit(main())
 
         path = "manuscript/part-01/pilot.md"
         previous = DocumentRevision(path, "Earlier line\r\n" * 8)
+        failed_revision = DocumentRevision(path, "Line in failed review\n" * 8)
         current = DocumentRevision(path, "First\r\nSecond\rThird\nFourth")
         conversation = AdvisoryConversation("fixture-conversation", PLOT_ARCHITECT, "Pilot review")
         requests = Mock(spec=WritingEditorRequests)
@@ -4476,16 +4479,25 @@ raise SystemExit(main())
         view._inline = InlineAdvice(surface, Mock(), lambda: "")
         f9 = "key\tf9"
         choose_range = (f9, "key\tdown", "key\tenter")
+        cancel_range = (*choose_range, "key\tescape")
+        select_range = (*choose_range, "text\t2", "key\tenter", "text\t4", "key\tenter", f9)
+        earlier_id = "a" * 32
+        failed_review = AdvisoryPendingTurn("b" * 32, "failed", {
+            "purpose": "specialist_review", "target_path": path,
+            "target_range": [5, 8], "expected_sha256": failed_revision.sha256,
+            "prior_review_id": earlier_id,
+        })
         scenarios = (
-            ((5, 8), (*choose_range, "key\tescape"), None, False),
-            ((5, 8), (*choose_range, "text\t2", "key\tenter", "text\t4", "key\tenter", f9),
-             ArtifactLineRange(2, 4), True),
-            ((5, 8), (f9, "key\tenter", f9), None, True),
-            ((2, 3), ("key\tenter", f9), ArtifactLineRange(2, 3), True),
+            ((5, 8), cancel_range, None, False, None),
+            ((5, 8), select_range, ArtifactLineRange(2, 4), True, None),
+            ((5, 8), (f9, "key\tenter", f9), None, True, None),
+            ((2, 3), ("key\tenter", f9), ArtifactLineRange(2, 3), True, None),
+            ((2, 3), cancel_range, None, False, failed_review),
+            ((2, 3), select_range, ArtifactLineRange(2, 4), True, failed_review),
         )
         with patch.object(editor, "_open_conversation_requests") as timeline:
-            for old_bounds, keys, expected_range, submit in scenarios:
-                prior = AdvisoryHistoryTurn("a" * 32, {
+            for old_bounds, keys, expected_range, submit, pending in scenarios:
+                prior = AdvisoryHistoryTurn(earlier_id, {
                     "purpose": "specialist_review", "target_path": path,
                     "target_range": list(old_bounds), "expected_sha256": previous.sha256,
                 }, {})
@@ -4493,11 +4505,13 @@ raise SystemExit(main())
                 timeline.reset_mock()
                 requests.reset_mock()
                 surface.read_advice_event.side_effect = keys
-                editor._run_conversation_action(view, host, conversation, (prior,), None, prior, "review")
+                action = "retry" if pending else "review"
+                editor._run_conversation_action(view, host, conversation, (prior,), pending, prior, action)
                 frames = "\n".join(panels)
-                if old_bounds == (5, 8):
+                if old_bounds == (5, 8) or pending:
+                    invalid_revision = failed_revision if pending else previous
                     self.assertIn("검토 범위 다시 선택", frames)
-                    self.assertIn(f"이전 {previous.sha256[:7]} · 줄 5–8", frames)
+                    self.assertIn(f"이전 {invalid_revision.sha256[:7]} · 줄 5–8", frames)
                     self.assertIn(f"현재 {current.sha256[:7]} · 저장된 줄 4", frames)
                 if not submit:
                     requests.start_advice_request.assert_not_called()
@@ -4508,7 +4522,8 @@ raise SystemExit(main())
                 requests.start_advice_request.assert_called_once_with(
                     ReviewDocument(PLOT_ARCHITECT, ArtifactReference(path, expected_range), current.sha256),
                     document_path=path, conversation_id=conversation.conversation_id,
-                    prior_review_id=prior.request_id, retry_of_request_id=None,
+                    prior_review_id=prior.request_id,
+                    retry_of_request_id=pending.request_id if pending else None,
                 )
                 self.assertIn("저장본 비교 검토", panels[-1])
                 self.assertIn(f"이전 {previous.sha256[:7]} · {old_bounds[0]}–{old_bounds[1]}", panels[-1])
