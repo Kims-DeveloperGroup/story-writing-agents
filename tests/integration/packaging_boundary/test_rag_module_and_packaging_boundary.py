@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 563)
-        self.assertEqual(len(edges), 3538)
+        self.assertEqual(len(edges), 3539)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2646,8 +2646,9 @@ class RagModuleBoundaryTests(unittest.TestCase):
             'advisory_provider': (
                 (),
                 ('advisory_native_read._antigravity_acp', 'advisory_native_read.antigravity', 'advisory_native_read.codex',
-                 'advisory_provider_selection', 'writing_advice', 'writing_advice_catalog',
-                 'writing_advisory_continuation', 'writing_advisory_host', 'writing_outline.transport', 'writing_session'),
+                'advisory_provider_selection', 'writing_advice', 'writing_advice_catalog',
+                'writing_advisory_continuation', 'writing_advisory_host', 'writing_outline._help',
+                 'writing_outline.transport', 'writing_session'),
             ),
             'advisory_native_read.antigravity_capabilities': (
                 ('advisory_native_read._antigravity_acp', 'advisory_native_read._antigravity_acp_credentials'),
@@ -2691,10 +2692,10 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ),
             ),
             'writing_outline._help': (
-                ('advisory_native_read', 'errors', 'writing_artifacts', 'writing_artifacts.selection', 'writing_outline._assembly', 'writing_outline._document',
-                 'writing_outline._persistence', 'writing_outline._plot', 'writing_outline._review', 'writing_outline._references',
-                 'writing_outline._catalog', 'writing_outline._work', 'writing_outline._author_edit',
-                 'writing_outline._item_review', 'writing_response_metadata'),
+                ('advisory_native_read', 'advisory_provider', 'errors', 'writing_artifacts', 'writing_artifacts.selection',
+                 'writing_outline._assembly', 'writing_outline._document', 'writing_outline._persistence', 'writing_outline._plot',
+                 'writing_outline._review', 'writing_outline._references', 'writing_outline._catalog', 'writing_outline._work',
+                 'writing_outline._author_edit', 'writing_outline._item_review', 'writing_response_metadata'),
                 ('writing_outline',),
             ),
             'writing_outline._catalog': (

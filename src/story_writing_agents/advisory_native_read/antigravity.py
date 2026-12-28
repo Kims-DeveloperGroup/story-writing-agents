@@ -6,7 +6,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Never
 
-from ..advisory_provider import AdvisoryObserver, AdvisoryProviderSourceFailure, AdvisoryProviderUnavailable
+from ..advisory_provider import (
+    AdvisoryObserver, AdvisoryProviderSelectionUnavailable, AdvisoryProviderSourceFailure, AdvisoryProviderUnavailable,
+)
 from ..errors import AdvisoryResponseTimeout
 from ..writing_artifacts.references import ArtifactReference
 from ._antigravity_acp import AntigravityAcpAdviceResult, AntigravityAcpError, run_antigravity_acp_advice
@@ -78,6 +80,9 @@ class AntigravityAcpAdvisoryProvider:
                 **({"require_citations": False} if not require_citations else {}),
             )
         except AntigravityAcpError as error:
+            if error.code in ("model_unavailable", "effort_unavailable"):
+                choice = "model" if error.code == "model_unavailable" else "effort"
+                raise AdvisoryProviderSelectionUnavailable(choice=choice) from None
             if error.code == "configuration":
                 raise AdvisoryProviderUnavailable(
                     "Antigravity could not confirm the selected model and reasoning level.",

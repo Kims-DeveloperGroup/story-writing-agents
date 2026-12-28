@@ -508,6 +508,7 @@ class _DesktopLobby:
                         discovery = self._catalog.antigravity_snapshot(root, profile.model)
                 self._apply_advice(self._advice.update_agent(
                     root, agent, field, None if value is None else _short_text(value), discovery,
+                    observe_model=partial(self._catalog.antigravity_snapshot, root, refresh=True, wait=True),
                 ), persist=True)
             case "progress":
                 value = data["value"]

@@ -3398,19 +3398,36 @@ class CliTests(unittest.TestCase):
             codex_binary.write_bytes(b"fixture Codex executable")
             codex_identity = LocalPathIdentity.capture(codex_binary, directory=False)
             plot_model = ProviderModel("selected-A", "Selected AGY", None, "low", (ProviderEffort("low", "Low"),))
+            compatible_agy = replace(plot_model, identity="compatible-A", label="Compatible AGY")
+            partial_agy = replace(selected, identity="partial-A", label="Incomplete AGY options")
+            unavailable_agy = replace(selected, identity="unavailable-A", label="Unavailable AGY options")
+            stale_agy = replace(plot_model, identity="stale-A", label="Stale AGY authorization generation")
+            agy_models = (selected, plot_model, compatible_agy, partial_agy, unavailable_agy, stale_agy)
             authorization = observed.authorization_generation
+            observed_models = []
 
-            async def observe_switch(_executable, *, selected_model, timeout_seconds):
+            async def observe_switch(executable, *, selected_model, timeout_seconds):
+                self.assertEqual(executable, agy_identity.path)
+                observed_models.append(selected_model)
+                if selected_model == unavailable_agy.identity:
+                    raise AdvisoryProviderAuthenticationRequired("Fixture target authorization unavailable")
                 catalog = ProviderCatalog("antigravity", tuple(
                     model if model.identity == selected_model else replace(model, default_effort=None, efforts=())
-                    for model in (selected, plot_model)
+                    for model in agy_models
                 ))
+                effort_model = selected_model if catalog.model_for(selected_model) else None
                 return capabilities.AntigravityAcpConfiguration(
-                    catalog, selected_model if catalog.model_for(selected_model) else None, authorization,
+                    catalog, effort_model, omitted.authorization_generation if selected_model == stale_agy.identity else authorization,
+                    effort_options_complete=effort_model is not None and selected_model not in (
+                        compatible_agy.identity, partial_agy.identity,
+                    ),
                 )
 
-            def choose_plot(lobby, field, value):
-                request(lobby, "advice-setting", agent=PLOT_ARCHITECT, field=field, value=value)
+            def choose_plot(lobby, field, value, *, ok=True):
+                return request(lobby, "advice-setting", ok=ok, agent=PLOT_ARCHITECT, field=field, value=value)
+
+            def stored_plot():
+                return json.loads(preference.read_bytes())["agents"][PLOT_ARCHITECT]
 
             def check_plot(lobby, identity, provider, model, effort):
                 rows = {item["agent"]: item for item in request(lobby)["agents"]}
@@ -3469,6 +3486,130 @@ class CliTests(unittest.TestCase):
                     request(reopened, "open-session", name="provider-switch")
                     check_plot(reopened, agy_identity, "antigravity", plot_model.identity, "low")
                 self.assertEqual(preference.read_bytes(), saved)
+
+                compatible_codex = "compatible-C"
+                codex_catalog = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", (
+                    ProviderModel(codex_choice["model"], "Saved Codex", None, "xhigh", (ProviderEffort("xhigh", "Extra high"),)),
+                    ProviderModel(compatible_codex, "Compatible Codex", None, "xhigh", (ProviderEffort("xhigh", "Extra high"),)),
+                )))
+                with (
+                    mock.patch.object(advice_catalog, "find_story_codex", return_value=codex_identity),
+                    mock.patch.object(settings_module, "find_story_codex", return_value=codex_identity),
+                    mock.patch.object(advice_catalog.ProviderCatalogService, "discover", return_value=codex_catalog),
+                ):
+                    with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as lobby:
+                        request(lobby, "open-session", name="provider-switch")
+                        await_snapshot(lobby._catalog.snapshot)
+                        choose_plot(lobby, "provider", None)
+                        check_plot(lobby, codex_identity, "codex", "saved-C", "xhigh")
+                        self.assertIsNone(stored_plot().get("provider"))
+                        self.assertEqual(stored_plot()["providers"], retained["providers"])
+                        choose_plot(lobby, "model", compatible_codex)
+                        check_plot(lobby, codex_identity, "codex", compatible_codex, "xhigh")
+                        compatible = {**codex_choice, "model": compatible_codex, "effort_model": compatible_codex}
+                        self.assertEqual(stored_plot()["providers"], {**retained["providers"], "codex": compatible})
+                        choose_plot(lobby, "model", None)
+                        check_plot(lobby, codex_identity, "codex", None, None)
+                        self.assertEqual(stored_plot()["providers"], {
+                            **retained["providers"], "codex": {**compatible, "model": None},
+                        })
+                        choose_plot(lobby, "model", compatible_codex)
+                        check_plot(lobby, codex_identity, "codex", compatible_codex, "xhigh")
+
+                        choose_plot(lobby, "provider", "antigravity")
+                        await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root, plot_model.identity))
+                        accepted = preference.read_bytes()
+                        self.assertIn("AGY 모델 목록", choose_plot(lobby, "model", "unlisted-A", ok=False))
+                        self.assertIn("추론 수준", choose_plot(lobby, "effort", "high", ok=False))
+                        self.assertEqual(preference.read_bytes(), accepted)
+                        check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
+
+                        prior_binding = lobby._session._commands._service._bindings[PLOT_ARCHITECT]
+                        for unqualified_target in (partial_agy, unavailable_agy, stale_agy):
+                            observed_start = len(observed_models)
+                            error = choose_plot(lobby, "model", unqualified_target.identity, ok=False)
+                            self.assertIn("이전 설정을 유지했습니다", error)
+                            self.assertIn(unqualified_target.identity, observed_models[observed_start:])
+                            self.assertEqual(preference.read_bytes(), accepted)
+                            self.assertIs(lobby._session._commands._service._bindings[PLOT_ARCHITECT], prior_binding)
+                            check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
+
+                        observed_start = len(observed_models)
+                        choose_plot(lobby, "model", compatible_agy.identity)
+                        self.assertIn(compatible_agy.identity, observed_models[observed_start:])
+                        check_plot(lobby, agy_identity, "antigravity", compatible_agy.identity, "low")
+                        self.assertEqual(stored_plot()["providers"], {
+                            "codex": compatible,
+                            "antigravity": {"model": compatible_agy.identity, "effort": "low", "effort_model": compatible_agy.identity},
+                        })
+                        choose_plot(lobby, "model", None)
+                        check_plot(lobby, agy_identity, "antigravity", None, None)
+                        self.assertEqual(stored_plot()["providers"], {
+                            "codex": compatible,
+                            "antigravity": {"model": None, "effort": "low", "effort_model": compatible_agy.identity},
+                        })
+                        reopened = AdviceSettings(None).for_workspace(switch_root)
+                        decision = reopened.availability(switch_root)[PLOT_ARCHITECT]
+                        self.assertEqual((decision.profile.model, decision.profile.effort), (None, None))
+                        self.assertEqual(decision.saved_default_effort_model, compatible_agy.identity)
+                        self.assertFalse(decision.exact_choice_safe)
+                        await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root))
+                        choose_plot(lobby, "model", compatible_agy.identity)
+                        check_plot(lobby, agy_identity, "antigravity", compatible_agy.identity, "low")
+                        observed_start = len(observed_models)
+                        choose_plot(lobby, "model", selected.identity)
+                        self.assertIn(selected.identity, observed_models[observed_start:])
+                        check_plot(lobby, agy_identity, "antigravity", selected.identity, None)
+                        self.assertEqual(stored_plot()["providers"], {
+                            "codex": compatible,
+                            "antigravity": {"model": selected.identity, "effort": None, "effort_model": None},
+                        })
+                        await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root, selected.identity))
+                        choose_plot(lobby, "effort", "max")
+                        check_plot(lobby, agy_identity, "antigravity", selected.identity, "max")
+                        choose_plot(lobby, "effort", None)
+                        choose_plot(lobby, "provider", "codex")
+                        check_plot(lobby, codex_identity, "codex", compatible_codex, "xhigh")
+                        choose_plot(lobby, "provider", "antigravity")
+                        check_plot(lobby, agy_identity, "antigravity", selected.identity, None)
+                        choose_plot(lobby, "model", None)
+                        self.assertEqual(stored_plot()["providers"], {"codex": compatible})
+                        accepted = preference.read_bytes()
+                        original = request(lobby)["agents"]
+                        binding = lobby._session._commands._service._bindings[PLOT_ARCHITECT]
+                        with mock.patch.object(writing_advice_preferences.os, "replace", side_effect=OSError("Fixture save unavailable")):
+                            error = choose_plot(lobby, "provider", "codex", ok=False)
+                        self.assertIn("이전 설정을 유지했습니다", error)
+                        self.assertEqual(preference.read_bytes(), accepted)
+                        self.assertEqual(request(lobby)["agents"], original)
+                        self.assertEqual(lobby._session._commands._service._bindings[PLOT_ARCHITECT], binding)
+                    with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as lobby:
+                        request(lobby, "open-session", name="provider-switch")
+                        self.assertEqual(request(lobby)["agents"], original)
+                        self.assertEqual(lobby._session._commands._service._bindings[PLOT_ARCHITECT], binding)
+                        self.assertEqual(preference.read_bytes(), accepted)
+                    with (
+                        contextlib.closing(desktop._DesktopLobby(switch_root, None)) as winner,
+                        contextlib.closing(desktop._DesktopLobby(switch_root, None)) as stale,
+                    ):
+                        request(winner, "open-session", name="provider-switch")
+                        request(stale, "create-session", name="provider-rival")
+                        self.assertEqual(winner._advice._revision, stale._advice._revision)
+                        self.assertEqual(request(stale)["agents"], original)
+                        await_snapshot(stale._catalog.snapshot)
+                        default_model = winner._session._profiles[PLOT_ARCHITECT].model
+                        await_snapshot(lambda: winner._catalog.antigravity_snapshot(switch_root, default_model))
+                        choose_plot(winner, "model", plot_model.identity)
+                        winning_bytes = preference.read_bytes()
+                        self.assertNotEqual(winning_bytes, accepted)
+                        self.assertEqual(stored_plot()["providers"]["antigravity"]["model"], plot_model.identity)
+                        error = request(stale, "advice-setting", ok=False, agent=LEAD_ORCHESTRATOR,
+                                        field="model", value=compatible_codex)
+                        self.assertIn("이전 설정을 유지했습니다", error)
+                        self.assertEqual(preference.read_bytes(), winning_bytes)
+                        self.assertEqual(stored_plot()["providers"]["codex"], compatible)
+                        self.assertEqual(request(stale)["agents"], original)
+                        self.assertEqual(request(stale, recheck=True)["agents"], request(winner)["agents"])
 
             self._assert_catalog_yields_to_review(Path(temporary), agy_identity, request)
 
@@ -4111,10 +4252,13 @@ class CliTests(unittest.TestCase):
                     self.assertTrue(request(lobby, "timeout", value=invalid, ok=False))
                     self.assertEqual(request(lobby), {**defaults, "timeoutSeconds": 137})
                     self.assertIs(attached._commands, host)
+                request(lobby, "timeout", value="180")
                 request(lobby, "back")
                 request(lobby, "create-session", name="timeout-proof")
                 self.assertEqual(lobby._session.session_id, "timeout-proof")
-                self.assertEqual({binding.timeout_seconds for binding in lobby._session._commands._service._bindings.values()}, {137})
+                self.assertEqual(request(lobby)["timeoutSeconds"], 180)
+                self.assertEqual({binding.timeout_seconds for binding in lobby._session._commands._service._bindings.values()}, {180})
+                request(lobby, "timeout", value="137")
                 choose(lobby, "provider", "codex")
                 choose(lobby, "model", "fixture-story")
                 choose(lobby, "effort", "low")
@@ -4251,22 +4395,37 @@ class CliTests(unittest.TestCase):
         from types import SimpleNamespace
 
         from story_writing_agents import initialize_writing_workspace, writing_advice_catalog, writing_advisory_host
-        from story_writing_agents import writing_desktop, writing_session
+        from story_writing_agents import writing_cli_settings, writing_desktop, writing_session
         from story_writing_agents.advisory_native_read import _antigravity_acp as acp
         from story_writing_agents.advisory_native_read import _antigravity_acp_credentials as credentials
         from story_writing_agents.advisory_native_read import _antigravity_acp_launch as launcher
+        from story_writing_agents.agents import EXECUTION_SPECIALIST
 
         root, home = temporary / "probe-handoff", temporary / "probe-home"
         initialize_writing_workspace(root)
         home.mkdir(mode=0o700)
         model, path = "gemini-4-hydrogen", "core_documents/global_outline.md"
-        (root / ".git" / "story-advice-settings-v2.json").write_text(json.dumps({
-            "version": 2, "agents": {PLOT_ARCHITECT: {"provider": "antigravity", "providers": {
+        replacement_model = "gemini-4-neon"
+        preference = root / ".git" / "story-advice-settings-v2.json"
+        preference.write_text(json.dumps({"version": 2, "agents": {
+            PLOT_ARCHITECT: {"provider": "antigravity", "providers": {
                 "antigravity": {"model": model, "effort": "low", "effort_model": model},
-            }}},
-        }))
+            }},
+            EXECUTION_SPECIALIST: {"provider": "codex", "providers": {
+                "codex": {"model": "fixture-codex", "effort": "high", "effort_model": "fixture-codex"},
+            }},
+        }}))
+        stored = preference.read_bytes()
         probe_started, probe_stopped, release_probe = Event(), Event(), Event()
-        processes, prompts = [], []
+        processes, prompts, observed_faults = [], [], []
+        requested_configurations = []
+        configure = acp._AcpClient.configure
+        selection_fault = None
+        replacement_available = False
+
+        async def observe_configuration(client, cwd, model, effort):
+            requested_configurations.append((model, effort))
+            return await configure(client, cwd, model, effort)
 
         def launch(directory, executable, _arguments):
             cwd = directory / "work"
@@ -4296,10 +4455,17 @@ class CliTests(unittest.TestCase):
                     probe_started.set()
                     while not release_probe.is_set():
                         await asyncio.sleep(0.01)
-                return {"sessionId": "handoff-fixture", "configOptions": [
+                if selection_fault is not None:
+                    observed_faults.append(selection_fault)
+                active_model = replacement_model if selection_fault == "model" or replacement_available else model
+                active_effort = "high" if selection_fault == "effort" or replacement_available else "low"
+                options = [
                     {"id": key, "currentValue": value, "options": [{"value": value}]}
-                    for key, value in (("mode", "plan"), ("model", model), ("thought_level", "low"))
-                ]}
+                    for key, value in (("mode", "plan"), ("model", active_model), ("thought_level", active_effort))
+                ]
+                if selection_fault == "malformed":
+                    options[-1]["currentValue"] = "high"
+                return {"sessionId": "handoff-fixture", "configOptions": options}
             self.assertEqual(method, "session/prompt")
             self.assertTrue(probe_stopped.is_set())
             prompts.append(method)
@@ -4332,9 +4498,11 @@ class CliTests(unittest.TestCase):
             mock.patch.object(writing_advice_catalog, "find_story_codex", return_value=None),
             mock.patch.object(writing_advice_catalog, "find_story_antigravity", return_value=identity),
             mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=identity),
+            mock.patch.object(writing_cli_settings, "find_story_antigravity", return_value=identity),
             mock.patch.object(writing_session, "find_story_antigravity", return_value=identity),
             mock.patch.object(acp.asyncio, "create_subprocess_exec", side_effect=spawn),
             mock.patch.object(acp._AcpClient, "request", rpc),
+            mock.patch.object(acp._AcpClient, "configure", observe_configuration),
             mock.patch.object(acp, "stop_process", side_effect=stop_process),
         ):
             with credentials.credential_lease() as lease:
@@ -4381,6 +4549,70 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(settled["outcome"]["advice"]["response_text"], "Fixture review completed.")
                     self.assertEqual((len(processes), prompts), (2, ["session/prompt"]))
                     self.assertEqual(lobby._session.load_document(path).text, outline)
+
+                    profiles = dict(lobby._session._profiles)
+                    plot = profiles[PLOT_ARCHITECT]
+                    self.assertEqual((plot.provider, plot.model, plot.effort), ("antigravity", model, "low"))
+                    settings_notice = "선택한 모델 또는 추론 수준을 사용할 수 없습니다"
+                    refused = []
+                    for selection_fault in ("model", "effort", "malformed"):
+                        failure = review()
+                        self.assertEqual(failure["state"], "failed", failure)
+                        refused.append(failure["request_id"])
+                        message = failure["outcome"]["message"]
+                        self.assertEqual(settings_notice in message, selection_fault != "malformed", failure)
+                        self.assertEqual(prompts, ["session/prompt"])
+                        self.assertEqual(lobby._session._profiles, profiles)
+                        self.assertEqual(preference.read_bytes(), stored)
+                    selection_fault = None
+                    recovered = review()
+                    self.assertEqual(recovered["state"], "completed", recovered)
+                    self.assertEqual(len(set((*refused, settled["request_id"], recovered["request_id"]))), 5)
+                    self.assertEqual(observed_faults, ["model", "effort", "malformed"])
+                    self.assertEqual(prompts, ["session/prompt"] * 2)
+                    self.assertEqual(lobby._session._profiles, profiles)
+                    self.assertEqual(preference.read_bytes(), stored)
+                    self.assertEqual(lobby._session.load_document(path).text, outline)
+
+                    replacement_available = True
+                    denied = review()
+                    self.assertEqual(denied["state"], "failed", denied)
+                    self.assertIn(settings_notice, denied["outcome"]["message"])
+                    self.assertEqual(prompts, ["session/prompt"] * 2)
+
+                    def await_offers(selected_model):
+                        deadline = monotonic() + 5
+                        while monotonic() < deadline:
+                            observed = lobby._catalog.antigravity_snapshot(root, selected_model)
+                            if observed is not None and observed.ready:
+                                return observed
+                            sleep(0.01)
+                        self.fail(f"AGY choices for {selected_model} did not become ready")
+
+                    request(lobby, "advice-settings", recheck=True)
+                    choices = await_offers(model)
+                    self.assertIsNone(choices.catalog.model_for(model))
+                    self.assertIsNotNone(choices.catalog.model_for(replacement_model))
+                    request(lobby, "advice-setting", agent=PLOT_ARCHITECT, field="model", value=replacement_model)
+                    self.assertEqual(await_offers(replacement_model).effort_model, replacement_model)
+                    request(lobby, "advice-setting", agent=PLOT_ARCHITECT, field="effort", value="high")
+                    replacement = lobby._session._profiles[PLOT_ARCHITECT]
+                    self.assertEqual((replacement.provider, replacement.model, replacement.effort),
+                                     ("antigravity", replacement_model, "high"))
+                    confirmed = preference.read_bytes()
+                    self.assertEqual(prompts, ["session/prompt"] * 2)
+                    configuration_start = len(requested_configurations)
+                    accepted = review()
+                    self.assertEqual(accepted["state"], "completed", accepted)
+                    self.assertNotEqual(accepted["request_id"], denied["request_id"])
+                    self.assertEqual(prompts, ["session/prompt"] * 3)
+                    self.assertEqual(requested_configurations[configuration_start:], [(replacement_model, "high")])
+                    request(lobby, "back")
+                    with contextlib.closing(writing_desktop._DesktopLobby(root, None)) as reopened:
+                        request(reopened, "open-session", name="probe-handoff")
+                        self.assertEqual(reopened._session._profiles, {**profiles, PLOT_ARCHITECT: replacement})
+                        self.assertEqual(preference.read_bytes(), confirmed)
+                        self.assertEqual(prompts, ["session/prompt"] * 3)
                 finally:
                     release_probe.set()
                     if probe_started.is_set():
@@ -5230,7 +5462,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(retry["status"], "completed")
 
         first = history(limit=2)
-        self.assertEqual(first["entries"] + history(before=first["next_cursor"])["entries"], history(limit=200)["entries"])
+        self.assertEqual(first["entries"] + history(before=first["next_cursor"], limit=200)["entries"], history(limit=200)["entries"])
         record_dir = session.root / ".git" / "story-agent-history-v1" / session.session_id / session._history._generation / entry["record_id"]
         event_path = record_dir / "00001.json"
         original = event_path.read_bytes()
@@ -5559,6 +5791,7 @@ class CliTests(unittest.TestCase):
         from threading import Event
         from time import monotonic, sleep
         from story_writing_agents import writing_history
+        from story_writing_agents.advisory_provider import AdvisoryProviderSelectionUnavailable
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_outline import inspect_outline
         from story_writing_agents.writing_outline._document import substantive_evidence
@@ -5643,6 +5876,7 @@ class CliTests(unittest.TestCase):
         )
         semantic_answer = "Fixture active proposal"
         natural_review = "Please reevaluate the whole outline now."
+        selection_question = "Fixture unavailable Plot model"
         reflection_route = "Switch to reflection now."
         reflection_topic = "Discuss how the walk changes the visitor's attitude."
         reflection_input = f"{reflection_route} {reflection_topic}"
@@ -5687,10 +5921,13 @@ class CliTests(unittest.TestCase):
                     raise RuntimeError("Fixture interruption after rejection")
                 if payload["author_input"] in (reference_topic, reference_pending):
                     reference_turns.append(turn)
-                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review, reference_pending):
+                if payload["author_input"] in ("Fixture cancelled local guidance", natural_review, reference_pending,
+                                               selection_question):
                     ready.set()
                     while not release.is_set():
                         await asyncio.sleep(0.01)
+                if payload["author_input"] == selection_question:
+                    raise AdvisoryProviderSelectionUnavailable(choice="model")
                 if payload["answers"] and "Fixture provider failure" in str(payload["answers"][-1:]):
                     reasoning_activity_observer()()
                     if observer is not None:
@@ -6193,6 +6430,29 @@ class CliTests(unittest.TestCase):
                 active = cancelled["outline"]
             finally:
                 release.set()
+            ready.clear()
+            release.clear()
+            phase_start = len(outline_phases)
+            rejected = outline("guide", **revisions(active), answer=selection_question, focus=None)
+            try:
+                self.assertTrue(ready.wait(5), "The Plot selection failure did not reach GUIDE.")
+                waiting = outline("view")
+                queued = outline("reevaluate", **revisions(waiting["outline"]))
+                self.assertEqual(queued["queued_review"], "reevaluate")
+            finally:
+                release.set()
+            active = settled(error="선택한 모델 또는 추론 수준을 사용할 수 없습니다")
+            stopped = outline("view")
+            self.assertIsNone(stopped["queued_review"])
+            self.assertFalse(stopped["settled_request"]["accepted"])
+            self.assertEqual(stopped["settled_request"]["request_id"], rejected["request_id"])
+            self.assertEqual(stopped["settled_request"]["responses"], [])
+            self.assertEqual(outline_phases[phase_start:], ["guide"])
+            self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            retry = outline("reevaluate", **revisions(active))
+            self.assertNotEqual(retry["request_id"], rejected["request_id"])
+            active = settled()
+            self.assertEqual(outline_phases[phase_start:], ["guide", "review"])
             ready.clear()
             release.clear()
             phase_start = len(outline_phases)

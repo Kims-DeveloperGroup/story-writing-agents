@@ -18,8 +18,8 @@ from .advisory_native_read import (
     NativeReadSourceReader,
 )
 from .advisory_provider import (
-    AdvisoryProvider, AdvisoryProviderAuthenticationRequired, AdvisoryProviderSourceFailure, AdvisorySourceBinding,
-    AdvisoryProviderUnavailable,
+    AdvisoryProvider, AdvisoryProviderAuthenticationRequired, AdvisoryProviderSelectionUnavailable,
+    AdvisoryProviderSourceFailure, AdvisoryProviderUnavailable, AdvisorySourceBinding,
 )
 from .advisory_provider_selection import resolve_advisory_provider
 from .agents import (
@@ -109,6 +109,10 @@ class AdviceUnavailable(RuntimeError):
 
 class AdviceSelectionUnavailable(AdviceUnavailable):
     """The selected model or model-qualified effort cannot be admitted."""
+
+    def __init__(self, message: str, *, provider: str | None = None, choice: str | None = None) -> None:
+        super().__init__(message, provider=provider)
+        self.choice = choice
 
 
 class AdviceFailure(RuntimeError):
@@ -387,6 +391,8 @@ class WritingAdviceService:
             raise AdvisoryProviderAuthenticationRequired(
                 str(error), before_submit=True, approved_sources=_source_bindings(invocation),
             ) from None
+        except AdvisoryProviderSelectionUnavailable as error:
+            raise AdviceSelectionUnavailable(str(error), provider=binding.provider, choice=error.choice) from None
         except AdvisoryProviderUnavailable as error:
             raise AdviceUnavailable(str(error), provider=binding.provider) from None
         except AdvisoryProviderSourceFailure as error:

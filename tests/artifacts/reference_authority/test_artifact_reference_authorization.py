@@ -2483,6 +2483,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         )
         from story_writing_agents.writing_artifacts.repository import ManualDocumentAction, ManualDocumentEdit
         from story_writing_agents.writing_commands import AskSpecialist, ReviewDocument, WarningCode, WritingWarning
+        from story_writing_agents.writing_history import HistoryDetail, HistoryEntry, HistoryEvent
+        from story_writing_agents.writing_history_presentation import detail_payload, event_payload
+        from story_writing_agents.writing_response_metadata import ResponseObservations
 
         large_source = ArtifactReference("manuscript/part-01/native-large.md")
         large_lines = tuple(f"Private page line {line}: {'x' * 4500}\r\n".encode() for line in range(1, 11))
@@ -2496,7 +2499,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             selecting_observed_model = observing and fault not in ("observe-omission", "observe-timeout")
             checking_suffix = fault in ("model-suffix", "model-suffix-conflict")
             missing_effort_rejected = fault in ("no-effort-explicit", "no-effort-suffix")
-            without_effort = missing_effort_rejected or fault in ("observe-no-effort", "no-effort")
+            without_effort = missing_effort_rejected or fault in (
+                "observe-no-effort", "observe-category-effort", "no-effort", "late-effort",
+            )
             public = fault in ("public_warning", "public_tool")
             auth = fault == "authentication"
             unreadable = fault in ("repeated_denied_page", "unclosed_denied_page")
@@ -2523,11 +2528,23 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             ]
             opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
             configure_defaults = checking_suffix or without_effort or fault in (
-                "default-profile", "default-effort", "configuration-effort",
+                "default-profile", "default-effort", "configuration-effort", "malformed-model-ack",
             )
-            rejected_profile = missing_effort_rejected or fault in ("configuration", "configuration-effort")
-            if fault == "configuration":
+            rejected_profile = {
+                "configuration": "model_unavailable",
+                "configuration-effort": "effort_unavailable",
+                "no-effort-explicit": "effort_unavailable",
+                "no-effort-suffix": "effort_unavailable",
+                "malformed-effort": "configuration",
+                "partial-model": "configuration",
+                "malformed-model-ack": "configuration",
+            }.get(fault)
+            if fault in ("configuration", "partial-model"):
                 options[1].update(currentValue="gemini-4-neon", options=[{"value": "gemini-4-neon"}])
+            if fault == "partial-model":
+                opened["_meta"] = {"hasMore": True}
+            if fault == "malformed-effort":
+                options[-1]["currentValue"] = "high"
 
             def read_events(tool, raw_output, *, reject=False):
                 permission_id = tool["toolCallId"] + "-permission"
@@ -2585,11 +2602,18 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         selected_options = [plan, {**selected, "currentValue": choices["model"]}]
                         if not without_effort:
                             selected_options.append(levels)
+                        if fault == "observe-category-effort":
+                            selected_options.append({**levels, "id": "reasoning", "category": "thought_level"})
+                        if fault == "observe-partial-group":
+                            levels["options"] = [{"options": levels["options"], "_meta": {"hasMore": True}}]
                         if fault == "observe-duplicate-effort":
                             selected_options.append(levels)
                         if fault == "observe-invalid-effort":
                             levels["currentValue"] = "unoffered"
-                        yield {"id": 4, "result": {"configOptions": selected_options}}
+                        selected_result = {"configOptions": selected_options}
+                        if fault == "observe-partial-effort":
+                            selected_result["_meta"] = {"hasMore": True}
+                        yield {"id": 4, "result": selected_result}
                     return
                 if configure_defaults:
                     plan, model, effort = options
@@ -2597,10 +2621,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     neon = {**model, "currentValue": "gemini-4-neon",
                             "options": [*model["options"], {"value": "gemini-4-neon"}]}
                     medium = {**effort, "currentValue": "medium", "options": [{"value": "medium"}]}
-                    yield {"id": 2, "result": {**opened, "configOptions": [fast, model, effort]}}
+                    initial_model = neon if fault == "malformed-model-ack" else model
+                    yield {"id": 2, "result": {**opened, "configOptions": [fast, initial_model, effort]}}
                     yield {"id": 3, "result": {"configOptions": [plan, neon, medium]}}
                     if fault != "default-profile":
                         chosen = {**neon, "currentValue": choices["model"]}
+                        if fault == "malformed-model-ack":
+                            chosen["options"] = [{"value": neon["currentValue"]}]
                         high = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
                         chosen_options = [plan, chosen] if without_effort else [plan, chosen, high]
                         yield {"id": 4, "result": {"configOptions": chosen_options}}
@@ -2696,14 +2723,29 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 self.assertNotIn("gamma", prompt["params"]["prompt"][0]["text"])
                 if fault == "timeout":
                     await asyncio.Event().wait()
-                if fault == "profile_drift":
-                    changed = [
-                        {**option, "currentValue": "high"} if option["id"] == "thought_level" else option
+                if fault in (None, "profile_drift"):
+                    reported = [
+                        {**option, "currentValue": "high", "options": [*option["options"], {"value": "high"}]}
+                        if fault == "profile_drift" and option["id"] == "thought_level" else option
                         for option in options
                     ]
                     yield {"method": "session/update", "params": {
                         "sessionId": _AGY_CONVERSATION,
-                        "update": {"sessionUpdate": "config_option_update", "configOptions": changed},
+                        "update": {"sessionUpdate": "config_option_update", "configOptions": reported},
+                    }}
+                if fault == "late-effort":
+                    for level in ("medium", "medium", "high"):
+                        reported = [*options[:2], {
+                            "id": "thought_level", "currentValue": level,
+                            "options": [{"value": "medium"}, {"value": "high"}],
+                        }]
+                        yield {"method": "session/update", "params": {
+                            "sessionId": _AGY_CONVERSATION,
+                            "update": {"sessionUpdate": "config_option_update", "configOptions": reported},
+                        }}
+                    yield {"method": "session/update", "params": {
+                        "sessionId": _AGY_CONVERSATION,
+                        "update": {"sessionUpdate": "config_option_update", "configOptions": options[:2]},
                     }}
                 if fault == "foreign_session":
                     yield {"method": "session/update", "params": {
@@ -2802,6 +2844,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             self.assertEqual(observation.authorization_generation, launch.authorization_generation)
                             self.assertEqual(observation.catalog.provider, "antigravity")
                             self.assertEqual(observation.catalog.models[0].efforts, ())
+                            self.assertEqual(observation.effort_options_complete,
+                                             selecting_observed_model and fault not in
+                                             ("observe-partial-effort", "observe-category-effort", "observe-partial-group"))
                             if selecting_observed_model:
                                 model = observation.catalog.model_for(choices["model"])
                                 self.assertIsNotNone(model)
@@ -2990,14 +3035,14 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         on_submit=lambda: submissions.append(True), observer=observer,
                     )
 
-                if fault in (None, "default-profile", "default-effort", "no-effort"):
+                if fault in (None, "default-profile", "default-effort", "no-effort", "late-effort"):
                     result = await run()
                     self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
                     receipt, = result.receipts
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()
                     profile, = (call.args[1] for call in observer.call_args_list
-                                if call.args[0] == "thread_configuration")
+                                if call.args[0] == "thread_configuration" and call.args[1]["source"] != "session/update")
                     self.assertEqual(profile["source"], "session/set_config_option" if configure_defaults else "session/new")
                     if without_effort:
                         self.assertEqual(profile["model"], choices["model"])
@@ -3007,16 +3052,51 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         expected_profile = (("gemini-4-neon", "medium") if fault == "default-profile"
                                             else (choices["model"], "high"))
                         self.assertEqual((profile["model"], profile["effort"]), expected_profile)
+                    if fault == "late-effort":
+                        events = tuple(HistoryEvent(*call.args, ordinal=index)
+                                       for index, call in enumerate(observer.call_args_list))
+                        updates = [event for event in events if event.kind == "thread_configuration"
+                                   and event.content.get("source") == "session/update"]
+                        self.assertEqual([(event.content["effort_selector"], event.content.get("effort")) for event in updates],
+                                         [("present", "medium"), ("present", "high"), ("absent", None)])
+                        prompt, = (request for request in sent if request.get("method") == "session/prompt")
+                        for event in updates:
+                            self.assertEqual(
+                                (event.content["session_id"], event.content["prompt_rpc_id"], event.content["call_id"]),
+                                (_AGY_CONVERSATION, prompt["id"], invocation.call_id),
+                            )
+                        submitted = next(event for event in events if event.kind == "turn_submit_attempt")
+                        final = next(event for event in events if event.kind == "raw_response")
+                        self.assertLess(submitted.ordinal, updates[0].ordinal)
+                        self.assertLess(updates[-1].ordinal, final.ordinal)
+                        self.assertNotIn("effort", submitted.content)
+                        observations = ResponseObservations(choices["model"], None)
+                        for event in events:
+                            observations.observe(event.kind, event.content)
+                        self.assertIsNone(observations.finish(None).effort)
+                        entry = HistoryEntry("record", 1, None, EXECUTION_SPECIALIST, "review", "", None,
+                                             None, None, None, None, "completed", True, True, provider="antigravity")
+                        detail = HistoryDetail(entry, None, None, events)
+                        projection = detail_payload(detail)
+                        metadata = {row["label"]: row["value"] for row in projection["execution_metadata"]}
+                        self.assertEqual(metadata["마지막으로 보고된 스레드 추론 수준"],
+                                         "추론 수준 선택 항목 없음 (session/update, 전송 후 관찰)")
+                        page = event_payload(detail, updates[0].ordinal)
+                        self.assertEqual((page["label"], page["content"]["effort"]), ("전송 후 관찰한 ACP 설정", "medium"))
                 else:
                     with self.assertRaises(expected, msg=fault) as raised:
                         await run()
                     if rejected_profile:
-                        self.assertEqual(raised.exception.code, "configuration")
+                        self.assertEqual(raised.exception.code, rejected_profile)
                         self.assertNotIn("session/prompt", [request.get("method") for request in sent])
                         self.assertEqual(tuple(cwd.iterdir()), ())
                     if fault == "profile_drift":
                         self.assertEqual(raised.exception.code, "configuration")
                         self.assertFalse(any("result" in message for message in sent))
+                        drift, = (call.args[1] for call in observer.call_args_list if call.args[0] == "thread_configuration"
+                                  and call.args[1].get("source") == "session/update")
+                        self.assertEqual((drift["session_id"], drift["effort"]), (_AGY_CONVERSATION, "high"))
+                        self.assertEqual(observer.call_args.args[0], "outcome")
                     if fault == "response_before_reading":
                         self.assertEqual(raised.exception.code, "read_output")
                     stop.assert_awaited_once_with(process)
@@ -3040,9 +3120,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                           "large_optional", "large_whole", "large_truncated", "early_source_failure",
                           "citation_overflow", "stale_before_submit",
                           "repeated_denied_page", "unclosed_denied_page", "default-profile", "default-effort",
-                          "configuration-effort", "observe-options", "observe-no-effort", "observe-duplicate-effort",
+                          "configuration-effort", "observe-options", "observe-no-effort", "observe-partial-effort", "observe-category-effort",
+                           "observe-partial-group", "observe-duplicate-effort",
                           "observe-invalid-effort", "observe-omission", "observe-timeout", "model-suffix",
-                          "model-suffix-conflict", "no-effort", "no-effort-explicit", "no-effort-suffix"):
+                          "model-suffix-conflict", "no-effort", "late-effort", "no-effort-explicit", "no-effort-suffix",
+                           "malformed-effort", "partial-model", "malformed-model-ack"):
                 with TemporaryDirectory() as folder:
                     await exercise(Path(folder), fault)
         finally:
