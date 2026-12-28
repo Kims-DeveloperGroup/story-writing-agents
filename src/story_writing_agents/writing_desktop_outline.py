@@ -16,6 +16,7 @@ from .writing_outline import (
     OutlineBusy, OutlineError, OutlineGuidance, OutlineHelp, OutlinePersistenceNotice,
     OutlinePreset, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
+from .writing_request_auth import RequestAuthentication
 from .writing_request_progress import RequestProgress
 from .writing_ui_text import display_notice, idea_author_evidence, response_metadata_payload
 
@@ -59,6 +60,7 @@ _OPERATIONS = {
     "retry-checkpoint": {"revision", "state_revision"},
     "close": {"revision", "state_revision"},
     "interrupt": {"revision", "state_revision", "request_id"},
+    "sign-in": {"revision", "state_revision", "request_id"},
 }
 _WRITES = {"add", "transform"}
 _EVALUATIONS = {"reevaluate", "confirm-completion"}
@@ -76,6 +78,7 @@ class _PlotJob:
         self.evaluating = evaluating
         self.request_id = uuid4().hex
         self.progress = RequestProgress()
+        self.authentication = RequestAuthentication()
         self._guard = Lock()
         self._active: tuple[asyncio.AbstractEventLoop, asyncio.Task[None]] | None = None
         self._retired = False
@@ -84,7 +87,7 @@ class _PlotJob:
 
     async def _receive(self, session: OutlineHelp, run: Callable[[], Awaitable[OutlineView]]) -> None:
         async def work() -> None:
-            with self.progress.observe(), session.capture_plot_responses(self.responses):
+            with self.progress.observe(), self.authentication.observe(), session.capture_plot_responses(self.responses):
                 await run()
 
         with self._guard:
@@ -207,6 +210,16 @@ class DesktopOutline:
                 expected_versions=_reference_versions(args.get("expected_versions", [])),
             )
             return self._state(help_session, include_references=True)
+        if action == "sign-in":
+            view = help_session.view()
+            job = self._job
+            if (
+                job is None or job.request_id != args["request_id"]
+                or revision != view.revision or state_revision != view.state_revision
+                or not job.authentication.begin()
+            ):
+                raise OutlineStale("이 요청의 로그인 안내가 변경되었습니다.")
+            return self._state(help_session)
         if action == "interrupt":
             return self._interrupt(help_session, revision, state_revision, _text(args["request_id"]))
         if action == "cancel-queued-review":
@@ -441,6 +454,7 @@ class DesktopOutline:
             "operation": job.operation,
             "accepted": job.progress.accepted,
             "progress": job.progress.snapshot(),
+            "authentication": job.authentication.snapshot(),
             "error": error_text,
             "responses": [plot_response_payload(phase, guidance) for phase, guidance in job.responses],
         }
@@ -488,6 +502,10 @@ class DesktopOutline:
             "settled_request": self._settled_request,
             "evaluating": evaluating,
             "progress": self._job.progress.snapshot() if self._job is not None else None,
+            "authentication": (
+                self._job.authentication.snapshot() if self._job is not None
+                else (self._settled_request or {}).get("authentication")
+            ),
             "error": error,
             **(self._warnings(session) if self._job is None else {"history_warnings": [], "history_warning": ""}),
             **_persistence_warnings(view.persistence_notices),

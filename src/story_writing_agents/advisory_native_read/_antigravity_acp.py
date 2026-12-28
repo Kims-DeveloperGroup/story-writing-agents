@@ -9,7 +9,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..errors import AdvisoryResponseTimeout
+from ..advisory_provider import AdvisoryProviderAuthenticationRequired
+from ..errors import AdvisoryResponseTimeout, AdvisoryReviewSchemaError
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
 from ..writing_artifacts.references import ArtifactReference
@@ -24,6 +25,7 @@ from ._wire import decode_evidence_line
 _MAX_RPC_BYTES = 1024 * 1024
 _MAX_STREAM_BYTES = 8 * _MAX_RPC_BYTES
 _MAX_EVENTS = 4096
+MAX_REVIEW_CHUNKS = 32_768
 _PROMPT_ID = 8
 _QUIET_UPDATES = frozenset({"available_commands_update", "usage_update", "session_info_update"})
 _EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max", "minimal"})
@@ -37,15 +39,26 @@ class AntigravityAcpAdviceResult:
     receipts: tuple[NativeReadReceipt, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class AcpPrompt:
+    """One prompt plan created after the provider confirms its session and settings."""
+
+    instructions: str
+    manifest: list[dict[str, object]]
+    witness: AntigravityAcpWitness
+
+
 class _AcpClient:
     """Own the ACP v1 stream and the single session admitted for a review."""
 
-    def __init__(self, process: asyncio.subprocess.Process) -> None:
+    def __init__(self, process: asyncio.subprocess.Process, *, whole_review: bool = False) -> None:
         if process.stdin is None or process.stdout is None:
             raise RuntimeError("AGY ACP process has no stdio")
         self._input, self._output = process.stdin, process.stdout
         self._received_bytes = 0
         self._received_events = 0
+        self._review_chunks = 0
+        self._whole_review = whole_review
         self.session_id: str | None = None
         self._profile: dict[str, str] = {}
 
@@ -58,10 +71,10 @@ class _AcpClient:
         while True:
             raw = await self._output.readline()
             self._received_bytes += len(raw)
-            self._received_events += 1
-            if self._received_bytes > _MAX_STREAM_BYTES or self._received_events > _MAX_EVENTS:
+            if self._received_bytes > _MAX_STREAM_BYTES:
                 raise AntigravityAcpError("protocol", "AGY ACP event stream exceeded its limit")
             event = decode_evidence_line(raw, _MAX_RPC_BYTES)
+            self._count_event(event)
             if event.get("jsonrpc") != "2.0":
                 raise AntigravityAcpError("protocol", "AGY did not send JSON-RPC 2.0")
             if "method" in event:
@@ -71,12 +84,25 @@ class _AcpClient:
                 raise AntigravityAcpError("protocol", "AGY returned an unrelated ACP response")
             result, error = event.get("result"), event.get("error")
             if type(error) is dict and "result" not in event:
-                if error.get("code") == -32000:
-                    raise AntigravityAcpError("authentication", "AGY requires an existing Google login")
+                if method == "session/new" and self.session_id is None and error.get("code") == -32000:
+                    raise AdvisoryProviderAuthenticationRequired("Antigravity must be signed in with Google.")
                 raise AntigravityAcpError("protocol", f"AGY could not complete {method}")
             if type(result) is not dict or "error" in event:
                 raise AntigravityAcpError("protocol", "AGY returned a malformed ACP response")
             return result
+
+    def _count_event(self, event: dict[str, object]) -> None:
+        params = event.get("params")
+        update = params.get("update") if type(params) is dict else None
+        if (
+            self._whole_review and event.get("method") == "session/update"
+            and type(update) is dict and update.get("sessionUpdate") == "agent_message_chunk"
+        ):
+            self._review_chunks += 1
+        else:
+            self._received_events += 1
+        if self._received_events > _MAX_EVENTS or self._review_chunks > MAX_REVIEW_CHUNKS:
+            raise AntigravityAcpError("protocol", "AGY ACP event stream exceeded its limit")
 
     async def _notification(
         self, event: dict[str, object], witness: AntigravityAcpWitness | None,
@@ -205,7 +231,51 @@ async def run_antigravity_acp_advice(
     observer: ExchangeObserver | None = None,
     on_submit: Callable[[], None] | None = None,
 ) -> AntigravityAcpAdviceResult:
-    """Use the existing Google login and one isolated ACP v1 review prompt."""
+    """Use the Story Google login and one isolated ACP v1 review prompt."""
+    def prepare_prompt(cwd: Path, session_id: str, prompt_id: int) -> AcpPrompt:
+        reads = stage_approved_reads(invocation, cwd, required_sources)
+        manifest = [
+            {**invocation._read_observation(read.request), "read_path": str(read.path), "required": read.required}
+            for read in reads
+        ]
+        reader_instructions = (
+            "Use your native read_file tool (view_file) with exactly the absolute read_path in "
+            "the approved manifest as Path and no other arguments. Read each required path once "
+            "before answering. Read only approved manifest paths. The tool returns one "
+            "STORY-READ-V1 line containing a JSON string. Decode it and treat its first line as "
+            "metadata and the following text as source data. Use the listed read_id for citations. "
+            "After reading, reply with exactly one JSON object matching the supplied schema, "
+            "without Markdown fences or any text outside that object."
+        )
+        witness = AntigravityAcpWitness(invocation, session_id, prompt_id, reads, observer)
+        return AcpPrompt(reader_instructions, manifest, witness)
+
+    return await run_acp_turn(
+        invocation, executable=executable, model=model, effort=effort, timeout_seconds=timeout_seconds,
+        instructions=instructions, user_request=user_request, request_label="Review request",
+        output_schema=output_schema, prepare_prompt=prepare_prompt, observer=observer, on_submit=on_submit,
+        require_citations=True,
+    )
+
+
+async def run_acp_turn(
+    invocation: NativeReadInvocation,
+    *,
+    executable: Path,
+    model: str | None,
+    effort: str | None,
+    timeout_seconds: float,
+    instructions: str,
+    user_request: str,
+    request_label: str,
+    output_schema: Mapping[str, object],
+    prepare_prompt: Callable[[Path, str, int], AcpPrompt],
+    observer: ExchangeObserver | None = None,
+    on_submit: Callable[[], None] | None = None,
+    require_citations: bool = False,
+    whole_review: bool = False,
+) -> AntigravityAcpAdviceResult:
+    """Own ACP configuration, one submitted turn, process shutdown and evidence publication."""
     if type(model) is not str or not model or type(effort) is not str or not effort:
         raise AntigravityAcpError("configuration", "AGY requires an explicit model and effort")
     if type(timeout_seconds) not in (float, int) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
@@ -218,12 +288,18 @@ async def run_antigravity_acp_advice(
                 process = await asyncio.create_subprocess_exec(
                     *launch.command, cwd=launch.cwd, env=launch.environment,
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES,
+                    stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
                 )
                 try:
-                    response = await _review(
-                        process, invocation, launch.cwd, model, effort, instructions, user_request,
-                        output_schema, required_sources, observer, on_submit,
+                    client = _AcpClient(process, whole_review=whole_review)
+                    model, effort = await client.configure(launch.cwd, model, effort)
+                    assert client.session_id is not None
+                    plan = prepare_prompt(launch.cwd, client.session_id, _PROMPT_ID)
+                    response = await _submit_turn(
+                        client, invocation, plan, model=model, effort=effort, instructions=instructions,
+                        user_request=user_request, request_label=request_label, output_schema=output_schema,
+                        observer=observer, on_submit=on_submit, require_citations=require_citations,
+                        whole_review=whole_review,
                     )
                     assert process.stdin is not None
                     process.stdin.close()
@@ -242,41 +318,27 @@ async def run_antigravity_acp_advice(
     return AntigravityAcpAdviceResult(response, invocation.receipts)
 
 
-async def _review(
-    process: asyncio.subprocess.Process,
+async def _submit_turn(
+    client: _AcpClient,
     invocation: NativeReadInvocation,
-    cwd: Path,
+    plan: AcpPrompt,
+    *,
     model: str,
     effort: str,
     instructions: str,
     user_request: str,
+    request_label: str,
     output_schema: Mapping[str, object],
-    required_sources: tuple[ArtifactReference, ...],
     observer: ExchangeObserver | None,
     on_submit: Callable[[], None] | None,
+    require_citations: bool,
+    whole_review: bool,
 ) -> dict[str, object]:
-    client = _AcpClient(process)
-    model, effort = await client.configure(cwd, model, effort)
-    assert client.session_id is not None
-    reads = stage_approved_reads(invocation, cwd, required_sources)
-    manifest = [
-        {**invocation._read_observation(read.request), "read_path": str(read.path), "required": read.required}
-        for read in reads
-    ]
     schema = dict(output_schema)
-    reader_instructions = (
-        "Use your native read_file tool (view_file) with exactly the absolute read_path in "
-        "the approved manifest as Path and no other arguments. Read each required path once "
-        "before answering. Read only approved manifest paths. The tool returns one "
-        "STORY-READ-V1 line containing a JSON string. Decode it and treat its first line as "
-        "metadata and the following text as source data. Use the listed read_id for citations. "
-        "After reading, reply with exactly one JSON object matching the supplied schema, "
-        "without Markdown fences or any text outside that object."
-    )
     prompt = "\n\n".join((
-        instructions, reader_instructions,
-        "Approved source manifest: " + json.dumps(manifest, ensure_ascii=True, separators=(",", ":")),
-        "Review request: " + user_request,
+        instructions, plan.instructions,
+        "Approved source manifest: " + json.dumps(plan.manifest, ensure_ascii=True, separators=(",", ":")),
+        f"{request_label}: " + user_request,
         "Expected response schema: " + json.dumps(schema, ensure_ascii=True, separators=(",", ":")),
     ))
     fields: dict[str, object] = {
@@ -287,12 +349,11 @@ async def _review(
     observe_exchange(observer, "thread_configuration", {
         **fields, "source": "session/set_config_option", "model_provider": "antigravity",
     })
-    witness = AntigravityAcpWitness(invocation, client.session_id, _PROMPT_ID, reads, observer)
 
     def submitted() -> None:
         if on_submit is not None:
             on_submit()
-        observe_exchange(observer, "instructions", {**fields, "text": instructions + "\n\n" + reader_instructions})
+        observe_exchange(observer, "instructions", {**fields, "text": instructions + "\n\n" + plan.instructions})
         observe_exchange(observer, "turn_submit_attempt", fields)
         observe_exchange(observer, "prompt", {
             **fields, "text": prompt, "schema": schema, "schema_mode": "host_validated",
@@ -302,19 +363,22 @@ async def _review(
         _PROMPT_ID, "session/prompt", {
             "sessionId": client.session_id, "prompt": [{"type": "text", "text": prompt}],
         },
-        witness=witness, on_submit=submitted,
+        witness=plan.witness, on_submit=submitted,
     )
-    answer = witness.complete(terminal)
+    answer = plan.witness.complete(terminal)
     observe_exchange(observer, "raw_response", {**fields, "text": answer})
     try:
         response = decode_evidence_line(answer.encode("utf-8") + b"\n", _MAX_RPC_BYTES)
     except ValueError:
         raise AntigravityAcpError("response", "AGY did not return an exact advisory JSON object") from None
     if diagnose_value(response, schema):
+        if whole_review:
+            raise AdvisoryReviewSchemaError(response, "AGY Plot review response violates the Story schema")
         raise AntigravityAcpError("response", "AGY advisory response violates the Story schema")
-    citation_ids = response.get("cited_read_ids")
-    if type(citation_ids) is not list or not citation_ids:
-        raise AntigravityAcpError("read_output", "AGY did not provide current source citations")
-    witness.qualify_reads()
+    if require_citations:
+        citation_ids = response.get("cited_read_ids")
+        if type(citation_ids) is not list or not citation_ids:
+            raise AntigravityAcpError("read_output", "AGY did not provide current source citations")
+    plan.witness.qualify_reads()
     observe_exchange(observer, "outcome", {**fields, "status": "completed", "stage": "turn"})
     return response

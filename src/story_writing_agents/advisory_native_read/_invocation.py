@@ -287,6 +287,14 @@ class NativeReadInvocation:
                 raise RuntimeError("native read evidence is still provisional")
             return self._receipts
 
+    def _approved_virtual_captures(self) -> tuple[CapturedNativeSource, ...]:
+        """Give the local ACP adapter only the frozen, admitted Plot bytes."""
+        with self._lock:
+            self._require_active()
+            if not self._virtual:
+                raise ValueError("only a Plot invocation has virtual captures")
+            return tuple(self._sources.values())
+
     def serve(self, request: NativeReadRequest) -> str:
         """Return snapshotted bytes to the trusted helper, with a call-bound frame."""
         return self._serve(request, armored=False)
@@ -545,8 +553,8 @@ class NativeReadInvocation:
             receipt = self._completed_reads.get(read_id)
             if (
                 self._native_finished
-                or self._virtual
                 or receipt is None
+                or self._served[read_id].request != request
                 or receipt.execution_id != execution_id
                 or read_id in self._delivered
                 or read_id in self._same_turn_reads

@@ -77,6 +77,9 @@ class CodexAdvisoryProvider:
 
     provider_id = "codex"
     display_name = "Codex"
+    supports_plot = True
+    supports_retained_plot = True
+    plot_evidence = "model_delivery"
 
     async def run_once(
         self,

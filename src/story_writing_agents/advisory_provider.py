@@ -20,6 +20,10 @@ class AdvisoryProviderUnavailable(RuntimeError):
     """The selected provider cannot admit the current operation."""
 
 
+class AdvisoryProviderAuthenticationRequired(AdvisoryProviderUnavailable):
+    """The provider requires sign-in before the current prompt was submitted."""
+
+
 class AdvisoryProviderSourceFailure(RuntimeError):
     """The selected provider could not complete the required source reads."""
 
@@ -74,6 +78,9 @@ class AdvisoryProvider(Protocol):
 
     provider_id: str
     display_name: str
+    supports_plot: bool
+    supports_retained_plot: bool
+    plot_evidence: str
 
     async def run_once(
         self,
@@ -95,3 +102,9 @@ class AdvisoryProvider(Protocol):
         ...
 
     def open_thread(self, *, virtual_sources_only: bool = False) -> AdvisoryProviderThread: ...
+
+
+class BrowserAuthenticationProvider(Protocol):
+    """Optional browser sign-in separate from any admitted model turn."""
+
+    async def browser_login(self, executable: Path, *, open_browser: Callable[[str], None]) -> None: ...

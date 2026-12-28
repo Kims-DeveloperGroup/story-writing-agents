@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 from ..writing_artifacts.references import ArtifactReference
 from ..writing_request_progress import mark_request_accepted
@@ -26,6 +28,18 @@ class AntigravityAcpError(RuntimeError):
         self.code = code
 
 
+class AcpRead(Protocol):
+    """One exact native read whose return can authenticate a Story frame."""
+
+    @property
+    def request(self) -> NativeReadRequest: ...
+
+    @property
+    def arguments(self) -> dict[str, object]: ...
+
+    def verified_frame(self, output: object) -> str: ...
+
+
 @dataclass(frozen=True, slots=True)
 class _ApprovedRead:
     path: Path
@@ -33,10 +47,17 @@ class _ApprovedRead:
     required: bool
     armor: str = field(repr=False)
 
+    @property
+    def arguments(self) -> dict[str, object]:
+        return {"Path": str(self.path)}
+
+    def verified_frame(self, output: object) -> str:
+        return _returned_frame(output, self.armor).decode("utf-8")
+
 
 @dataclass(slots=True)
 class _ToolExecution:
-    read: _ApprovedRead
+    read: AcpRead
     authorized: bool = False
     completed: bool = False
 
@@ -89,6 +110,12 @@ def _returned_frame(output: object, expected: str) -> bytes:
     return unarmor_frame(expected.encode("utf-8"))
 
 
+def _matches_arguments(actual: object, expected: dict[str, object]) -> bool:
+    return type(actual) is dict and actual.keys() == expected.keys() and all(
+        type(actual[key]) is type(value) and actual[key] == value for key, value in expected.items()
+    )
+
+
 def _identifier(value: object) -> str:
     if type(value) is not str or _ID.fullmatch(value) is None:
         raise AntigravityAcpError("protocol", "AGY sent an invalid ACP identifier")
@@ -101,6 +128,9 @@ class AntigravityAcpWitness:
     def __init__(
         self, invocation: NativeReadInvocation, session_id: str, prompt_id: int,
         reads: tuple[_ApprovedRead, ...], observer: ExchangeObserver | None,
+        *, resolve_read: Callable[[object], AcpRead] | None = None,
+        max_reply_bytes: int = _MAX_REPLY_BYTES,
+        max_reply_chunks: int = _MAX_REPLY_BYTES,
     ) -> None:
         self._invocation = invocation
         self._session_id = session_id
@@ -108,6 +138,9 @@ class AntigravityAcpWitness:
         self._reads = {str(read.path): read for read in reads}
         self._required = {read.request.read_id for read in reads if read.required}
         self._observer = observer
+        self._resolve_read = resolve_read
+        self._max_reply_bytes = max_reply_bytes
+        self._max_reply_chunks = max_reply_chunks
         self._tools: dict[str, _ToolExecution] = {}
         self._started_reads: set[str] = set()
         self._completed_reads: set[str] = set()
@@ -142,9 +175,13 @@ class AntigravityAcpWitness:
                          "available_commands_update", "user_message_chunk"):
             raise AntigravityAcpError("protocol", "AGY sent an unsupported ACP update")
 
-    def _read_for_call(self, call: dict[str, object]) -> _ApprovedRead:
+    def _read_for_call(self, call: dict[str, object]) -> AcpRead:
+        if call.get("name") != _READ_TOOL:
+            raise AntigravityAcpError("read_denied", "AGY requested a tool outside the approved read")
         args = call.get("rawInput")
-        if call.get("name") != _READ_TOOL or type(args) is not dict or args.keys() != {"Path"}:
+        if self._resolve_read is not None:
+            return self._resolve_read(args)
+        if type(args) is not dict or args.keys() != {"Path"}:
             raise AntigravityAcpError("read_denied", "AGY requested a tool outside the approved read")
         path = args["Path"]
         if type(path) is not str or path not in self._reads:
@@ -153,14 +190,15 @@ class AntigravityAcpWitness:
 
     def _start_tool(self, update: dict[str, object]) -> None:
         tool_id = _identifier(update.get("toolCallId"))
-        read = self._read_for_call(update)
-        read_id = read.request.read_id
         if (
-            tool_id in self._tools or read_id in self._started_reads
-            or update.get("status") not in (None, "pending", "in_progress")
+            tool_id in self._tools or update.get("status") not in (None, "pending", "in_progress")
             or update.get("rawOutput") is not None
         ):
             raise AntigravityAcpError("read_denied", "AGY repeated or altered an approved read")
+        read = self._read_for_call(update)
+        read_id = read.request.read_id
+        if read_id in self._started_reads:
+            raise AntigravityAcpError("read_denied", "AGY repeated an approved read")
         self._started_reads.add(read_id)
         self._tools[tool_id] = _ToolExecution(read)
         if self._reply_id is not None:
@@ -182,7 +220,7 @@ class AntigravityAcpWitness:
         execution = self._tools.get(tool_id)
         if execution is None or execution.authorized or execution.completed:
             raise AntigravityAcpError("read_denied", "AGY requested unbound or repeated read permission")
-        if self._read_for_call(call) != execution.read:
+        if call.get("name") != _READ_TOOL or not _matches_arguments(call.get("rawInput"), execution.read.arguments):
             raise AntigravityAcpError("read_denied", "AGY changed an approved read permission")
         if any(type(option) is not dict for option in options):
             raise AntigravityAcpError("read_denied", "AGY sent malformed permission options")
@@ -201,10 +239,10 @@ class AntigravityAcpWitness:
         execution = self._tools.get(tool_id)
         if execution is None or execution.completed:
             raise AntigravityAcpError("read_denied", "AGY updated an unbound or completed read")
+        arguments = update.get("rawInput")
         if (
             update.get("name") not in (None, _READ_TOOL)
-            or (update.get("rawInput") is not None
-                and update["rawInput"] != {"Path": str(execution.read.path)})
+            or (arguments is not None and not _matches_arguments(arguments, execution.read.arguments))
         ):
             raise AntigravityAcpError("read_denied", "AGY changed the approved read arguments")
         status = update.get("status")
@@ -214,10 +252,8 @@ class AntigravityAcpWitness:
         if status != "completed" or not execution.authorized:
             raise AntigravityAcpError("read_output", "AGY did not complete an authorized source read")
         read = execution.read
-        received = _returned_frame(raw_output, read.armor)
-        self._invocation._observe_completion(
-            read.request, tool_id, received.decode("utf-8"), success=True,
-        )
+        frame = read.verified_frame(raw_output)
+        self._invocation._observe_completion(read.request, tool_id, frame, success=True)
         execution.completed = True
         self._completed_reads.add(read.request.read_id)
 
@@ -236,7 +272,7 @@ class AntigravityAcpWitness:
             raise AntigravityAcpError("response", "AGY did not send one final text message")
         text = content["text"]
         self._reply_bytes += len(text.encode("utf-8"))
-        if self._reply_bytes > _MAX_REPLY_BYTES or len(self._reply) >= _MAX_REPLY_BYTES:
+        if self._reply_bytes > self._max_reply_bytes or len(self._reply) >= self._max_reply_chunks:
             raise AntigravityAcpError("response", "AGY advisory response exceeded its limit")
         self._reply_id = message_id
         self._reply.append(text)
