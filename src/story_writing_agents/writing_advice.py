@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from ._plot_persona import PLOT_PERSONA_INSTRUCTIONS
 from .advisory_native_read import (
     NativeReadInvocation,
     NativeReadReceipt,
@@ -213,9 +214,15 @@ class WritingAdviceService:
         required, approved = _select_sources(arguments)
         request["required_sources"] = [_reference_metadata(reference) for reference in required]
         role = AGENT_SPECS[agent_id].display_name
+        instructions = f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_SPECIALIST_INSTRUCTIONS}"
+        if agent_id == PLOT_ARCHITECT:
+            instructions += (
+                "\n\nUse the following persona only in response_text. "
+                "Use the current saved-source and citation rules. Do not assume context from the separate outline session.\n"
+                + PLOT_PERSONA_INSTRUCTIONS
+            )
         return await self._run(
-            agent_id, binding, provider, purpose, request,
-            f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_SPECIALIST_INSTRUCTIONS}",
+            agent_id, binding, provider, purpose, request, instructions,
             approved=approved, required=required, expected_sha256=expected, turn=turn, observer=observer,
         )
 

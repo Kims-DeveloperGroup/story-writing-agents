@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 548)
-        self.assertEqual(len(edges), 3444)
+        self.assertEqual(len(modules), 549)
+        self.assertEqual(len(edges), 3446)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2637,6 +2637,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('errors', 'writing_commands', 'writing_editor_view', 'writing_history', 'writing_history_presentation', 'writing_ui_text'),
                 ('writing_editor',),
             ),
+            '_plot_persona': ((), ('writing_advice', 'writing_outline._plot')),
             'advisory_native_read._observation': (
                 (), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_executor',
                      'advisory_native_read._codex_witness', 'advisory_native_read._invocation'),
@@ -2697,7 +2698,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                  'writing_outline._work', 'writing_outline._author_edit', 'writing_outline._item_review'),
             ),
             'writing_outline._plot': (
-                ('advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly', 'writing_outline._catalog', 'writing_outline._document', 'writing_outline._references', 'writing_outline._review', 'writing_outline._work'),
+                ('_plot_persona', 'advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly', 'writing_outline._catalog', 'writing_outline._document', 'writing_outline._references', 'writing_outline._review', 'writing_outline._work'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline.transport'),
             ),
             'writing_outline._review': (
