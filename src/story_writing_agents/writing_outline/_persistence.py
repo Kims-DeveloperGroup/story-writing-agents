@@ -397,8 +397,8 @@ def _review_coverage(value: object) -> str:
     return value
 
 
-def _item_review_result(value: object) -> OutlineItemReviewResult:
-    if isinstance(value, dict) and "response_metadata" in value:
+def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewResult:
+    if private and type(value) is dict and "response_metadata" in value:
         value = dict(value)
         metadata = decode_response_metadata(value.pop("response_metadata"))
     else:
@@ -428,7 +428,7 @@ def _item_review_result(value: object) -> OutlineItemReviewResult:
                                    current, todo_id, relationship, basis, rule_version, metadata)
 
 
-def _review(value: object) -> OutlineReviewState | None:
+def _review(value: object, *, private: bool = False) -> OutlineReviewState | None:
     if value is None:
         return None
     keys = ("evaluation", "todos", "working_context", "current_todo_id", "recommended_todo_id",
@@ -475,7 +475,7 @@ def _review(value: object) -> OutlineReviewState | None:
     if len({entry.assessment.section for entry in scope_reviews}) != len(scope_reviews):
         raise ValueError("Duplicate scope assessment identity.")
     changed = tuple(_scope(key) for key in _list(item.get("changed_items", [])))
-    results = tuple(_item_review_result(row) for row in _list(item.get("item_review_results", [])))
+    results = tuple(_item_review_result(row, private=private) for row in _list(item.get("item_review_results", [])))
     if len(set(changed)) != len(changed) or len({row.id for row in results}) != len(results):
         raise ValueError("Duplicate outline item review state.")
     return OutlineReviewState(evaluation, todos, _context(item["working_context"]),
@@ -637,6 +637,10 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     # asdict preserves tuples and enums. JSON round-trip canonicalizes both
     # into ordinary JSON values and checks every persisted field on the way.
     value = asdict(frame)
+    if value["review"] is not None:
+        for result in value["review"]["item_review_results"]:
+            if result["response_metadata"] is None:
+                del result["response_metadata"]
     _omit_empty_review_fields(value["review"])
     for ref in value["history_refs"]:
         if ref["historical_scope"] is None:
@@ -705,7 +709,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         _number(item["draft_revision"]), _number(item["state_revision"]),
         _choice(item["workflow"], ("active", "handed_off")), _bool(item["preview_open"]),
         None if converted is None else _text(converted, empty=True).encode("utf-8"),
-        _review(item["review"]), declined, _id(item["history_group_id"]), refs,
+        _review(item["review"], private=True), declined, _id(item["history_group_id"]), refs,
         tuple(_proposal(row) for row in _list(item.get("proposal_history", []))),
         legacy_feedback, _bool(item.get("work_paused", False)),
         None if "initial_evaluation_started" not in item else _bool(item["initial_evaluation_started"]), pending_feedback,
@@ -738,6 +742,8 @@ def encode_saved_review(frame: OutlineCheckpointFrame, *, saved_outline_sha256: 
     ):
         return None
     review = asdict(frame.review)
+    for result in review["item_review_results"]:
+        del result["response_metadata"]
     _omit_empty_review_fields(review)
     payload = (json.dumps({
         "schema_version": 1, "outline_sha256": saved_outline_sha256, "review": review,
