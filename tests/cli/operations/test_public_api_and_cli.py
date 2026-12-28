@@ -4395,7 +4395,7 @@ class CliTests(unittest.TestCase):
         from types import SimpleNamespace
 
         from story_writing_agents import initialize_writing_workspace, writing_advice_catalog, writing_advisory_host
-        from story_writing_agents import writing_desktop, writing_session
+        from story_writing_agents import writing_cli_settings, writing_desktop, writing_session
         from story_writing_agents.advisory_native_read import _antigravity_acp as acp
         from story_writing_agents.advisory_native_read import _antigravity_acp_credentials as credentials
         from story_writing_agents.advisory_native_read import _antigravity_acp_launch as launcher
@@ -4498,6 +4498,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(writing_advice_catalog, "find_story_codex", return_value=None),
             mock.patch.object(writing_advice_catalog, "find_story_antigravity", return_value=identity),
             mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=identity),
+            mock.patch.object(writing_cli_settings, "find_story_antigravity", return_value=identity),
             mock.patch.object(writing_session, "find_story_antigravity", return_value=identity),
             mock.patch.object(acp.asyncio, "create_subprocess_exec", side_effect=spawn),
             mock.patch.object(acp._AcpClient, "request", rpc),
