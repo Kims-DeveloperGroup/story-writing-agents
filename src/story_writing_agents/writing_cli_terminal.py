@@ -36,11 +36,13 @@ from .writing_advice import AdviceMessage
 from .writing_advice_catalog import WritingAdviceCatalog
 from .writing_command_requests import WritingCommandRequests
 from .writing_command_terminal import run_file_command
+from .writing_advisory_host import ADVICE_CLEANUP_WARNING, AdviceCleanupPending
 from .writing_archive import archive_markdown_paths, prepare_archive_copy, read_archive_markdown
 from .writing_archive_terminal import run_archive_terminal
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
 from .writing_ui_text import command_message, role_label, status_label, warning_heading, warning_label
-from .writing_cli_settings import AdviceSettings
+from .writing_cli_settings import AdviceSettings, AdviceSettingsUpdate
+from .writing_advice_preferences import PreferenceCommitState, PreferenceWriteUncertain
 from .writing_commands import (
     CommandDecision,
     CommandStatus,
@@ -137,6 +139,8 @@ def _submit(
     if pending is None:
         return outcome
     lines = []
+    if message := command_message(outcome.result.message, outcome.result.status):
+        lines.append(message)
     for warning in outcome.result.warnings:
         location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
         reason = warning_label(warning.code.value)
@@ -153,6 +157,15 @@ def _submit(
     return runner.run(session.decide(CommandDecision(
         pending, DecisionChoice.IGNORE if ignore else DecisionChoice.CANCEL,
     )))
+
+
+def _retry_retired_sessions(sessions: list[WritingSession]) -> None:
+    for session in tuple(sessions):
+        try:
+            session.close()
+        except AdviceCleanupPending:
+            continue
+        sessions.remove(session)
 
 
 def _prompt_path(ui: _Terminal, label: str) -> Path | None:
@@ -286,10 +299,17 @@ class _WritingMenu:
         self, root: Path, ui: _Terminal, settings: AdviceSettings, *,
         preference: Path, theme: MenuTheme, catalog: WritingAdviceCatalog,
         recent: RecentWorkspaces | None = None,
+        settings_updates: dict[Path, AdviceSettingsUpdate] | None = None,
+        retired_sessions: list[WritingSession] | None = None,
     ) -> None:
         self.root = root
         self.ui = ui
         self.settings = settings
+        self._settings_updates = {} if settings_updates is None else settings_updates
+        update = self._settings_updates.get(root)
+        if update is not None and update.ticket.pending:
+            self.settings = self.settings.with_workspace_selection(update.previous)
+        self._retired_sessions = [] if retired_sessions is None else retired_sessions
         self.catalog = catalog
         self._appearance_path = preference
         self._theme = theme
@@ -298,6 +318,7 @@ class _WritingMenu:
         self.last_session_id: str | None = None
         self._recent = recent
         self._admitted = False
+        self._reconcile_settings()
 
     def _record_workspace(self) -> None:
         if not self._admitted and self._recent is not None:
@@ -313,7 +334,14 @@ class _WritingMenu:
     def _replace_session(self, replacement: WritingSession | None) -> None:
         previous, self.session = self.session, replacement
         if previous is not None:
-            previous.close()
+            if all(item is not previous for item in self._retired_sessions):
+                self._retired_sessions.append(previous)
+            try:
+                previous.close()
+            except AdviceCleanupPending:
+                pass
+            else:
+                self._retired_sessions.remove(previous)
         if replacement is not None:
             self.last_session_id = replacement.session_id
 
@@ -339,12 +367,15 @@ class _WritingMenu:
                 return self.session
         discovery = self.catalog.snapshot()
         settings = self.settings.for_catalog(discovery)
+        profiles = settings.profiles(self.root)
         opening = WritingSession.create if create else WritingSession
+        update = self._settings_updates.get(self.root)
         session = opening(
-            self.root, name, profiles=settings.profiles(self.root), language_by_agent=settings.languages(),
-            timeout_seconds=settings.timeout_seconds,
-            refresh_profiles=partial(settings.profiles_after_catalog, self.root, self.catalog.snapshot)
+            self.root, name, profiles=profiles, language_by_agent=settings.languages(),
+            timeout_seconds=settings.timeout_seconds, availability=settings.availability_for(profiles),
+            refresh_profiles=partial(settings.execution_after_catalog, self.root, self.catalog.snapshot)
             if discovery is None else None,
+            **({"settings_ticket": update.ticket} if update is not None and update.ticket.pending else {}),
         )
         self._replace_session(session)
         return session
@@ -352,24 +383,103 @@ class _WritingMenu:
     def _apply_settings(self, args: list[str]) -> None:
         self._replace_advice_settings(self.settings.update(args))
 
+    def _reconcile_settings(self, *, accept_current: bool = False) -> bool:
+        update = self._settings_updates.get(self.root)
+        if update is None:
+            return True
+        if not update.ticket.pending:
+            self._settings_updates.pop(self.root, None)
+            return True
+        confirmed = update.reconcile(accept_current=accept_current)
+        if confirmed is None:
+            return False
+        restored = self.settings.with_workspace_selection(confirmed)
+        if self.session is not None:
+            profiles = restored.profiles(self.root)
+            self.session.update_advice_settings(
+                profiles, restored.languages(), timeout_seconds=restored.timeout_seconds,
+                availability=restored.availability_for(profiles), ticket=update.ticket,
+            )
+        self.settings = restored
+        update.ticket.settle()
+        self._settings_updates.pop(self.root, None)
+        return True
+
+    def _refresh_settings(self) -> bool:
+        refreshed = self.settings.refreshed_for_workspace(self.root)
+        if refreshed is None:
+            return False
+        if refreshed is self.settings:
+            return True
+        update = AdviceSettingsUpdate.begin(self.root, self.settings, refreshed)
+        try:
+            self._settings_updates[self.root] = update
+            if self.session is not None:
+                profiles = refreshed.profiles(self.root)
+                self.session.update_advice_settings(
+                    profiles, refreshed.languages(), timeout_seconds=refreshed.timeout_seconds,
+                    availability=refreshed.availability_for(profiles), ticket=update.ticket,
+                )
+            self.settings = refreshed
+            update.ticket.settle()
+            self._settings_updates.pop(self.root, None)
+        except BaseException as error:
+            update.ticket.abort_before_write()
+            try:
+                self._reconcile_settings()
+            except Exception as recovery_error:
+                error.add_note(f"Settings reconciliation failed: {type(recovery_error).__name__}")
+            raise
+        return True
+
     def _replace_advice_settings(self, settings: AdviceSettings, *, persist: bool = False) -> None:
+        outstanding = self._settings_updates.get(self.root)
+        if outstanding is not None and outstanding.ticket.pending:
+            self._reconcile_settings()
+            raise ValueError("설정 저장 상태를 확인한 뒤 원하는 설정을 다시 선택하세요.")
         discovery = self.catalog.snapshot()
         settings = settings.for_catalog(discovery)
         if settings == self.settings:
             return
+        saved = settings
         save = None
-        if persist and workspace_format(self.root) == 3:
-            save = partial(settings.save, self.root)
-        if self.session is not None:
-            self.session.update_advice_settings(
-                settings.profiles(self.root), settings.languages(), timeout_seconds=settings.timeout_seconds,
-                persist=save,
-                refresh_profiles=partial(settings.profiles_after_catalog, self.root, self.catalog.snapshot)
-                if discovery is None else None,
-            )
-        elif save is not None:
-            save()
-        self.settings = settings
+        update = None
+        try:
+            if persist and workspace_format(self.root) == 3:
+                update = AdviceSettingsUpdate.begin(self.root, self.settings, settings)
+                self._settings_updates[self.root] = update
+
+                def save() -> None:
+                    nonlocal saved
+                    assert update is not None
+                    saved = update.save()
+            if self.session is not None:
+                profiles = settings.profiles(self.root)
+                self.session.update_advice_settings(
+                    profiles, settings.languages(), timeout_seconds=settings.timeout_seconds,
+                    availability=settings.availability_for(profiles), persist=save,
+                    refresh_profiles=partial(settings.execution_after_catalog, self.root, self.catalog.snapshot)
+                    if discovery is None else None,
+                    **({"ticket": update.ticket} if update is not None else {}),
+                )
+            elif save is not None:
+                save()
+            self.settings = saved
+            if update is not None:
+                update.ticket.settle()
+                self._settings_updates.pop(self.root, None)
+        except BaseException as error:
+            if update is not None:
+                update.ticket.abort_before_write()
+                try:
+                    recovered = self._reconcile_settings()
+                except Exception as recovery_error:
+                    error.add_note(f"Settings reconciliation failed: {type(recovery_error).__name__}")
+                else:
+                    if (recovered and isinstance(error, PreferenceWriteUncertain)
+                            and update.ticket.observation[0] is PreferenceCommitState.COMMITTED):
+                        return
+            raise
 
     def _set_appearance(self, theme: MenuTheme) -> str:
         try:
@@ -416,7 +526,7 @@ class _WritingMenu:
             field = self.ui.choose(
                 label,
                 (
-                    Choice("provider", "제공자 · " + ("Codex" if codex else "AGY · 지원하지 않음")),
+                    Choice("provider", "제공자 · " + ("Codex" if codex else "AGY")),
                     Choice("model", "모델 · " + (profile["model"] or "기본값"), enabled=codex),
                     Choice("effort", "추론 수준 · " + (profile["effort"] or "기본값"), enabled=codex),
                     Choice("back", "뒤로"),
@@ -437,7 +547,7 @@ class _WritingMenu:
         match field:
             case "provider":
                 title = "제공자"
-                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY · 지원하지 않음", enabled=False))
+                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY", enabled=False))
             case "model":
                 title = "모델"
                 options = tuple(Choice(f"value:{model.identity}", model.label) for model in catalog.models) if catalog else ()
@@ -457,7 +567,7 @@ class _WritingMenu:
         current = profile[f"{field}Override"]
         selected = "default" if current is None else f"value:{current}"
         if current is not None and not any(item.identity == selected for item in choices):
-            choices += (Choice(selected, f"{current} · 사용 불가", enabled=False),)
+            choices += (Choice(selected, f"{current} · 지원 여부 미확인", enabled=False),)
         if not any(item.enabled and item.identity == selected for item in choices):
             selected = None
         action = self.ui.choose(
@@ -472,7 +582,18 @@ class _WritingMenu:
     def _show_live_settings(
         self, sessions: tuple[LobbySession, ...], first: int, *, allow_auth: bool = True, allow_agents: bool = True,
     ) -> None:
-        notice = focus = None
+        notice = None
+        _retry_retired_sessions(self._retired_sessions)
+        if self.session is not None:
+            self.session.retry_advice_cleanup()
+        if not self._reconcile_settings(accept_current=True):
+            notice = "설정 저장 여부를 확인할 수 없습니다. 다시 확인하세요."
+        elif allow_agents and not self._refresh_settings():
+            notice = "저장된 설정을 확인하지 못해 이전 값을 유지합니다."
+        if notice is None and (self._retired_sessions or (
+                self.session is not None and self.session.advice_cleanup_pending)):
+            notice = ADVICE_CLEANUP_WARNING
+        focus = None
         while True:
             language = self.settings.language_override or "기본값"
             action = run_lobby_settings(
@@ -512,6 +633,9 @@ class _WritingMenu:
                             notice = "Codex 로그인 확인을 위해 v3 집필 워크스페이스를 여세요."
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
+            if notice is None and (self._retired_sessions or (
+                    self.session is not None and self.session.advice_cleanup_pending)):
+                notice = ADVICE_CLEANUP_WARNING
 
     def _choose_lobby_action(self) -> LobbySelection | None:
         entries = self._recent.entries if self._recent is not None else ()
@@ -710,11 +834,19 @@ class _WritingMenu:
         assert path is not None
         try:
             target = _require_recent_workspace(path)
-            settings = self.settings.for_workspace(target, self.catalog.snapshot())
+            update = self._settings_updates.get(target)
+            confirmed = update.reconcile() if update is not None and update.ticket.pending else None
+            if update is not None and update.ticket.pending:
+                settings = self.settings.with_workspace_selection(confirmed or update.previous)
+            else:
+                settings = self.settings.for_workspace(target, self.catalog.snapshot())
             sessions = self._lobby_sessions(target)
         except (StoryWritingAgentsError, OSError, ValueError) as error:
             raise ValueError(f"최근 워크스페이스 사용 불가. 재시도하거나 열어 주세요. {error}") from error
         self.root, self.settings = target, settings
+        if update is not None and confirmed is not None:
+            update.ticket.settle()
+            self._settings_updates.pop(target, None)
         self.last_session_id = None
         self._retained = WritingWaitScreen(target.name)
         self._admitted = False
@@ -740,7 +872,11 @@ class _WritingMenu:
         return False
 
     def _run_lobby(self, prepared: tuple[LobbySession, ...] | None = None) -> bool | Path:
-        notice = None
+        pending = self._settings_updates.get(self.root)
+        notice = ("설정 저장 여부를 확인할 수 없습니다. 설정에서 다시 확인하세요."
+                  if pending is not None and pending.ticket.pending else None)
+        if notice is None and self._retired_sessions:
+            notice = ADVICE_CLEANUP_WARNING
         first = 0
         while True:
             try:
@@ -871,7 +1007,7 @@ class _WritingMenu:
                     self.ui.show(str(error))
         finally:
             if self.session is not None:
-                self.session.close()
+                self._replace_session(None)
 
 
 def _read_menu_appearance(path: Path, ui: _Terminal) -> MenuTheme:
@@ -882,21 +1018,34 @@ def _read_menu_appearance(path: Path, ui: _Terminal) -> MenuTheme:
     return theme
 
 
-def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str | None) -> int:
+def run_writing_terminal(
+    root: Path, selected: str | None, *, codex_model: str | None, antigravity_model: str | None = None,
+) -> int:
     terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
     ui = _Terminal(terminal)
     previous_workspace: Path | None = None
-    settings = AdviceSettings(codex_model)
+    settings = AdviceSettings(codex_model, launch_antigravity_model=antigravity_model)
+    settings_updates: dict[Path, AdviceSettingsUpdate] = {}
+    retired_sessions: list[WritingSession] = []
     recent = RecentWorkspaces(recent_workspaces_path())
     startup_notice = None
+
+    def finish(result: int) -> int:
+        _retry_retired_sessions(retired_sessions)
+        if retired_sessions:
+            ui.show(ADVICE_CLEANUP_WARNING)
+            return 1
+        return result
 
     def archive_settings(current: MenuTheme) -> MenuTheme:
         nonlocal settings
         location = previous_workspace or root
         restored = settings.for_workspace(location, catalog.snapshot()) if workspace_format(location) == 3 else AdviceSettings(
             settings.launch_model, settings.model_override, settings.language_override,
+            launch_antigravity_model=settings.launch_antigravity_model,
         )
-        menu = _WritingMenu(location, ui, restored, preference=appearance_path(), theme=current, catalog=catalog)
+        menu = _WritingMenu(location, ui, restored, preference=appearance_path(), theme=current, catalog=catalog,
+                            settings_updates=settings_updates, retired_sessions=retired_sessions)
         menu._show_live_settings((), 0, allow_auth=workspace_format(location) == 3, allow_agents=False)
         settings = menu.settings
         return menu._theme
@@ -947,7 +1096,8 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                             target = _require_recent_workspace(path)
                             restored = settings.for_workspace(target, catalog.snapshot())
                             menu = _WritingMenu(target, ui, restored, preference=preference, theme=theme,
-                                                catalog=catalog, recent=recent)
+                                                catalog=catalog, recent=recent, settings_updates=settings_updates,
+                                                retired_sessions=retired_sessions)
                             sessions = menu._lobby_sessions()
                         except (StoryWritingAgentsError, OSError, ValueError) as error:
                             startup_notice = f"최근 워크스페이스 사용 불가. 재시도하거나 열어 주세요. {error}"
@@ -955,7 +1105,7 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                         result = menu.run(None, prepared=sessions)
                         settings, previous_workspace = menu.settings, menu.root
                         if not isinstance(result, Path):
-                            return result
+                            return finish(result)
                         root, selected = result, None
                         continue
                     if choice == "open":
@@ -964,19 +1114,20 @@ def run_writing_terminal(root: Path, selected: str | None, *, codex_model: str |
                             root, selected = alternate, None
                         continue
                     if choice != "init" or not _confirm_initialize(root, ui, theme):
-                        return 0
+                        return finish(0)
                 workspace = require_writing_workspace(root)
                 previous_workspace = workspace.main_root
                 if workspace.session_id is not None and selected is not None and selected != workspace.session_id:
                     raise WorkspaceFormatError("이 워크스페이스는 다른 집필 세션에 속합니다.")
                 menu = _WritingMenu(
                     workspace.main_root, ui, settings.for_workspace(workspace.main_root, catalog.snapshot()),
-                    preference=preference, theme=theme, catalog=catalog, recent=recent,
+                    preference=preference, theme=theme, catalog=catalog, recent=recent, settings_updates=settings_updates,
+                    retired_sessions=retired_sessions,
                 )
                 result = menu.run(selected or workspace.session_id)
                 settings, previous_workspace = menu.settings, menu.root
             if not isinstance(result, Path):
-                return result
+                return finish(result)
             root, selected = result, None
 
 

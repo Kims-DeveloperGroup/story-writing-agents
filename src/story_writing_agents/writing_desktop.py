@@ -17,9 +17,12 @@ from .errors import StoryWritingAgentsError
 from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX
 from .interactive_terminal import MenuTheme
 from .workspace.schema import validate_workspace_identifier
+from .workspace.writing_workspace import require_writing_workspace
 from .writing_advice_catalog import WritingAdviceCatalog
+from .writing_advisory_host import ADVICE_CLEANUP_WARNING, AdviceCleanupPending
 from .writing_cli_appearance import appearance_path, load_appearance, save_appearance
-from .writing_cli_settings import AdviceSettings
+from .writing_cli_settings import AdviceSettings, AdviceSettingsUpdate
+from .writing_advice_preferences import PreferenceCommitState, PreferenceWriteUncertain
 from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, ARCHIVE_BACKGROUND_ACTIONS, DesktopArchive
 from .writing_desktop_auth import DesktopCodexAuth
 from .writing_desktop_editor import (
@@ -82,15 +85,17 @@ class DesktopUnavailableError(RuntimeError):
 
 
 class _DesktopLobby:
-    def __init__(self, root: Path, codex_model: str | None) -> None:
+    def __init__(self, root: Path, codex_model: str | None, *, antigravity_model: str | None = None) -> None:
         self._locations = DesktopLocations(root)
         self._auth = DesktopCodexAuth()
         self._session: WritingSession | None = None
+        self._retired_sessions: list[WritingSession] = []
         self._editor: DesktopEditor | None = None
         self._archive: DesktopArchive | None = None
         self._last_sessions: list[dict[str, object]] = []
         self._startup_notice: str | None = None
-        self._advice = AdviceSettings(codex_model)
+        self._advice = AdviceSettings(codex_model, launch_antigravity_model=antigravity_model)
+        self._settings_updates: dict[Path, AdviceSettingsUpdate] = {}
         self._catalog = WritingAdviceCatalog(self.root)
         self._progress = True
         self._appearance = appearance_path()
@@ -115,6 +120,9 @@ class _DesktopLobby:
     def close(self) -> None:
         try:
             self._detach()
+            self._retry_retired_sessions()
+            if self._retired_sessions:
+                raise AdviceCleanupPending(ADVICE_CLEANUP_WARNING)
         finally:
             self._catalog.close()
             self._auth.close()
@@ -123,10 +131,29 @@ class _DesktopLobby:
         editor, self._editor = self._editor, None
         session, self._session = self._session, None
         try:
-            _close_attachment(editor, session)
+            self._retire_attachment(editor, session)
         finally:
             if self._archive is not None:
                 self._archive.cancel()
+
+    def _retire_attachment(self, editor: DesktopEditor | None, session: WritingSession | None) -> None:
+        if session is not None and all(item is not session for item in self._retired_sessions):
+            self._retired_sessions.append(session)
+        try:
+            _close_attachment(editor, session)
+        except AdviceCleanupPending:
+            pass
+        else:
+            if session is not None:
+                self._retired_sessions.remove(session)
+
+    def _retry_retired_sessions(self) -> None:
+        for session in tuple(self._retired_sessions):
+            try:
+                session.close()
+            except AdviceCleanupPending:
+                continue
+            self._retired_sessions.remove(session)
 
     def _bind_auth(self, root: Path | None) -> None:
         excluded = () if root is None else (root.with_name(f"{root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}"),)
@@ -142,26 +169,33 @@ class _DesktopLobby:
         previous_session, self._session = self._session, replacement
         previous_editor, self._editor = self._editor, new_editor
         self._startup_notice = None
-        _close_attachment(previous_editor, previous_session)
+        self._retire_attachment(previous_editor, previous_session)
 
     def _make_session(
         self, root: Path, name: str, *, create: bool = False, settings: AdviceSettings | None = None,
     ) -> WritingSession:
+        update = self._settings_updates.get(require_writing_workspace(root).main_root)
         if settings is None:
-            settings = (
-                self._advice if self._locations.active.kind == "writing" and root == self.root
-                else self._advice.for_workspace(root)
-            )
+            if update is not None and update.ticket.pending:
+                settings = self._advice.with_workspace_selection(update.previous)
+            else:
+                settings = (
+                    self._advice if self._locations.active.kind == "writing" and root == self.root
+                    else self._advice.for_workspace(root)
+                )
         discovery = self._catalog.snapshot()
         settings = settings.for_catalog(discovery)
+        profiles = settings.profiles(root)
         owner = WritingSession.create if create else WritingSession
         return owner(
             root, name,
-            profiles=settings.profiles(root),
+            profiles=profiles,
             language_by_agent=settings.languages(),
             timeout_seconds=settings.timeout_seconds,
-            refresh_profiles=partial(settings.profiles_after_catalog, root, self._catalog.snapshot)
+            availability=settings.availability_for(profiles),
+            refresh_profiles=partial(settings.execution_after_catalog, root, self._catalog.snapshot)
             if discovery is None else None,
+            **({"settings_ticket": update.ticket} if update is not None and update.ticket.pending else {}),
         )
 
     def _switch_workspace(self, location: DesktopLocation) -> None:
@@ -172,13 +206,19 @@ class _DesktopLobby:
         if location.kind == "writing":
             root = location.writing_root()
             sessions = session_rows(location)
-            settings = self._advice.for_workspace(root, self._catalog.snapshot())
+            update = self._settings_updates.get(root)
+            confirmed = update.reconcile() if update is not None and update.ticket.pending else None
+            if update is not None and update.ticket.pending:
+                settings = self._advice.with_workspace_selection(confirmed or update.previous)
+            else:
+                settings = self._advice.for_workspace(root, self._catalog.snapshot())
             if location.session is not None:
                 session = self._make_session(location.path, location.session, settings=settings)
                 editor = _prepare_editor(session)
         elif location.kind == "archive":
             settings = AdviceSettings(
                 self._advice.launch_model, self._advice.model_override, self._advice.language_override,
+                launch_antigravity_model=self._advice.launch_antigravity_model,
             )
             archive = DesktopArchive(location, self._make_session)
         else:
@@ -190,11 +230,14 @@ class _DesktopLobby:
         previous_archive, self._archive = self._archive, archive
         self._locations.activate(location)
         self._advice = settings
+        if location.kind == "writing" and update is not None and confirmed is not None:
+            update.ticket.settle()
+            self._settings_updates.pop(root, None)
         self._bind_auth(location.main_root if location.kind == "writing" else None)
         self._last_sessions = sessions
         self._startup_notice = None
         try:
-            _close_attachment(previous_editor, previous_session)
+            self._retire_attachment(previous_editor, previous_session)
         finally:
             if previous_archive is not None:
                 previous_archive.cancel()
@@ -245,31 +288,123 @@ class _DesktopLobby:
             "settlement_required": result is not None and result.settlement_required,
         }
 
+    def _reconcile_advice(self, *, accept_current: bool = False) -> bool:
+        location = self._locations.active
+        if location.kind != "writing":
+            return True
+        root = location.writing_root()
+        update = self._settings_updates.get(root)
+        if update is None:
+            return True
+        if not update.ticket.pending:
+            self._settings_updates.pop(root, None)
+            return True
+        confirmed = update.reconcile(accept_current=accept_current)
+        if confirmed is None:
+            return False
+        restored = self._advice.with_workspace_selection(confirmed)
+        if self._session is not None:
+            profiles = restored.profiles(root)
+            self._session.update_advice_settings(
+                profiles, restored.languages(), timeout_seconds=restored.timeout_seconds,
+                availability=restored.availability_for(profiles), ticket=update.ticket,
+            )
+        self._advice = restored
+        update.ticket.settle()
+        self._settings_updates.pop(root, None)
+        return True
+
+    def _refresh_advice(self, root: Path) -> bool:
+        refreshed = self._advice.refreshed_for_workspace(root)
+        if refreshed is None:
+            return False
+        if refreshed is self._advice:
+            return True
+        update = AdviceSettingsUpdate.begin(root, self._advice, refreshed)
+        try:
+            self._settings_updates[root] = update
+            if self._session is not None:
+                profiles = refreshed.profiles(root)
+                self._session.update_advice_settings(
+                    profiles, refreshed.languages(), timeout_seconds=refreshed.timeout_seconds,
+                    availability=refreshed.availability_for(profiles), ticket=update.ticket,
+                )
+            self._advice = refreshed
+            update.ticket.settle()
+            self._settings_updates.pop(root, None)
+        except BaseException as error:
+            update.ticket.abort_before_write()
+            try:
+                self._reconcile_advice()
+            except Exception as recovery_error:
+                error.add_note(f"Settings reconciliation failed: {type(recovery_error).__name__}")
+            raise
+        return True
+
     def _apply_advice(self, updated: AdviceSettings, *, persist: bool = False) -> None:
+        location = self._locations.active
+        outstanding = self._settings_updates.get(location.writing_root()) if location.kind == "writing" else None
+        if outstanding is not None and outstanding.ticket.pending:
+            self._reconcile_advice()
+            raise ValueError("설정 저장 상태를 확인한 뒤 원하는 설정을 다시 선택하세요.")
         discovery = self._catalog.snapshot()
         updated = updated.for_catalog(discovery)
         if updated == self._advice:
             return
+        saved = updated
         save = None
-        if persist and self._locations.active.kind == "writing":
-            root = self._locations.active.writing_root()
-            save = partial(updated.save, root)
-        if self._session is not None:
-            self._session.update_advice_settings(
-                updated.profiles(self.root), updated.languages(), timeout_seconds=updated.timeout_seconds,
-                persist=save,
-                refresh_profiles=partial(updated.profiles_after_catalog, self.root, self._catalog.snapshot)
-                if discovery is None else None,
-            )
-        elif save is not None:
-            save()
-        self._advice = updated
+        update = None
+        try:
+            if persist and self._locations.active.kind == "writing":
+                root = self._locations.active.writing_root()
+                update = AdviceSettingsUpdate.begin(root, self._advice, updated)
+                self._settings_updates[root] = update
 
-    def _advice_settings(self) -> dict[str, object]:
+                def save() -> None:
+                    nonlocal saved
+                    assert update is not None
+                    saved = update.save()
+            if self._session is not None:
+                profiles = updated.profiles(self.root)
+                self._session.update_advice_settings(
+                    profiles, updated.languages(), timeout_seconds=updated.timeout_seconds,
+                    availability=updated.availability_for(profiles), persist=save,
+                    refresh_profiles=partial(updated.execution_after_catalog, self.root, self._catalog.snapshot)
+                    if discovery is None else None,
+                    **({"ticket": update.ticket} if update is not None else {}),
+                )
+            elif save is not None:
+                save()
+            self._advice = saved
+            if update is not None:
+                update.ticket.settle()
+                self._settings_updates.pop(root, None)
+        except BaseException as error:
+            if update is not None:
+                update.ticket.abort_before_write()
+                try:
+                    recovered = self._reconcile_advice()
+                except Exception as recovery_error:
+                    error.add_note(f"Settings reconciliation failed: {type(recovery_error).__name__}")
+                else:
+                    if (recovered and isinstance(error, PreferenceWriteUncertain)
+                            and update.ticket.observation[0] is PreferenceCommitState.COMMITTED):
+                        return
+            raise
+
+    def _advice_settings(self, *, recheck: bool = False) -> dict[str, object]:
+        if not self._reconcile_advice(accept_current=recheck):
+            raise ValueError("설정 저장 여부를 확인할 수 없습니다. 다시 확인하세요.")
         root = self._locations.active.writing_root()
+        if recheck:
+            self._retry_retired_sessions()
+            if self._session is not None:
+                self._session.retry_advice_cleanup()
+        refresh_warning = ("저장된 설정을 확인하지 못해 이전 값을 유지합니다."
+                           if recheck and not self._refresh_advice(root) else None)
         discovery = self._catalog.snapshot()
         catalog = discovery.catalog if discovery is not None else None
-        return {
+        result: dict[str, object] = {
             "agents": self._advice.for_catalog(discovery).agent_choices(root),
             "timeoutSeconds": self._advice.timeout_seconds,
             "catalogState": discovery.state.value if discovery is not None else "loading",
@@ -278,6 +413,11 @@ class _DesktopLobby:
                 "efforts": [{"identity": effort.identity, "label": effort.label} for effort in model.efforts],
             } for model in catalog.models] if catalog is not None else [],
         }
+        if refresh_warning is not None:
+            result["refreshWarning"] = refresh_warning
+        if self._retired_sessions or (self._session is not None and self._session.advice_cleanup_pending):
+            result["cleanupWarning"] = ADVICE_CLEANUP_WARNING
+        return result
 
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object] | None:
         if action in _AUTH_ACTION_FIELDS:
@@ -324,7 +464,7 @@ class _DesktopLobby:
             case "timeout":
                 self._apply_advice(self._advice.update_timeout(data["value"]), persist=True)
             case "advice-settings":
-                return self._advice_settings()
+                return self._advice_settings(recheck=data.get("recheck") is True)
             case "advice-setting":
                 root = location.writing_root()
                 value = data["value"]
@@ -344,7 +484,13 @@ class _DesktopLobby:
         model = self._advice.model_override or self._advice.launch_model or "default"
         language = self._advice.language_override or "default"
         location = self._locations.active
-        notice = error or self._startup_notice or location.error or self._appearance_notice
+        update = self._settings_updates.get(location.writing_root()) if location.kind == "writing" else None
+        recheck = "설정 저장 여부를 확인할 수 없습니다. 에이전트 설정을 다시 열어 확인하세요." if (
+            update is not None and update.ticket.pending
+        ) else None
+        cleanup = (ADVICE_CLEANUP_WARNING if self._retired_sessions or (
+            self._session is not None and self._session.advice_cleanup_pending) else None)
+        notice = error or recheck or cleanup or self._startup_notice or location.error or self._appearance_notice
         if location.kind == "writing":
             sessions = [{**row, "state": "unavailable", "ready": False} for row in self._last_sessions]
             try:
@@ -401,6 +547,8 @@ class _DesktopLobby:
                     or action not in _ACTION_FIELDS or not isinstance(data, dict)
                     or (data.keys() != _ACTION_FIELDS[action] and not (
                         action in RETRY_ACTIONS and data.keys() == _ACTION_FIELDS[action] - {"retry_of_request_id"}
+                    ) and not (
+                        action == "advice-settings" and data.keys() == {"recheck"} and data["recheck"] is True
                     ))):
                 raise ValueError("알 수 없는 데스크톱 작업이거나 필드가 잘못되었습니다.")
             if on_progress is not None and action in _ADVICE_PROGRESS_ACTIONS:
@@ -520,7 +668,9 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
             process.wait()
 
 
-def run_writing_desktop(root: Path, *, codex_model: str | None = None) -> int:
+def run_writing_desktop(
+    root: Path, *, codex_model: str | None = None, antigravity_model: str | None = None,
+) -> int:
     """Run the locally packaged graphical lobby without a listening service."""
     if sys.platform != "darwin":
         raise DesktopUnavailableError("Story 그래픽 창은 macOS에서 사용할 수 있습니다.")
@@ -542,7 +692,8 @@ def run_writing_desktop(root: Path, *, codex_model: str | None = None) -> int:
                 raise DesktopUnavailableError("macOS Story 창이 준비되지 않았습니다.")
             if process.stdout.readline(len(_READY) + 1) != _READY:
                 raise DesktopUnavailableError("macOS Story 창에서 로컬 페이지를 불러올 수 없습니다.")
-            lobby = _DesktopLobby(root, codex_model)
+            lobby = (_DesktopLobby(root, codex_model) if antigravity_model is None else
+                     _DesktopLobby(root, codex_model, antigravity_model=antigravity_model))
             try:
                 _serve(lobby, process.stdout, process.stdin)
             except BrokenPipeError:

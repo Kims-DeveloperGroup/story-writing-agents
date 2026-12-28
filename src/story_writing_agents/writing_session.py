@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from asyncio import Runner
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from contextvars import ContextVar, copy_context
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from logging import getLogger
 from os.path import abspath
 from pathlib import Path
 from threading import RLock
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -33,6 +32,9 @@ from .workspace.session_artifact_binding import (
 )
 from .workspace.session_resources import list_session_resources, provision_session_resources
 from .workspace.writing_workspace import WritingWorkspace, require_writing_workspace, workspace_format
+from .writing_advice import AdviceMessage, AdviceSelectionUnavailable
+from .writing_advice_availability import AvailabilityDecision
+from .writing_advice_preferences import PreferenceUpdateTicket
 from .writing_advisory_history import (
     AdvisoryConversation,
     AdvisoryConversationStore,
@@ -42,6 +44,8 @@ from .writing_advisory_history import (
 from .writing_advisory_host import (
     AdvisoryCommandOutcome,
     AdvisoryConversationRequest,
+    ADVICE_CLEANUP_WARNING,
+    AdviceCleanupPending,
     RunWritingAdvice,
     ResumeAdviceGuard,
     WritingAdvisoryHost,
@@ -87,6 +91,28 @@ if TYPE_CHECKING:
 
 __all__ = ["WritingSession"]
 
+_RefreshProfiles = (
+    Mapping[str, AgentExecutionProfile]
+    | tuple[Mapping[str, AgentExecutionProfile], Mapping[str, AvailabilityDecision]]
+)
+_SETTINGS_RECHECK = "에이전트 설정을 다시 확인한 뒤 요청을 진행하세요."
+_PLOT_SELECTION_UNAVAILABLE = "선택한 모델 또는 추론 수준을 사용할 수 없습니다. 설정에서 변경하거나 다시 확인하세요."
+
+
+async def _blocked_advice(_operation: Awaitable[AdviceMessage], _agent: str) -> AdviceMessage:
+    raise AdviceSelectionUnavailable(_SETTINGS_RECHECK)
+
+
+@dataclass(frozen=True, slots=True)
+class _PlotExecutionSnapshot:
+    profile: AgentExecutionProfile
+    executable: Path | None
+    language: str | None
+    timeout_seconds: float
+    availability: AvailabilityDecision | None
+    settings_revision: int
+    recheck_required: bool = False
+
 
 class WritingSession:
     """Attach to a v3 Git session without starting or authenticating a provider."""
@@ -101,7 +127,9 @@ class WritingSession:
         codex_executable: Path | None = None,
         language_by_agent: Mapping[str, str] | None = None,
         timeout_seconds: float = 60.0,
-        refresh_profiles: Callable[[], Mapping[str, AgentExecutionProfile] | None] | None = None,
+        refresh_profiles: Callable[[], _RefreshProfiles | None] | None = None,
+        availability: Mapping[str, AvailabilityDecision] | None = None,
+        settings_ticket: PreferenceUpdateTicket | None = None,
     ) -> None:
         workspace = require_writing_workspace(root)
         if workspace.session_id is not None and workspace.session_id != session_id:
@@ -114,6 +142,9 @@ class WritingSession:
         self._explicit_codex_executable = codex_executable
         self._timeout_seconds = timeout_seconds
         self._refresh_profiles = refresh_profiles
+        self._availability = _matching_availability(self._profiles, availability)
+        self._settings_ticket = settings_ticket
+        self._plot_settings_revision = 0
         self._binding = compose_session_artifact_binding(workspace.main_root, session_id)
         self._advisory_history = self._open_advisory_history()
         self._history = self._open_history()
@@ -121,8 +152,12 @@ class WritingSession:
         self._outline_state = OutlineSessionState(self._binding)
         self._warning_acknowledgements = WritingWarningAcknowledgements()
         self._commands = self._open_commands()
+        self._staged_commands: WritingAdvisoryHost | None = None
+        self._retired_commands: list[WritingAdvisoryHost] = []
         self._advice_guard = RLock()
         self._advice_generation = 0
+        self._close_guard = RLock()
+        self._closed_resources: set[str] = set()
         self._advice_requests = WritingAdviceRequests()
         self._command_users: dict[WritingAdvisoryHost, int] = {}
         self._active_command_calls = 0
@@ -147,7 +182,9 @@ class WritingSession:
         codex_executable: Path | None = None,
         language_by_agent: Mapping[str, str] | None = None,
         timeout_seconds: float = 60.0,
-        refresh_profiles: Callable[[], Mapping[str, AgentExecutionProfile] | None] | None = None,
+        refresh_profiles: Callable[[], _RefreshProfiles | None] | None = None,
+        availability: Mapping[str, AvailabilityDecision] | None = None,
+        settings_ticket: PreferenceUpdateTicket | None = None,
     ) -> WritingSession:
         """Provision the branch, worktree and internal anchor from a v3 main root."""
         workspace = require_writing_workspace(root)
@@ -163,7 +200,8 @@ class WritingSession:
             codex_model_override=codex_model_override,
             codex_executable=codex_executable,
             language_by_agent=language_by_agent,
-            timeout_seconds=timeout_seconds, refresh_profiles=refresh_profiles,
+            timeout_seconds=timeout_seconds, refresh_profiles=refresh_profiles, availability=availability,
+            **({"settings_ticket": settings_ticket} if settings_ticket is not None else {}),
         )
 
     @staticmethod
@@ -200,35 +238,66 @@ class WritingSession:
         """Retire pending decisions and in-memory editor state."""
         # Revoke Plot admission before waiting for settings or History I/O.
         self._plot_conversation.stop_admissions()
-        with self._advice_guard:
-            if self._closed:
-                return
-            self._closed = True
-        try:
-            try:
+        with self._close_guard:
+            with self._advice_guard:
+                self._closed = True
+
+            def retire_worker() -> None:
                 self._advice_requests.retire()
-            finally:
-                self._close_commands()
-        finally:
-            try:
-                close_editor = getattr(self._editor, "close", None)
-                if callable(close_editor):
-                    close_editor()
-                if self._outline_help is not None:
-                    self._outline_help.close()
-                    self._outline_help = None
-            finally:
+                if self._advice_requests.cleanup_pending:
+                    raise AdviceCleanupPending(ADVICE_CLEANUP_WARNING)
+
+            def close_optional(resource: object) -> None:
+                close_resource = getattr(resource, "close", None)
+                if callable(close_resource):
+                    close_resource()
+
+            stages: tuple[tuple[str, Callable[[], None]], ...] = (
+                ("worker", retire_worker),
+                ("commands", self._close_commands),
+                ("editor", lambda: close_optional(self._editor)),
+                ("outline_help", lambda: close_optional(self._outline_help)),
+                ("plot_conversation", self._plot_conversation.close),
+                ("outline_state", self._outline_state.close),
+                ("commit_host", lambda: close_optional(self._commit_host)),
+                ("editor_runner", lambda: close_optional(self._editor_runner)),
+            )
+            failures: list[BaseException] = []
+            for name, operation in stages:
+                if name in self._closed_resources:
+                    continue
                 try:
-                    self._plot_conversation.close()
-                finally:
-                    self._outline_state.close()
-        if self._commit_host is not None:
-            self._commit_host.close()
-        if self._editor_runner is not None:
-            self._editor_runner.close()
-        self._pending_create = None
-        self._new_manuscripts.clear()
-        self._editor = None
+                    operation()
+                except BaseException as error:
+                    failures.append(error)
+                    if not isinstance(error, Exception):
+                        # Propagate interruption promptly; later calls resume
+                        # every stage which has not completed.
+                        break
+                else:
+                    self._closed_resources.add(name)
+
+            if all(name in self._closed_resources for name, _ in stages if name != "worker"):
+                self._pending_create = None
+                self._new_manuscripts.clear()
+                self._editor = None
+                self._outline_help = None
+
+            # A timed-out or interrupted worker keeps its exact settlement for
+            # the next explicit close/recheck; do not consume it in this call.
+            if "worker" in self._closed_resources:
+                with self._advice_guard:
+                    try:
+                        self._retry_advice_cleanup()
+                    except BaseException as error:
+                        failures.append(error)
+                    if self._advice_cleanup_pending():
+                        failures.append(AdviceCleanupPending(ADVICE_CLEANUP_WARNING))
+
+            if failures:
+                # Preserve cancellation even if an earlier resource also failed.
+                interruption = next((error for error in failures if not isinstance(error, Exception)), None)
+                raise interruption if interruption is not None else failures[0]
 
     def open_outline_help(
         self, buffer: str, *, path: str = AuthoringTarget.GLOBAL_OUTLINE.value,
@@ -245,33 +314,39 @@ class WritingSession:
         explicit_executable = self._explicit_codex_executable
         root = self.root
         current_call: ContextVar[_OutlineCallRecording | None] = ContextVar("outline_call", default=None)
-        execution_snapshot: ContextVar[tuple[Mapping[str, AgentExecutionProfile], str | None, float] | None] = (
-            ContextVar("outline_execution_snapshot", default=None)
-        )
+        current_execution: ContextVar[_PlotExecutionSnapshot | None] = ContextVar("outline_execution", default=None)
 
         @contextmanager
-        def capture_execution():
-            # Freeze request values before waiting for an earlier host turn.
-            with self._advice_guard:
-                if self._closed:
-                    raise OutlineUnavailable("The outline help session is no longer attached.")
-                self._plot_conversation.require_admissions()
-                self._refresh_advice_profiles()
-                profiles = MappingProxyType(dict(self._profiles))
-                snapshot = (profiles, self._languages.get(PLOT_ARCHITECT), self._timeout_seconds)
-            token = execution_snapshot.set(snapshot)
-            try:
-                yield
-            finally:
-                execution_snapshot.reset(token)
-
-        @contextmanager
-        def current_session():
+        def current_session() -> Iterator[None]:
             with self._advice_guard:
                 if self._closed:
                     raise OutlineUnavailable("The outline help session is no longer attached.")
                 self._plot_conversation.require_admissions()
                 yield
+
+        def capture_execution() -> AbstractContextManager[None]:
+            # Freeze the settings before this writer job can wait for a host turn.
+            with current_session():
+                recheck_required = self._settings_recheck_required()
+                if not recheck_required:
+                    self._refresh_advice_profiles()
+                profiles = self._profiles
+                profile = profiles[PLOT_ARCHITECT]
+                executable = _plot_executable(profile.provider, explicit_executable, profiles, root)
+                captured = _PlotExecutionSnapshot(
+                    profile, executable, self._languages.get(PLOT_ARCHITECT), self._timeout_seconds,
+                    self._availability.get(PLOT_ARCHITECT), self._plot_settings_revision, recheck_required,
+                )
+
+            @contextmanager
+            def bind() -> Iterator[None]:
+                token = current_execution.set(captured)
+                try:
+                    yield
+                finally:
+                    current_execution.reset(token)
+
+            return bind()
 
         def require_current(call: _OutlineCallRecording) -> None:
             try:
@@ -285,18 +360,14 @@ class WritingSession:
 
         @contextmanager
         def record_call(request: OutlineRequest):
-            snapshot = execution_snapshot.get()
-            if snapshot is None:
+            execution = current_execution.get()
+            if execution is None:
                 raise OutlineUnavailable("The outline request has no active session.")
-            profiles, language, timeout = snapshot
-            profile = profiles[PLOT_ARCHITECT]
+            profile = execution.profile
             with ExitStack() as resources:
                 # Admission and History creation are synchronized with session
                 # close. No lock or repository access crosses the await below.
-                with self._advice_guard:
-                    if self._closed:
-                        raise OutlineUnavailable("The outline help session is no longer attached.")
-                    self._plot_conversation.require_admissions()
+                with current_session():
                     try:
                         binding = persistence.operation_binding()
                         with binding.open_ready_resources():
@@ -330,13 +401,15 @@ class WritingSession:
                         agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
                         request={**task, "purpose": request.phase.value, "sources": sources},
                         group_id=group_id, group_title="Outline Help",
-                        provider=profile.provider, model=profile.model, effort=profile.effort, language=language,
-                        timeout_seconds=timeout,
+                        provider=profile.provider, model=profile.model, effort=profile.effort, language=execution.language,
+                        timeout_seconds=execution.timeout_seconds,
                     ))
                     call = _OutlineCallRecording(
                         recording, persistence, binding, pin, profile=profile,
-                        executable=_plot_executable(profile.provider, explicit_executable, profiles, root),
-                        language=language, timeout_seconds=timeout, current_session=current_session,
+                        executable=execution.executable, language=execution.language,
+                        timeout_seconds=execution.timeout_seconds, current_session=current_session,
+                        availability=execution.availability, settings_revision=execution.settings_revision,
+                        recheck_required=execution.recheck_required,
                     )
                     require_current(call)
                 token = current_call.set(call)
@@ -353,6 +426,10 @@ class WritingSession:
             if call is None:
                 raise OutlineUnavailable("The outline request has no active session.")
             require_current(call)
+            if call.recheck_required:
+                raise OutlineUnavailable(_SETTINGS_RECHECK)
+            if call.availability is not None and call.availability.blocks(call.profile, call.executable):
+                raise OutlineUnavailable(_PLOT_SELECTION_UNAVAILABLE)
             work_id = request.writer_task.get("work_id")
             scope = (group_id, work_id, call.generation_provenance()) if type(work_id) is str and work_id else ()
 
@@ -411,22 +488,29 @@ class WritingSession:
                     raise OutlineUnavailable(str(error)) from None
                 require_current(call)
                 view = outline.view()
-                with self._advice_guard:
-                    self._refresh_advice_profiles()
-                    current_profile = self._profiles[PLOT_ARCHITECT]
-                    current_language = self._languages.get(PLOT_ARCHITECT)
-                    unchanged = (
-                        current_profile == call.profile
-                        and current_language == call.language
-                        and self._timeout_seconds == call.timeout_seconds
-                        and _plot_executable(current_profile.provider, explicit_executable, self._profiles, root) == executable
-                    )
-                if not unchanged or (view.revision, view.state_revision, view.draft_sha256) != expected or any(
+                if (view.revision, view.state_revision, view.draft_sha256) != expected or any(
                     (metadata := outline.reference_source_metadata(source.path.removeprefix("saved/"))) is None
                     or metadata[0] != source.sha256
                     for source in request.references if source.writer_selected
                 ):
                     raise OutlineUnavailable("로그인 중 개요나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.")
+                with current_session():
+                    if self._settings_recheck_required():
+                        raise OutlineUnavailable(_SETTINGS_RECHECK)
+                    self._refresh_advice_profiles()
+                    current_profile = self._profiles[PLOT_ARCHITECT]
+                    unchanged = (
+                        self._plot_settings_revision == call.settings_revision
+                        and current_profile == call.profile
+                        and self._languages.get(PLOT_ARCHITECT) == call.language
+                        and self._timeout_seconds == call.timeout_seconds
+                        and _plot_executable(current_profile.provider, explicit_executable, self._profiles, root) == executable
+                    )
+                    if not unchanged:
+                        raise OutlineUnavailable("로그인 중 개요나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.")
+                    current_availability = self._availability.get(PLOT_ARCHITECT)
+                    if current_availability is not None and current_availability.blocks(current_profile, executable):
+                        raise OutlineUnavailable(_PLOT_SELECTION_UNAVAILABLE)
                 try:
                     response = await run()
                 except AdvisoryProviderAuthenticationRequired as retry_error:
@@ -499,9 +583,11 @@ class WritingSession:
     ) -> AdvisoryCommandOutcome:
         """Admit one explicit file or advisory command in the current binding."""
         self._ensure_binding()
-        with self._command_admission() as commands:
+        with self._command_admission() as (commands, allow_advice):
             if commands is None:
                 return self._busy_command()
+            if not allow_advice and isinstance(arguments, (AskSpecialist, ReviewDocument)):
+                return self._unavailable_advice_command()
             with self._advice_guard:
                 if (expected_advice_generation is not None
                         and expected_advice_generation != self._advice_generation):
@@ -514,9 +600,13 @@ class WritingSession:
             if interactive_authentication:
                 assert guard is not None
                 with observe_advice_resume_guard(guard):
-                    outcome = await commands.submit(arguments, run_advice=run_advice)
+                    outcome = await commands.submit(
+                        arguments, run_advice=run_advice if allow_advice else _blocked_advice,
+                    )
             else:
-                outcome = await commands.submit(arguments, run_advice=run_advice)
+                outcome = await commands.submit(
+                    arguments, run_advice=run_advice if allow_advice else _blocked_advice,
+                )
             if isinstance(arguments, CreateManuscript):
                 result = outcome.result
                 if result.status is CommandStatus.COMPLETED:
@@ -529,18 +619,21 @@ class WritingSession:
         """Capture the Lead route and its generation without starting provider work."""
         with self._advice_guard:
             self._ensure_binding()
-            self._refresh_advice_profiles()
+            if not self._settings_recheck_required():
+                self._refresh_advice_profiles()
             profile = self._profiles.get(LEAD_ORCHESTRATOR)
             return profile is not None and profile.provider == "antigravity", self._advice_generation
 
     async def decide(self, decision: CommandDecision) -> AdvisoryCommandOutcome:
         """Consume one current advisory/file warning decision for its exact command."""
         self._ensure_binding()
-        with self._command_admission(deciding=True) as commands:
+        with self._command_admission(deciding=True) as (commands, allow_advice):
             assert commands is not None
-            outcome = await commands.decide(decision)
+            outcome = (await commands.decide(decision) if allow_advice else
+                       await commands.decide(decision, allow_advisory=False))
             pending = self._pending_create
-            if pending is not None and pending[0] == decision.pending_id:
+            if (pending is not None and pending[0] == decision.pending_id and
+                    outcome.result.status not in (CommandStatus.NEEDS_INPUT, CommandStatus.AWAITING_DECISION)):
                 self._pending_create = None
                 if decision.choice is DecisionChoice.IGNORE and outcome.result.status is CommandStatus.COMPLETED:
                     self._new_manuscripts.add(pending[1])
@@ -584,12 +677,14 @@ class WritingSession:
     ) -> AdvisoryCommandOutcome:
         """Submit an explicit request in a selected specialist conversation."""
         self._ensure_binding()
-        with self._command_admission() as commands:
+        with self._command_admission() as (commands, allow_advice):
             if commands is None:
                 return self._busy_command()
+            if not allow_advice and isinstance(arguments, (AskSpecialist, ReviewDocument)):
+                return self._unavailable_advice_command()
             return await commands.submit_in_conversation(
                 arguments, AdvisoryConversationRequest(conversation_id, request_id, prior_review_id, retry_of_request_id),
-                run_advice=run_advice,
+                run_advice=run_advice if allow_advice else _blocked_advice,
             )
 
     def _advice_auth_snapshot(
@@ -621,6 +716,7 @@ class WritingSession:
                 raise AdviceStale("세션 상태를 확인한 뒤 다시 요청하세요.")
             try:
                 if (self._closed or self._rebind_after_commit or self._binding is not binding
+                        or self._settings_recheck_required()
                         or self._advice_generation != generation or self._profiles != profiles
                         or self._languages != languages or self._timeout_seconds != timeout
                         or agent not in profiles or profiles[agent].provider != selected.provider
@@ -657,6 +753,8 @@ class WritingSession:
             raise ValueError("Choose the document targeted by this review.")
         with self._advice_guard:
             self._ensure_binding()
+            if self._settings_recheck_required():
+                raise ValueError(_SETTINGS_RECHECK)
             self._refresh_advice_profiles()
             conversation = None
             if conversation_id is not None:
@@ -672,24 +770,36 @@ class WritingSession:
             binding, history, trace = self._binding, self._advisory_history, self._history
             acknowledgements = self._warning_acknowledgements
             profiles, languages = dict(self._profiles), dict(self._languages)
+            availability = dict(self._availability)
             timeout = self._timeout_seconds
-            executable = _codex_path(self._explicit_codex_executable, profiles, self.root)
-            agy_active = any(profile.provider == "antigravity" for profile in profiles.values())
-            agy, agy_stamp, agy_executable, require_resume_current = self._advice_auth_snapshot(
-                binding, profiles, languages, timeout,
+            providers = {profiles[agent].provider for agent in (arguments.agent_id, LEAD_ORCHESTRATOR)}
+            codex_executable = (
+                _codex_path(self._explicit_codex_executable, profiles, self.root) if "codex" in providers else None
             )
+            agy_active = "antigravity" in providers
+            agy: LocalPathIdentity | None = None
+            agy_stamp: tuple[int, int, int, int] | None = None
+            agy_executable: Path | None = None
+            require_resume_current: ResumeAdviceGuard | None = None
+            if agy_active:
+                agy, agy_stamp, agy_executable, require_resume_current = self._advice_auth_snapshot(
+                    binding, profiles, languages, timeout,
+                )
             generation = self._advice_generation
+            executables = {
+                "codex": codex_executable,
+                "antigravity": agy_executable,
+            }
 
             def open_host() -> WritingAdvisoryHost:
                 return WritingAdvisoryHost.open_session(
-                    binding.transfer_to_current_thread(), profiles, codex_executable=executable,
+                    binding.transfer_to_current_thread(), profiles, codex_executable=codex_executable,
                     language_by_agent=languages, timeout_seconds=timeout, history=history, trace_history=trace,
-                    acknowledgements=acknowledgements,
-                    **({"antigravity_executable": agy_executable, "resume_guard": require_resume_current}
-                       if agy_active else {}),
+                    availability=availability, provider_executables=executables, acknowledgements=acknowledgements,
+                    resume_guard=require_resume_current,
                 )
 
-            configuration = (profiles, languages, timeout, executable)
+            configuration = (profiles, languages, timeout, executables, availability)
             if agy_active:
                 configuration = (*configuration, agy, agy_stamp, generation)
             return self._advice_requests.start(
@@ -708,8 +818,11 @@ class WritingSession:
 
     def decide_advice_request(self, request_id: str, decision: CommandDecision) -> AdviceRequestSnapshot:
         """Resume or cancel only the exact warning belonging to this request."""
-        self._require_open()
-        return self._advice_requests.decide(request_id, decision)
+        with self._advice_guard:
+            self._require_open()
+            if self._settings_recheck_required():
+                return self._advice_requests.decide(request_id, decision, defer_ignore=_SETTINGS_RECHECK)
+            return self._advice_requests.decide(request_id, decision)
 
     def cancel_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
         """Request interruption and retain the operation until the owning task settles."""
@@ -860,11 +973,21 @@ class WritingSession:
     def _after_commit(self, result: CommandResult | None) -> CommandResult | None:
         if result is not None and result.status is CommandStatus.COMPLETED:
             with self._advice_guard:
-                self._require_open()
-                self._advice_requests.retire()
-                self._close_commands()
-                self._pending_create = None
+                if self._closed:
+                    return result
                 self._rebind_after_commit = True
+                self._pending_create = None
+                try:
+                    self._advice_requests.retire()
+                except AdviceCleanupPending:
+                    # Git is already committed. Retain the worker and its
+                    # warning separately from the confirmed Commit result.
+                    try:
+                        getLogger(__name__).warning("Advice worker cleanup is still pending after Commit.")
+                    except Exception:
+                        pass
+                finally:
+                    self._close_commands()
                 # An open guide can continue directly after a review-only Commit.
                 # Refresh its exact session binding without changing the Commit result.
                 try:
@@ -883,6 +1006,9 @@ class WritingSession:
             if workspace_format(self.root) != WRITING_WORKSPACE_SCHEMA_VERSION:
                 raise WorkspaceFormatError("The writing workspace format changed. Reopen the session.")
             if self._rebind_after_commit:
+                staged, self._staged_commands = self._staged_commands, None
+                if staged is not None:
+                    self._queue_retirement(staged)
                 binding = compose_session_artifact_binding(self.root, self.session_id)
                 self._plot_conversation.invalidate()
                 self._outline_state.rebind(binding)
@@ -891,7 +1017,7 @@ class WritingSession:
                 self._advisory_history = self._open_advisory_history()
                 self._history = self._open_history()
                 commands = self._open_commands()
-                self._commands.close()
+                self._queue_retirement(self._commands)
                 self._commands = commands
                 self._rebind_after_commit = False
 
@@ -902,72 +1028,137 @@ class WritingSession:
         codex_model_override: str | None = None,
         timeout_seconds: float | None = None,
         persist: Callable[[], None] | None = None,
-        refresh_profiles: Callable[[], Mapping[str, AgentExecutionProfile] | None] | None = None,
+        refresh_profiles: Callable[[], _RefreshProfiles | None] | None = None,
+        availability: Mapping[str, AvailabilityDecision] | None = None,
+        ticket: PreferenceUpdateTicket | None = None,
     ) -> None:
         """Prepare new request settings and persist before publishing the replacement."""
         with self._advice_guard:
+            self._require_open()
+            active = self._settings_ticket
+            if active is not None and active.pending and active is not ticket:
+                raise ValueError(_SETTINGS_RECHECK)
+            # Only the caller can reconcile its ticket; legacy callbacks run
+            # under this lock and propagate errors without an internal ticket.
+            if ticket is not None:
+                if not ticket.pending:
+                    raise ValueError("This settings update is no longer pending.")
+                self._settings_ticket = ticket
             self._ensure_binding()
             workspace = require_writing_workspace(self.root)
             resolved, languages = resolve_writing_advice_profiles(
                 workspace, profiles, language_by_agent, codex_model_override=codex_model_override,
             )
             timeout = self._timeout_seconds if timeout_seconds is None else timeout_seconds
-            replacement = self._open_commands_with(resolved, languages, timeout_seconds=timeout)
+            decisions = _matching_availability(resolved, self._availability if availability is None else availability)
+            replacement = self._open_commands_with(resolved, languages, timeout_seconds=timeout, availability=decisions)
             try:
                 if persist is not None:
                     persist()
                 self._require_open()
+                previous = self._commands
+                if (
+                    resolved[PLOT_ARCHITECT] != self._profiles[PLOT_ARCHITECT]
+                    or languages.get(PLOT_ARCHITECT) != self._languages.get(PLOT_ARCHITECT)
+                    or timeout != self._timeout_seconds
+                ):
+                    self._plot_settings_revision += 1
+                self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
+                self._availability = decisions
+                self._advice_generation += 1
+                self._refresh_profiles = refresh_profiles
+                staged, self._staged_commands = self._staged_commands, replacement
+                if staged is not None:
+                    self._queue_retirement(staged)
+                if not self._active_command_calls:
+                    self._install_execution(previous, replacement, strict=ticket is not None or persist is not None)
             except BaseException:
-                self._retire_commands(replacement)
+                if self._staged_commands is not replacement:
+                    self._queue_retirement(replacement)
                 raise
-            previous = self._commands
-            self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
-            self._advice_generation += 1
-            self._refresh_profiles = refresh_profiles
-            if previous in self._command_users:
-                self._commands = replacement
-            else:
-                self._install_execution(previous, replacement)
 
     def _refresh_advice_profiles(self) -> None:
         """Consume the existing startup catalog result at request admission."""
         if self._refresh_profiles is not None:
-            profiles = self._refresh_profiles()
-            if profiles is not None:
-                if profiles != self._profiles:
-                    self.update_advice_settings(profiles, self._languages)
+            refreshed = self._refresh_profiles()
+            if refreshed is not None:
+                profiles, availability = refreshed if isinstance(refreshed, tuple) else (refreshed, None)
+                if profiles != self._profiles or (availability is not None and availability != self._availability):
+                    self.update_advice_settings(profiles, self._languages, availability=availability)
                 self._refresh_profiles = None
 
-    def _install_execution(self, commands: WritingAdvisoryHost, prepared: WritingAdvisoryHost) -> None:
+    def _install_execution(
+        self, commands: WritingAdvisoryHost, prepared: WritingAdvisoryHost, *, strict: bool = False,
+    ) -> None:
+        # Called under the session guard with no active command users. A
+        # pending warning still owns this host's original execution.
+        if commands.has_pending():
+            return
         try:
             commands.adopt_execution(prepared)
         except Exception:
             getLogger(__name__).debug("Previous Advice connection cleanup failed.", exc_info=True)
-        finally:
-            self._retire_commands(prepared)
+            if strict:
+                raise
+            return
+        self._staged_commands = None
+        self._queue_retirement(prepared)
 
     def _close_commands(self) -> None:
         """Revoke every admitted host when session command authority ends."""
         with self._advice_guard:
             previous = tuple(commands for commands in self._command_users if commands is not self._commands)
+            staged, self._staged_commands = self._staged_commands, None
             # Revoked admissions can still unwind, but must not retire the same host again.
             self._command_users.clear()
             try:
-                self._commands.close()
+                self._queue_retirement(self._commands)
             finally:
                 for commands in previous:
-                    self._retire_commands(commands)
+                    self._queue_retirement(commands)
+                if staged is not None:
+                    self._queue_retirement(staged)
                 self._warning_acknowledgements.clear()
 
     @staticmethod
     def _retire_commands(commands: WritingAdvisoryHost) -> None:
-        # Host close revokes its command authority before closing the provider
-        # connection. Cleanup cannot invalidate a committed settings update or
-        # replace the outcome of a request that has already unwound.
+        commands.close()
+
+    def _queue_retirement(self, commands: WritingAdvisoryHost) -> None:
+        if all(item is not commands for item in self._retired_commands):
+            self._retired_commands.append(commands)
         try:
-            commands.close()
-        except Exception:
-            getLogger(__name__).debug("Replaced Advice host cleanup failed.", exc_info=True)
+            self._retire_commands(commands)
+        except Exception as error:
+            try:
+                getLogger(__name__).warning("Advice host cleanup is still pending (%s).", type(error).__name__)
+            except Exception:
+                pass
+        else:
+            self._retired_commands.remove(commands)
+
+    def _advice_cleanup_pending(self) -> bool:
+        return (bool(self._retired_commands) or self._commands.cleanup_pending
+                or self._advice_requests.cleanup_pending)
+
+    @property
+    def advice_cleanup_pending(self) -> bool:
+        """Report cleanup that has not yet completed for this attachment."""
+        with self._advice_guard:
+            return self._advice_cleanup_pending()
+
+    def _retry_advice_cleanup(self) -> None:
+        if not self._active_command_calls:
+            self._commands.retry_cleanup()
+        for commands in tuple(self._retired_commands):
+            self._queue_retirement(commands)
+        self._advice_requests.retry_cleanup()
+
+    def retry_advice_cleanup(self) -> bool:
+        """Retry old provider cleanup without starting or replaying a request."""
+        with self._advice_guard:
+            self._retry_advice_cleanup()
+            return not self._advice_cleanup_pending()
 
     @staticmethod
     def _busy_command() -> AdvisoryCommandOutcome:
@@ -976,23 +1167,45 @@ class WritingSession:
             message="Finish or cancel the active advisory request first.",
         ))
 
+    @staticmethod
+    def _unavailable_advice_command() -> AdvisoryCommandOutcome:
+        return AdvisoryCommandOutcome(CommandResult(
+            CommandStatus.NEEDS_INPUT, uuid4().hex, message=_SETTINGS_RECHECK,
+        ))
+
+    def _settings_recheck_required(self) -> bool:
+        ticket = self._settings_ticket
+        return ticket is not None and ticket.pending
+
     @contextmanager
-    def _command_admission(self, *, deciding: bool = False) -> Iterator[WritingAdvisoryHost | None]:
+    def _command_admission(self, *, deciding: bool = False) -> Iterator[tuple[WritingAdvisoryHost | None, bool]]:
         """Keep one command authority across settings generations until it unwinds."""
         with self._advice_guard:
             self._require_open()
+            if not self._active_command_calls:
+                self._retry_advice_cleanup()
+            if not self._active_command_calls and not self._settings_recheck_required():
+                if self._command_users:
+                    self._command_users.clear()
+                if self._staged_commands is not None:
+                    self._install_execution(self._commands, self._staged_commands)
             if self._active_command_calls:
                 # Decisions retain their exact active owner, including Lead cancellation.
                 # New commands wait even when a revoked or cancelled provider is unwinding.
                 commands = next(iter(self._command_users), self._commands) if deciding else None
             else:
-                self._refresh_advice_profiles()
+                if not self._settings_recheck_required() and self._staged_commands is None:
+                    self._refresh_advice_profiles()
                 commands = self._commands
+            allow_advice = not self._settings_recheck_required() and (
+                self._staged_commands is None or
+                (deciding and commands is not None and commands.has_pending())
+            )
             if commands is not None:
                 self._active_command_calls += 1
                 self._command_users[commands] = self._command_users.get(commands, 0) + 1
         try:
-            yield commands
+            yield commands, allow_advice
         finally:
             if commands is not None:
                 with self._advice_guard:
@@ -1002,12 +1215,12 @@ class WritingSession:
                         self._command_users[commands] = users - 1
                     elif users == 1:
                         del self._command_users[commands]
-                        if commands is not self._commands:
-                            prepared, self._commands = self._commands, commands
-                            self._install_execution(commands, prepared)
+                        if not self._active_command_calls and self._staged_commands is not None:
+                            self._install_execution(self._commands, self._staged_commands)
 
     def _open_commands(self) -> WritingAdvisoryHost:
-        return self._open_commands_with(self._profiles, self._languages, timeout_seconds=self._timeout_seconds)
+        return self._open_commands_with(self._profiles, self._languages, timeout_seconds=self._timeout_seconds,
+                                        availability=self._availability)
 
     def _open_advisory_history(self) -> AdvisoryConversationStore:
         return AdvisoryConversationStore(
@@ -1021,6 +1234,7 @@ class WritingSession:
 
     def _open_commands_with(
         self, profiles: Mapping[str, AgentExecutionProfile], languages: Mapping[str, str], *, timeout_seconds: float,
+        availability: Mapping[str, AvailabilityDecision] | None = None,
     ) -> WritingAdvisoryHost:
         return WritingAdvisoryHost.open_session(
             self._binding,
@@ -1028,11 +1242,27 @@ class WritingSession:
             codex_executable=_codex_path(self._explicit_codex_executable, profiles, self.root),
             language_by_agent=languages,
             timeout_seconds=timeout_seconds,
+            availability=availability,
             on_opened=self._workspace.remember_opened,
             on_saved=self._outline_state.saved,
             history=self._advisory_history, trace_history=self._history,
             acknowledgements=self._warning_acknowledgements,
         )
+
+
+def _matching_availability(
+    profiles: Mapping[str, AgentExecutionProfile], decisions: Mapping[str, AvailabilityDecision] | None,
+) -> dict[str, AvailabilityDecision]:
+    result = {}
+    for agent, decision in (decisions or {}).items():
+        if agent not in ROSTER or type(decision) is not AvailabilityDecision or decision.profile.agent_id != agent:
+            raise ValueError("Availability does not match a writing agent.")
+        profile = profiles.get(agent)
+        if profile is not None:
+            rebound = decision.for_profile(profile)
+            if rebound is not None:
+                result[agent] = rebound
+    return result
 
 
 class _OutlineCallRecording:
@@ -1043,11 +1273,17 @@ class _OutlineCallRecording:
         binding: SessionArtifactBinding, pin: SessionArtifactGenerationPin, *,
         profile: AgentExecutionProfile, executable: Path | None, language: str | None, timeout_seconds: float,
         current_session: Callable[[], AbstractContextManager[None]],
+        availability: AvailabilityDecision | None = None,
+        settings_revision: int = 0,
+        recheck_required: bool = False,
     ) -> None:
         self._recording, self._persistence = recording, persistence
         self._binding, self._pin = binding, pin
         self._current_session = current_session
         self.profile, self.executable = profile, executable
+        self.availability = availability
+        self.settings_revision = settings_revision
+        self.recheck_required = recheck_required
         self.language, self.timeout_seconds = language, timeout_seconds
 
     @property
@@ -1234,7 +1470,10 @@ def _plot_executable(
     if provider == "codex":
         return _codex_path(explicit_codex, profiles, root)
     if provider == "antigravity":
-        executable = find_story_antigravity(root)
-        if executable is not None and executable.current():
-            return executable.path
+        return _antigravity_path(root)
     return None
+
+
+def _antigravity_path(root: Path) -> Path | None:
+    executable = find_story_antigravity(root)
+    return None if executable is None or not executable.current() else executable.path

@@ -2809,7 +2809,7 @@ raise SystemExit(main())
         process.resize(38, 12)
         name_wait, name_select, name_click, name_rows = self._v3_pty_controls(process, columns=38, height=12)
         name_wait("Tab/방향키 · Enter · Esc", after=name_resize_mark)
-        name_click("[설정]", "[에이전트 설정]")
+        self.assertIn("워크스페이스에 저장됩니다.", name_click("[설정]", "[에이전트 설정]"))
 
         def timeout_row(seconds, screen):
             return next((row for row in screen() if _cell_text("제한 시간") in row
@@ -2875,11 +2875,17 @@ raise SystemExit(main())
         assert_inline(process.wait_for_text("|[취소할 이름▏                ]|", after=name_input_mark), lobby, name_rows)
         name_wait("[생성] <F9>")
         dismiss_inline("[취소] <Esc>", lobby, name_rows)
-        preference_key = ".git/story-advice-settings.json"
+        preference_key = ".git/story-advice-settings-v2.json"
 
         def assert_private_preferences_only():
             snapshot = workspace_snapshot(root)
             self.assertIsNotNone(snapshot.pop(preference_key))
+            lock_key = ".git/.story-advice-settings-v2.lock"
+            self.assertEqual(snapshot.pop(lock_key), b"")
+            lock = root / lock_key
+            self.assertTrue(lock.is_file())
+            self.assertFalse(lock.is_symlink())
+            self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
             self.assertEqual(snapshot, before)
             self.assertEqual((root / preference_key).stat().st_mode & 0o777, 0o600)
 
@@ -2917,7 +2923,7 @@ raise SystemExit(main())
         settings_click("[에이전트 설정]", "[총괄]")
         settings_select(b"\x1b[B\r", "[제공자 · Codex]")
         self.assertEqual(settings_rows()[0].strip(), _cell_text("플롯 및 구성 설계").rstrip())
-        settings_select(b"\r", "AGY · 지원하지 않음 (사용 불가)")
+        settings_select(b"\r", "AGY (사용 불가)")
         settings_select(b"\x1b[B", "> [ ] [Codex]")
         settings_select(b"\x1b", "> [제공자 · Codex]")
         settings_select(b"\x1b[B\r", "[GPT PTY]")
@@ -2937,6 +2943,7 @@ raise SystemExit(main())
         settings_select(b"\x1b[B\r", "[제공자 · Codex]")
         settings_click("[모델 · 기본값]", "[GPT PTY]")
         settings_select(b"\x1b[B\r", "[모델 · gpt-pty]")
+        self.assertIn(_cell_text("[추론 수준 · 기본값]"), "\n".join(settings_rows()))
         settings_click("[추론 수준 · 기본값]", "[low]")
         settings_select(b"\x1b[B\r", "[추론 수준 · low]")
         settings_select(b"\x1b", "> [플롯 및 구성 설계]")

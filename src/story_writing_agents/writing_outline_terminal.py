@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from concurrent.futures import CancelledError, Future
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from threading import Event, Thread
 from time import monotonic
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 _Move = frozenset(("left", "right", "up", "down", "home", "end", "page_up", "page_down", "ctrl_a", "ctrl_e"))
 _DOCUMENT_PANES = frozenset(("draft", "original", "conversion", "before", "after", "recovered",
                              "context", "sections", "warnings"))
+_ExecutionContext = Callable[[], AbstractContextManager[None]]
 
 
 class _PlotWorker:
@@ -215,7 +217,7 @@ class OutlineTerminalSession:
         self.finished = False
         self.worker = _PlotWorker()
         self.job: _Job | None = None
-        self._queued_review: int | None = None
+        self._queued_review: tuple[int, _ExecutionContext] | None = None
         self.interrupting = False
         self.last_guidance = view.guidance
         self.transcript: list[tuple[str, str]] = list(transcript)
@@ -1253,13 +1255,16 @@ class OutlineTerminalSession:
             self.help.decide_todo(*_revisions(view), picker.todo_id, picker.decision, reason)
             self.notice = None
 
-    def _reevaluate(self, view: OutlineView, *, initial: bool = False) -> None:
+    def _reevaluate(
+        self, view: OutlineView, *, initial: bool = False, execution_context: _ExecutionContext | None = None,
+    ) -> None:
         if self.job is not None:
             if not view.work_paused and not self._evaluating(view) and not self.job.writing and self._queued_review is None:
-                self._queued_review = view.evaluation_attempt
+                self._queued_review = view.evaluation_attempt, self.help.capture_plot_execution()
                 self.notice = "현재 작업 후 전체 개요를 재평가합니다."
             return
-        self._launch("initial" if initial else "reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)))
+        self._launch("initial" if initial else "reevaluate", view, lambda: self.help.reevaluate(*_revisions(view)),
+                     execution_context=execution_context)
 
     def _send(self, view: OutlineView) -> None:
         text = self.reply.text
@@ -1291,9 +1296,11 @@ class OutlineTerminalSession:
     def _launch(
         self, action: str, view: OutlineView, operation: Callable[[], Coroutine[Any, Any, OutlineView]], *,
         writing: bool = False, sent: str | None = None, focus: str | None = None, proposal_id: str | None = None,
+        execution_context: _ExecutionContext | None = None,
     ) -> None:
         if self.job is not None or view.work_paused or not self._mutable(view):
             return
+        context = self.help.capture_plot_execution() if execution_context is None else execution_context
         self.notice = None
         self.history_warning = ""
         self._on_history_warning("")
@@ -1301,7 +1308,7 @@ class OutlineTerminalSession:
         responses: list[tuple[str, OutlineGuidance]] = []
 
         async def perform() -> OutlineView:
-            with progress.observe(), self.help.capture_plot_responses(responses):
+            with context(), progress.observe(), self.help.capture_plot_responses(responses):
                 return await operation()
 
         evaluating = action in ("reevaluate", "initial", "confirm_completion")
@@ -1422,9 +1429,10 @@ class OutlineTerminalSession:
             self.scroll["guide"] = 1_000_000
         queued, self._queued_review = self._queued_review, None
         if queued is not None and not self.help.closed:
+            attempt, execution_context = queued
             view = self.help.view()
-            if view.evaluation_attempt == queued and not view.work_paused:
-                self._reevaluate(view)
+            if view.evaluation_attempt == attempt and not view.work_paused:
+                self._reevaluate(view, execution_context=execution_context)
 
 
 _CHANGE_EVENTS = frozenset(f"key\t{key}" for key in ("backspace", "delete", "enter", "ctrl_u", "ctrl_k", "ctrl_w"))

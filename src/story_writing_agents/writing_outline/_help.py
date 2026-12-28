@@ -117,6 +117,7 @@ class OutlineGuidance:
 _plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
     "outline_plot_responses", default=None,
 )
+_plot_execution: ContextVar[OutlineHelp | None] = ContextVar("outline_plot_execution", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +273,7 @@ class _OutlineResult:
     displayed: OutlineGuidance | None = field(default=None, repr=False)
     record_id: str | None = None
     wire_response: dict[str, object] | None = field(default=None, repr=False)
+    response_metadata: ResponseMetadata | None = None
 
     def history_response(self) -> dict[str, object]:
         guidance = self.displayed
@@ -1332,7 +1334,7 @@ class OutlineHelp:
                 async with self._receive(request, admitted=admitted) as response:
                     with self._commit_guard(), self._guard:
                         self._check(revision, state_revision=captured)
-                        updated, _ = reconcile_item_review(
+                        updated, accepted_review = reconcile_item_review(
                             previous, self._structure, self._text, response.response,
                             plan, revision=self._state_revision, result_id=response.record_id or uuid4().hex,
                         )
@@ -1365,6 +1367,14 @@ class OutlineHelp:
                         before_last_resolved = (before == 1 and self.view().required_remaining == 0 and (
                             verified_last_apply or any(todo.resolved and todo.id in unresolved_required
                                                        for todo in updated.todos)
+                        ))
+                if response.response_metadata is not None:
+                    with self._commit_guard(), self._guard:
+                        self._check(revision, state_revision=captured)
+                        review = self._review
+                        self._review = replace(review, item_review_results=tuple(
+                            replace(item, response_metadata=response.response_metadata)
+                            if item is accepted_review else item for item in review.item_review_results
                         ))
                 if before_last_resolved:
                     await self._maybe_complete(revision, before, requested=_GuideDirection(
@@ -2179,7 +2189,8 @@ class OutlineHelp:
             self._reader = object()
             self._evaluating = evaluating
         try:
-            yield
+            with self._plot_execution_scope():
+                yield
         finally:
             with self._guard:
                 self._reader = None
@@ -2195,7 +2206,8 @@ class OutlineHelp:
                 raise OutlineBusy("Wait for the current Plot request before starting another.")
             self._writer = object()
         try:
-            yield
+            with self._plot_execution_scope():
+                yield
         finally:
             with self._guard:
                 self._writer = None
@@ -2219,12 +2231,34 @@ class OutlineHelp:
         finally:
             _plot_responses.reset(token)
 
+    def capture_plot_execution(self) -> Callable[[], AbstractContextManager[None]]:
+        """Capture one UI job's execution values before transferring it to a worker."""
+        context = self._capture_execution() if self._capture_execution is not None else nullcontext()
+
+        @contextmanager
+        def bind() -> Iterator[None]:
+            token = _plot_execution.set(self)
+            try:
+                with context:
+                    yield
+            finally:
+                _plot_execution.reset(token)
+
+        return bind
+
+    @contextmanager
+    def _plot_execution_scope(self) -> Iterator[None]:
+        if _plot_execution.get() is self:
+            yield
+        else:
+            with self.capture_plot_execution()():
+                yield
+
     @asynccontextmanager
     async def _receive(
         self, request: OutlineRequest, *, admitted: Callable[[str | None], None] | None = None,
     ) -> AsyncIterator[_OutlineResult]:
-        execution = self._capture_execution() if self._capture_execution is not None else nullcontext()
-        with execution:
+        with self._plot_execution_scope():
             lease = self._provider_lease() if self._provider_lease is not None else nullcontext()
             async with lease:
                 async with self._receive_admitted(request, admitted=admitted) as result:
@@ -2292,6 +2326,7 @@ class OutlineHelp:
                     raise
                 if recording is not None:
                     recording.finish("completed", response=result.history_response())
+                    result.response_metadata = getattr(recording, "response_metadata", None)
                 displayed = result.displayed
                 if displayed is not None and displayed.response_metadata is not None:
                     metadata = getattr(recording, "response_metadata", None)

@@ -138,6 +138,11 @@ class WritingCommandSession:
 
         return self._submit(arguments, advisory=True)
 
+    def has_pending(self) -> bool:
+        """Report whether this owner still holds one warning decision."""
+        with self._lock:
+            return self._pending is not None
+
     def _submit(
         self, arguments: WritingArguments, *, advisory: bool
     ) -> CommandResult | AdvisoryJob:
@@ -193,13 +198,15 @@ class WritingCommandSession:
 
         return cast(CommandResult, self._decide(decision, advisory=False))
 
-    def begin_decision(self, decision: CommandDecision) -> CommandResult | AdvisoryJob:
+    def begin_decision(
+        self, decision: CommandDecision, *, allow_advisory: bool = True,
+    ) -> CommandResult | AdvisoryJob:
         """Apply a decision and return advisory work only for an admitted request."""
 
-        return self._decide(decision, advisory=True)
+        return self._decide(decision, advisory=True, allow_advisory=allow_advisory)
 
     def _decide(
-        self, decision: CommandDecision, *, advisory: bool
+        self, decision: CommandDecision, *, advisory: bool, allow_advisory: bool = True,
     ) -> CommandResult | AdvisoryJob:
         if type(decision) is not CommandDecision:
             return CommandResult(CommandStatus.NEEDS_INPUT, message="Submit an Ignore or Cancel decision.")
@@ -215,6 +222,13 @@ class WritingCommandSession:
                         message="Wait for the Lead explanation or cancel the pending command.",
                     )
                 self._advisory = None
+            if (advisory and not allow_advisory and decision.choice is DecisionChoice.IGNORE
+                    and isinstance(command.arguments, (AskSpecialist, ReviewDocument))):
+                return CommandResult(
+                    CommandStatus.AWAITING_DECISION, command.request_id,
+                    pending_id=pending.pending_id, warnings=pending.warnings,
+                    message="에이전트 설정을 다시 확인한 뒤 요청을 진행하세요.",
+                )
             self._pending = None
             if decision.choice is DecisionChoice.CANCEL:
                 return CommandResult(CommandStatus.CANCELLED, command.request_id)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from logging import getLogger
 from threading import Event, RLock, Thread
@@ -13,7 +14,10 @@ from uuid import uuid4
 
 from .agents import LEAD_ORCHESTRATOR
 from .writing_advice import AdvicePurpose
-from .writing_advisory_host import AdvisoryCommandOutcome, AdvisoryConversationRequest, WritingAdvisoryHost
+from .writing_advisory_host import (
+    ADVICE_CLEANUP_WARNING, AdviceCleanupPending, AdvisoryCommandOutcome, AdvisoryConversationRequest,
+    WritingAdvisoryHost,
+)
 from .writing_commands import AskSpecialist, CommandDecision, CommandResult, CommandStatus, DecisionChoice, ReviewDocument
 from .writing_request_progress import RequestProgress
 from .writing_request_auth import RequestAuthentication
@@ -24,6 +28,7 @@ AdviceRequestState = Literal["sending", "waiting", "awaiting_decision", "complet
 AdviceArguments = AskSpecialist | ReviewDocument
 _Lane = tuple[str, ...]
 _HostFactory = Callable[[], WritingAdvisoryHost]
+_WORKER_CLEANUP_SECONDS = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,9 +115,83 @@ class WritingAdviceRequests:
         self._thread: Thread | None = None
         self._ready = Event()
         self._retiring = False
-        # Accessed only by the owning worker loop.
+        self._retirement: Future[None] | None = None
+        self._stopping = False
+        self._owner_unavailable = False
+        # Host operations stay on the worker; mapping and retirement are guarded.
         self._hosts: dict[_Lane, tuple[object, WritingAdvisoryHost]] = {}
+        self._retired_hosts: list[WritingAdvisoryHost] = []
         self._tasks: set[asyncio.Task[None]] = set()
+
+    @property
+    def cleanup_pending(self) -> bool:
+        with self._guard:
+            return (self._retiring or self._stopping or self._retirement is not None
+                    or self._cleanup_resources_pending())
+
+    def _cleanup_resources_pending(self) -> bool:
+        return (self._owner_unavailable or bool(self._retired_hosts)
+                or any(host.cleanup_pending for _, host in self._hosts.values()))
+
+    def retry_cleanup(self) -> None:
+        """Ask the existing worker to retry without creating a provider request."""
+        with self._guard:
+            self._advance_retirement_locked()
+            if self._retiring or self._stopping:
+                return
+            if not self._retired_hosts and not any(host.cleanup_pending for _, host in self._hosts.values()):
+                return
+            loop = self._loop
+            if loop is not None and loop.is_running() and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(self._retry_cleanup_on_worker)
+                except RuntimeError:
+                    pass  # A stopped owner keeps its unresolved hosts for inspection.
+
+    def _advance_retirement_locked(self) -> None:
+        """Collect a completed settlement without waiting on the presenting thread."""
+        loop, thread = self._loop, self._thread
+        if self._stopping:
+            if loop is None or thread is None:
+                return
+            if thread.is_alive():
+                if loop.is_running() and not loop.is_closed():
+                    try:
+                        loop.call_soon_threadsafe(loop.stop)
+                    except RuntimeError:
+                        pass
+                return
+            thread.join(timeout=0)
+            if self._cleanup_resources_pending():
+                self._owner_unavailable = True
+                self._stopping = False
+                return
+            self._loop = self._thread = None
+            self._retirement = None
+            self._stopping = self._retiring = self._owner_unavailable = False
+            return
+
+        settlement = self._retirement
+        if settlement is None or not settlement.done() or settlement.cancelled():
+            return
+        if settlement.exception(timeout=0) is not None:
+            # Keep failed settlement evidence for an explicit bounded retire.
+            return
+        if self._cleanup_resources_pending():
+            self._retirement = None
+            if not self._owner_unavailable:
+                self._retiring = False
+            return
+        if loop is None or thread is None or loop.is_closed() or not loop.is_running():
+            self._owner_unavailable = True
+            return
+        self._stopping = True
+        self._retirement = None
+        try:
+            loop.call_soon_threadsafe(loop.stop)
+        except RuntimeError:
+            self._owner_unavailable = True
+            self._stopping = False
 
     def start(
         self, arguments: AdviceArguments, document_path: str, conversation: AdvisoryConversationRequest | None,
@@ -121,7 +200,8 @@ class WritingAdviceRequests:
         lane = (("conversation", conversation.conversation_id) if conversation is not None
                 else ("document", document_path, arguments.agent_id))
         with self._guard:
-            if self._retiring:
+            self._advance_retirement_locked()
+            if self._retiring or self._stopping or self._retirement is not None:
                 raise ValueError("The writing session is changing.")
             if lane in self._busy:
                 raise ValueError("Wait for the current request in this conversation.")
@@ -140,9 +220,17 @@ class WritingAdviceRequests:
         with self._guard:
             return tuple(request.snapshot() for request in self._requests.values())
 
-    def decide(self, request_id: str, decision: CommandDecision) -> AdviceRequestSnapshot:
+    def decide(
+        self, request_id: str, decision: CommandDecision, *, defer_ignore: str | None = None,
+    ) -> AdviceRequestSnapshot:
         with self._guard:
             request = self._get(request_id)
+            if (
+                defer_ignore is not None and decision.choice is DecisionChoice.IGNORE
+                and not self._retiring and request.state == "awaiting_decision" and request.outcome is not None
+                and request.outcome.result.pending_id == decision.pending_id
+            ):
+                raise ValueError(defer_ignore)
             self._begin_decision(request, decision)
             return request.snapshot()
 
@@ -194,23 +282,71 @@ class WritingAdviceRequests:
         with self._guard:
             if self._thread is None:
                 return
-            self._retiring = True
             loop, thread = self._loop, self._thread
             assert loop is not None
-            for request in self._requests.values():
-                if request.state == "sending":
-                    request.cancellation_requested = True
-                    request.authentication.cancel()
-                    loop.call_soon_threadsafe(self._cancel_active, request)
-            settlement = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
-        try:
-            settlement.result()
-        finally:
-            loop.call_soon_threadsafe(loop.stop)
-            thread.join()
+            if self._stopping:
+                settlement = None
+            else:
+                self._retiring = True
+                if loop.is_closed() or not loop.is_running():
+                    self._owner_unavailable = True
+                    raise AdviceCleanupPending(ADVICE_CLEANUP_WARNING)
+                if self._retirement is None:
+                    for request in self._requests.values():
+                        if request.state == "sending":
+                            request.cancellation_requested = True
+                            request.authentication.cancel()
+                            loop.call_soon_threadsafe(self._cancel_active, request)
+                    self._retirement = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
+                settlement = self._retirement
+        if settlement is not None:
+            try:
+                settlement.result(timeout=_WORKER_CLEANUP_SECONDS)
+            except TimeoutError as error:
+                if not settlement.done():
+                    with self._guard:
+                        if loop.is_closed() or not loop.is_running() or not thread.is_alive():
+                            self._owner_unavailable = True
+                    raise AdviceCleanupPending(ADVICE_CLEANUP_WARNING) from error
+                try:
+                    settlement.result()
+                except BaseException as failure:
+                    with self._guard:
+                        if isinstance(failure, Exception) and self._retirement is settlement:
+                            self._retirement = None
+                    raise
+            except BaseException as error:
+                with self._guard:
+                    if isinstance(error, Exception) and settlement.done() and self._retirement is settlement:
+                        self._retirement = None
+                raise
             with self._guard:
+                if self._retirement is not settlement:
+                    if not self._stopping or self._thread is not thread:
+                        return
+                else:
+                    if self._cleanup_resources_pending():
+                        self._retirement = None
+                        if not self._owner_unavailable:
+                            self._retiring = False
+                        return
+                    self._stopping = True
+                    self._retirement = None
+        if not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except RuntimeError:
+                if not loop.is_closed():
+                    raise
+        thread.join(timeout=_WORKER_CLEANUP_SECONDS)
+        if thread.is_alive():
+            raise AdviceCleanupPending(ADVICE_CLEANUP_WARNING)
+        with self._guard:
+            if self._thread is thread:
                 self._loop = self._thread = None
+                self._stopping = False
                 self._retiring = False
+                self._owner_unavailable = False
 
     def _get(self, request_id: str) -> _Request:
         request = self._requests.get(request_id)
@@ -221,7 +357,7 @@ class WritingAdviceRequests:
     def _start_worker(self) -> asyncio.AbstractEventLoop:
         if self._thread is None:
             self._ready.clear()
-            self._thread = Thread(target=self._run_loop, name="story-advice-requests")
+            self._thread = Thread(target=self._run_loop, name="story-advice-requests", daemon=True)
             self._thread.start()
             self._ready.wait()
         if self._loop is None:
@@ -232,10 +368,14 @@ class WritingAdviceRequests:
         try:
             with asyncio.Runner() as runner:
                 loop = self._loop = runner.get_loop()
-                self._ready.set()
+                loop.call_soon(self._ready.set)
                 loop.run_forever()
         finally:
             self._ready.set()
+            with self._guard:
+                if not self._stopping:
+                    self._owner_unavailable = True
+                    self._retiring = True
 
     def _begin_decision(self, request: _Request, decision: CommandDecision) -> None:
         if (
@@ -256,7 +396,9 @@ class WritingAdviceRequests:
         task.add_done_callback(self._tasks.discard)
 
     def _host(self, request: _Request) -> WritingAdvisoryHost:
-        existing = self._hosts.get(request.lane)
+        self._retry_cleanup_on_worker()
+        with self._guard:
+            existing = self._hosts.get(request.lane)
         assert request.factory is not None
         if existing is None:
             host = request.factory()
@@ -269,7 +411,8 @@ class WritingAdviceRequests:
                 self._close_host(prepared)
         else:
             host = existing[1]
-        self._hosts[request.lane] = request.configuration, host
+        with self._guard:
+            self._hosts[request.lane] = request.configuration, host
         return host
 
     async def _execute(self, request: _Request, decision: CommandDecision | None) -> None:
@@ -343,8 +486,11 @@ class WritingAdviceRequests:
         # The loop has already created every task admitted before retirement.
         if self._tasks:
             await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
-        for lane in tuple(self._hosts):
+        with self._guard:
+            lanes = tuple(self._hosts)
+        for lane in lanes:
             self._retire_host(lane)
+        self._retry_cleanup_on_worker()
         with self._guard:
             for request_id in tuple(self._busy.values()):
                 self._settle(self._requests[request_id], AdvisoryCommandOutcome(CommandResult(
@@ -352,13 +498,31 @@ class WritingAdviceRequests:
                 )))
 
     def _retire_host(self, lane: _Lane) -> None:
-        previous = self._hosts.pop(lane, None)
+        with self._guard:
+            previous = self._hosts.pop(lane, None)
         if previous is not None:
             self._close_host(previous[1])
 
-    @staticmethod
-    def _close_host(host: WritingAdvisoryHost) -> None:
+    def _close_host(self, host: WritingAdvisoryHost) -> None:
+        with self._guard:
+            if all(item is not host for item in self._retired_hosts):
+                self._retired_hosts.append(host)
         try:
             host.close()
-        except Exception:
-            getLogger(__name__).debug("Advice worker cleanup failed", exc_info=True)
+        except Exception as error:
+            try:
+                getLogger(__name__).warning("Advice worker cleanup is still pending (%s).", type(error).__name__)
+            except Exception:
+                pass
+        else:
+            with self._guard:
+                self._retired_hosts.remove(host)
+
+    def _retry_cleanup_on_worker(self) -> None:
+        with self._guard:
+            hosts = tuple(host for _, host in self._hosts.values())
+            retired = tuple(self._retired_hosts)
+        for host in hosts:
+            host.retry_cleanup()
+        for host in retired:
+            self._close_host(host)
