@@ -18,6 +18,14 @@ class AdvisoryResponseTimeout(TimeoutError):
         super().__init__(f"Agent response timed out after {seconds} seconds.")
 
 
+class AdvisoryReviewSchemaError(RuntimeError):
+    """A rejected whole-review candidate available for domain diagnostics."""
+
+    def __init__(self, candidate: object, message: str) -> None:
+        super().__init__(message)
+        self.candidate = candidate
+
+
 class SessionArtifactGuardFailure(StoryWritingAgentsError):
     """Package-internal marker for loss of guarded session artifact access."""
 

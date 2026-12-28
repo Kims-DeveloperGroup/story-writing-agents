@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import current_thread
 
-from ..errors import AdvisoryResponseTimeout
+from ..errors import AdvisoryResponseTimeout, AdvisoryReviewSchemaError
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
 from ..writing_request_progress import mark_request_accepted
@@ -64,12 +64,11 @@ class CodexNativeAdviceResult:
     receipts: tuple[NativeReadReceipt, ...]
 
 
-class CodexNativeReviewSchemaError(RuntimeError):
+class CodexNativeReviewSchemaError(AdvisoryReviewSchemaError):
     """Keep a rejected whole-review candidate available for domain diagnostics."""
 
     def __init__(self, candidate: object) -> None:
-        super().__init__("Codex advisory response violates its schema")
-        self.candidate = candidate
+        super().__init__(candidate, "Codex advisory response violates its schema")
 
 
 class _ReviewResponseObserver:
@@ -156,6 +155,7 @@ async def run_codex_native_advice(
     output_schema: Mapping[str, object],
     model: str | None,
     timeout_seconds: float,
+    on_submit: Callable[[], None] | None = None,
     effort: str | None = None,
     observer: ExchangeObserver | None = None,
     whole_review: bool = False,
@@ -180,7 +180,7 @@ async def run_codex_native_advice(
                 thread_id = await connection.open(executor, endpoint, instructions, model, observer=observer)
                 reply = await connection.turn(
                     thread_id, _prompt(user_request, invocation), output_schema, invocation, executor,
-                    effort=effort, observer=observer, whole_review=whole_review,
+                    on_submit=on_submit, effort=effort, observer=observer, whole_review=whole_review,
                 )
             async with asyncio.timeout(3):
                 await connection.close_input()

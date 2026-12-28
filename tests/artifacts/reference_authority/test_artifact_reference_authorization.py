@@ -1645,6 +1645,34 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         await host.run(wrong, **args)
                     self.assertFalse(host.is_open)
                     self.assertEqual(connection.turn.await_count, 2)
+                    from story_writing_agents.advisory_native_read.codex import CodexAdvisoryProvider
+                    from story_writing_agents.advisory_native_read._wire import decode_evidence_line
+
+                    adapter = CodexAdvisoryProvider()
+                    for raw in (b'{"message":"\\ud800"}\n', b'{"number":1e400}\n'):
+                        before_launches = launch.await_count
+                        poisoned = adapter.open_thread(virtual_sources_only=True)
+                        current = NativeReadInvocation.capture_virtual((
+                            NativeVirtualSnapshot("outline/draft", new_draft, 2, 2),
+                        ), max_output_utf8_bytes=1024)
+                        connection.turn.side_effect = lambda *_args, **_kwargs: decode_evidence_line(raw, 4096)
+                        with self.assertRaises(ValueError):
+                            await poisoned.run(current, **args)
+                        self.assertFalse(poisoned.is_open)
+                        self.assertEqual(current.receipts, ())
+                        self.assertEqual(launch.await_count, before_launches + 1)
+                        connection.turn.side_effect = None
+                        recovered = adapter.open_thread(virtual_sources_only=True)
+                        try:
+                            current = NativeReadInvocation.capture_virtual((
+                                NativeVirtualSnapshot("outline/draft", new_draft, 2, 2),
+                            ), max_output_utf8_bytes=1024)
+                            result = await recovered.run(current, **args)
+                            self.assertEqual(result.response, {"message": "Consider a motivation."})
+                            self.assertEqual(launch.await_count, before_launches + 2)
+                            self.assertIsNot(recovered, poisoned)
+                        finally:
+                            await recovered.aclose()
                 finally:
                     await host.aclose()
 
@@ -1723,6 +1751,102 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     await server._receive(thread_id=_CODEX_THREAD, turn_id=_CODEX_TURN, whole_review=True)
 
         asyncio.run(whole_review_stream())
+
+        async def strict_raw_responses():
+            from story_writing_agents.advisory_native_read._wire import decode_evidence_line
+            from story_writing_agents.writing_outline._assembly import source_units
+            from story_writing_agents.writing_outline._plot import edit_request
+
+            units = source_units("# 전체 개요\n\n- 기본 조합: 에세이\n\n## 경험 또는 관찰\n\n관찰입니다.\n", sentences=False)
+            source_id = next(unit.id for unit in units if unit.kind != "heading")
+            edit_schema = edit_request(units, "관찰을 다듬어 주세요.").output_schema
+            edit_cases = []
+            for replacement in ("", "한글 🙂\n原文。", "앞\x00뒤"):
+                reply = {"message": "원문을 확인합니다.", "edit": {"source_id": source_id, "replacement": replacement}}
+                edit_cases.append((json.dumps(reply).encode(), reply))
+
+            from story_writing_agents.advisory_native_read._codex_witness import _exec_output_text
+
+            for malformed in ('{"output":"\\ud800"}', '{"duration":1e400}', '{"output":1,"output":2}'):
+                with self.assertRaises(ValueError):
+                    _exec_output_text(malformed)
+            for incomplete in ('not JSON', '{"output":', '{"output":"clipped'):
+                self.assertIsNone(_exec_output_text(incomplete))
+
+            positive = (
+                (b'{"value":"\\ud83d\\ude42","number":1e3}', {"value": "🙂", "number": 1000.0}),
+                ('{"value":"한글\u00a0문장\\n둘째 줄","number":-2.5e-3}'.encode(),
+                 {"value": "한글\u00a0문장\n둘째 줄", "number": -0.0025}),
+            )
+            negative = (
+                b'{"value":"\\ud800"}', b'{"value":"\\udfff"}',
+                b'{"nested":[{"\\ud800":"value"}]}',
+                b'{"nested":[{"value":"\\udfff"}]}',
+                b'{"number":1e400}', b'{"nested":[-1e400]}',
+                b'{"number":NaN}', b'{"number":Infinity}', b'{"number":-Infinity}',
+                b'{"value":1,"value":2}', b'{"value":',
+            )
+            for raw, expected in positive:
+                self.assertEqual(decode_evidence_line(raw + b"\n", 4096), expected)
+            for raw in (*negative, b'{"value":"\xff"}'):
+                with self.assertRaises(ValueError):
+                    decode_evidence_line(raw + b"\n", 4096)
+
+            # Exercise both strict parsing points independently: unused RPC
+            # envelope fields and the JSON text of the correlated final answer.
+            for inner in (False, True):
+                for raw, expected in (*positive, *edit_cases, *((raw, None) for raw in negative)):
+                    process = mock.Mock()
+                    process.stdin.drain = mock.AsyncMock()
+                    process.stdin.is_closing.return_value = False
+                    acknowledgement = {"id": 1, "result": {"turn": {"id": _CODEX_TURN}}}
+                    if inner:
+                        incoming = [json.dumps(acknowledgement).encode() + b"\n", json.dumps({
+                            "method": "item/completed", "params": {
+                                "threadId": _CODEX_THREAD, "turnId": _CODEX_TURN,
+                                "item": {"type": "agentMessage", "id": "strict-answer", "text": raw.decode()},
+                            },
+                        }).encode() + b"\n", json.dumps({
+                            "method": "turn/completed", "params": {
+                                "threadId": _CODEX_THREAD, "turnId": _CODEX_TURN,
+                                "turn": {"id": _CODEX_TURN, "status": "completed"},
+                            },
+                        }).encode() + b"\n"]
+                    else:
+                        incoming = [json.dumps(acknowledgement).encode()[:-1] + b',"untrusted":' + raw + b'}\n']
+                    process.stdout.readline = mock.AsyncMock(side_effect=incoming)
+                    invocation = NativeReadInvocation.capture_virtual((
+                        NativeVirtualSnapshot("outline/draft", b"Private draft.\n"),
+                    ), max_output_utf8_bytes=1024)
+                    events = []
+                    with invocation:
+                        invocation._bind_stream()
+                        executor = CodexReadExecutor(invocation)
+                        executor.bind_thread(_CODEX_THREAD)
+                        server = _AppServer(process)
+                        if not inner and expected is not None:
+                            observed = await server._receive()
+                            self.assertEqual(observed["untrusted"], expected)
+                            continue
+                        schema = edit_schema if expected is not None and "edit" in expected else {"type": "object"}
+                        invalid_edit = schema is edit_schema and "\x00" in expected["edit"]["replacement"]
+                        call = server.turn(_CODEX_THREAD, "Strict raw result.", schema,
+                                           invocation, executor, observer=lambda kind, data: events.append((kind, data)))
+                        if expected is None or invalid_edit:
+                            with self.assertRaises(RuntimeError if invalid_edit else ValueError):
+                                await call
+                            self.assertEqual(events[-1][0], "outcome")
+                            self.assertEqual(events[-1][1]["status"], "failed")
+                            self.assertEqual(events[-1][1]["stage"], "response_validation" if invalid_edit
+                                             else "response" if inner else "submit")
+                            with self.assertRaises(RuntimeError):
+                                invocation.receipts
+                        else:
+                            self.assertEqual(await call, expected)
+                        sent = json.loads(process.stdin.write.call_args.args[0])
+                        self.assertEqual(sent["params"]["outputSchema"], schema)
+
+        asyncio.run(strict_raw_responses())
 
         async def submission_boundaries():
             cases = (
@@ -1807,6 +1931,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             from tempfile import TemporaryDirectory
             from story_writing_agents.advisory_native_read import _codex_app_server as native
             from story_writing_agents.errors import AdvisoryResponseTimeout
+            from story_writing_agents.advisory_native_read.codex import CodexAdvisoryProvider
 
             real_timeout = asyncio.timeout
             deadlines = []
@@ -1850,9 +1975,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 process = mock.Mock(wait=mock.AsyncMock(side_effect=wait_for_shutdown))
                 connection = mock.Mock(open=mock.AsyncMock(return_value=_CODEX_THREAD),
                                        turn=turn, close_input=mock.AsyncMock())
-                thread = native.CodexNativeAdviceThread()
-                invocation = NativeReadInvocation.capture(self.repository, approved,
-                    max_output_utf8_bytes=1024, unique_ids=continued)
+                # Both source policies cross the real port implementation; only
+                # process/RPC resources below the native implementation are faked.
+                virtual = failure == "late"
+                adapter = CodexAdvisoryProvider()
+                retained = adapter.open_thread(virtual_sources_only=virtual)
+                thread = retained._thread
+                invocation = (NativeReadInvocation.capture_virtual((
+                    NativeVirtualSnapshot("outline/draft", b"Private outline.\n", 1, 1),
+                ), max_output_utf8_bytes=1024) if virtual else
+                    NativeReadInvocation.capture(self.repository, approved,
+                        max_output_utf8_bytes=1024, unique_ids=continued))
                 listener = mock.MagicMock()
                 listener.__aenter__.return_value = ("http://fixture", "fixture-token")
                 listener.__aexit__.side_effect = close_listener
@@ -1868,7 +2001,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         side_effect=TimeoutError("Fixture cleanup timeout") if failure in ("cleanup", "deadline cleanup", "cancel cleanup") else None)) as stop,
                     mock.patch.object(asyncio, "timeout", side_effect=deadline),
                 ):
-                    entry = thread.run if continued else native.run_codex_native_advice
+                    entry = retained.run if continued else adapter.run_once
                     try:
                         return await entry(invocation, executable=Path("/fixture/codex"), model=None,
                             user_request="Deadline probe", instructions="Respond.",
@@ -1994,7 +2127,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             (self.root / _MANUSCRIPT_PATH).write_bytes(b"Saved after the invocation\n")
             return CodexNativeAdviceResult({"response_text": "Consider pacing.", "cited_read_ids": ["r01"]}, observed_reads)
 
-        boundary = "story_writing_agents.writing_advice.run_codex_native_advice"
+        boundary = "story_writing_agents.advisory_native_read.codex.run_codex_native_advice"
         with mock.patch(boundary, side_effect=deliver) as api:
             answer = asyncio.run(service.advise(review))
             self.assertEqual(answer.read_sources, observed_reads)
@@ -2251,6 +2384,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         for scenario in (
             "stdout-only", "truncated-witness", "wrong-model-call", "missing-response-id",
             "wrapped-truncated", "wrapped-extra-key", "wrapped-duplicate", "wrapped-rejected",
+            "wrapped-surrogate", "wrapped-overflow", "wrapped-nonjson",
             "indexed-extra", "indexed-nested", "indexed-rejected", "indexed-label-unmatched", "indexed-truncated", "indexed-forged", "indexed-missing-response",
             "indexed-duplicate-output", "indexed-foreign-call", "indexed-unfinished",
         ):
@@ -2293,6 +2427,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     model_output = json.dumps(envelope)
                     if scenario == "wrapped-duplicate":
                         model_output = '{"output":"other",' + model_output[1:]
+                    elif scenario == "wrapped-surrogate":
+                        model_output = '{"output":"\\ud800"}'
+                    elif scenario == "wrapped-overflow":
+                        model_output = '{"wall_time_seconds":1e400}'
+                    elif scenario == "wrapped-nonjson":
+                        model_output = "clipped/non-JSON exec result"
                     elif scenario == "wrapped-rejected":
                         model_output = json.dumps({"status": "rejected", "value": envelope})
                 if scenario.startswith("indexed-"):
@@ -2335,6 +2475,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 elif scenario in ("wrong-model-call", "indexed-foreign-call"):
                     with self.assertRaisesRegex(RuntimeError, "no matching call"):
                         asyncio.run(witness)
+                elif scenario in ("wrapped-duplicate", "wrapped-surrogate", "wrapped-overflow"):
+                    with self.assertRaises(ValueError):
+                        asyncio.run(witness)
+                    self.assertEqual(observed_history[-1][1]["status"], "failed")
                 elif scenario in ("missing-response-id", "indexed-missing-response"):
                     with self.assertRaisesRegex(RuntimeError, "response identity is invalid"):
                         asyncio.run(witness)
