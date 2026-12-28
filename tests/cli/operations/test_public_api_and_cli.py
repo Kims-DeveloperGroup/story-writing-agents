@@ -3244,6 +3244,7 @@ class CliTests(unittest.TestCase):
         from threading import Event
         from time import monotonic, sleep
         from story_writing_agents import initialize_writing_workspace
+        from story_writing_agents import provider_catalog as catalog_module
         from story_writing_agents import writing_advice_catalog as advice_catalog
         from story_writing_agents import writing_advice_preferences, writing_desktop as desktop
         from story_writing_agents.agents import CHARACTER_CUSTODIAN, LEAD_ORCHESTRATOR
@@ -3474,24 +3475,39 @@ class CliTests(unittest.TestCase):
                     choose_plot(lobby, "provider", "antigravity")
                     check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
                     self.assertEqual(hold_generation.call_args_list, [mock.call(authorization)] * 2)
+                    self.assertIs(await_snapshot(lobby._catalog.snapshot).state, ProviderCatalogState.UNAVAILABLE)
+                    request(lobby, "advice-setting", agent=CHARACTER_CUSTODIAN, field="effort", value=None)
+                    other_roles[CHARACTER_CUSTODIAN].update(effort=None, effortOverride=None)
+                    other_bindings[CHARACTER_CUSTODIAN] = replace(other_bindings[CHARACTER_CUSTODIAN], effort=None)
+                    check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
                 saved = preference.read_bytes()
                 retained_agents = json.loads(saved)["agents"]
                 retained = retained_agents.pop(PLOT_ARCHITECT)
-                self.assertEqual(retained_agents, {agent: record for agent, record in choices.items()
-                                                  if agent != PLOT_ARCHITECT})
+                character_choice = choices[CHARACTER_CUSTODIAN]
+                self.assertEqual(retained_agents, {CHARACTER_CUSTODIAN: {**character_choice, "providers": {
+                    **character_choice["providers"],
+                    "antigravity": {"model": selected.identity, "effort": None, "effort_model": None},
+                }}})
                 self.assertEqual(retained["providers"], {"codex": codex_choice, "antigravity": {
                     "model": plot_model.identity, "effort": "low", "effort_model": plot_model.identity,
                 }})
                 with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as reopened:
                     request(reopened, "open-session", name="provider-switch")
+                    self.assertIs(await_snapshot(reopened._catalog.snapshot).state, ProviderCatalogState.UNAVAILABLE)
+                    check_plot(reopened, agy_identity, "antigravity", plot_model.identity, "low")
+                    choose_plot(reopened, "provider", "codex")
+                    check_plot(reopened, codex_identity, "codex", "saved-C", "xhigh")
+                    choose_plot(reopened, "provider", "antigravity")
                     check_plot(reopened, agy_identity, "antigravity", plot_model.identity, "low")
                 self.assertEqual(preference.read_bytes(), saved)
 
                 compatible_codex = "compatible-C"
-                codex_catalog = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY, ProviderCatalog("codex", (
-                    ProviderModel(codex_choice["model"], "Saved Codex", None, "xhigh", (ProviderEffort("xhigh", "Extra high"),)),
-                    ProviderModel(compatible_codex, "Compatible Codex", None, "xhigh", (ProviderEffort("xhigh", "Extra high"),)),
-                )))
+                listed_models = catalog_module._parse_codex_models(json.dumps({"models": [{
+                    "slug": identity, "visibility": visibility, "display_name": identity,
+                    "default_reasoning_level": "xhigh", "supported_reasoning_levels": [{"effort": "xhigh"}],
+                } for identity, visibility in ((codex_choice["model"], "hidden"), (compatible_codex, "list"))]}).encode())
+                codex_catalog = ProviderCatalogDiscovery("codex", ProviderCatalogState.READY,
+                                                         ProviderCatalog("codex", listed_models))
                 with (
                     mock.patch.object(advice_catalog, "find_story_codex", return_value=codex_identity),
                     mock.patch.object(settings_module, "find_story_codex", return_value=codex_identity),
@@ -3504,6 +3520,15 @@ class CliTests(unittest.TestCase):
                         check_plot(lobby, codex_identity, "codex", "saved-C", "xhigh")
                         self.assertIsNone(stored_plot().get("provider"))
                         self.assertEqual(stored_plot()["providers"], retained["providers"])
+                        hidden_selection = preference.read_bytes()
+                        projection = request(lobby, "advice-settings", recheck=True)
+                        self.assertEqual(projection["catalogState"], "ready")
+                        self.assertEqual([row["identity"] for row in projection["models"]], [compatible_codex])
+                        availability = lobby._advice.availability(switch_root)[PLOT_ARCHITECT]
+                        self.assertIs(availability.state, AvailabilityState.UNKNOWN)
+                        self.assertFalse(availability.blocks(availability.profile, codex_identity.path))
+                        choose_plot(lobby, "model", codex_choice["model"])
+                        self.assertEqual(preference.read_bytes(), hidden_selection)
                         choose_plot(lobby, "model", compatible_codex)
                         check_plot(lobby, codex_identity, "codex", compatible_codex, "xhigh")
                         compatible = {**codex_choice, "model": compatible_codex, "effort_model": compatible_codex}
@@ -4407,7 +4432,7 @@ class CliTests(unittest.TestCase):
         model, path = "gemini-4-hydrogen", "core_documents/global_outline.md"
         replacement_model = "gemini-4-neon"
         preference = root / ".git" / "story-advice-settings-v2.json"
-        preference.write_text(json.dumps({"version": 2, "agents": {
+        preference.write_text(json.dumps({"version": 2, "timeout_seconds": 60, "agents": {
             PLOT_ARCHITECT: {"provider": "antigravity", "providers": {
                 "antigravity": {"model": model, "effort": "low", "effort_model": model},
             }},
@@ -4417,9 +4442,9 @@ class CliTests(unittest.TestCase):
         }}))
         stored = preference.read_bytes()
         probe_started, probe_stopped, release_probe = Event(), Event(), Event()
-        processes, prompts, observed_faults = [], [], []
+        processes, prompts, refused_settings = [], [], []
         requested_configurations = []
-        configure = acp._AcpClient.configure
+        configure, exchange = acp._AcpClient.configure, acp._AcpClient.request
         selection_fault = None
         replacement_available = False
 
@@ -4447,7 +4472,16 @@ class CliTests(unittest.TestCase):
             processes.append(process)
             return process
 
-        async def rpc(client, _identifier, method, params, *, witness=None, on_submit=None, **_):
+        def configuration(active_model, active_effort):
+            options = [
+                {"id": key, "currentValue": value, "options": [{"value": value}]}
+                for key, value in (("mode", "plan"), ("model", active_model), ("thought_level", active_effort))
+            ]
+            if selection_fault == "refused-setting":
+                options[-1]["options"].append({"value": "low"})
+            return {"sessionId": "handoff-fixture", "configOptions": options}
+
+        async def rpc(client, identifier, method, params, *, witness=None, on_submit=None, **_):
             if method == "initialize":
                 return {"protocolVersion": 1}
             if method == "session/new":
@@ -4455,17 +4489,23 @@ class CliTests(unittest.TestCase):
                     probe_started.set()
                     while not release_probe.is_set():
                         await asyncio.sleep(0.01)
-                if selection_fault is not None:
-                    observed_faults.append(selection_fault)
                 active_model = replacement_model if selection_fault == "model" or replacement_available else model
-                active_effort = "high" if selection_fault == "effort" or replacement_available else "low"
-                options = [
-                    {"id": key, "currentValue": value, "options": [{"value": value}]}
-                    for key, value in (("mode", "plan"), ("model", active_model), ("thought_level", active_effort))
-                ]
+                active_effort = "high" if selection_fault in ("effort", "refused-setting") or replacement_available else "low"
+                opened = configuration(active_model, active_effort)
                 if selection_fault == "malformed":
-                    options[-1]["currentValue"] = "high"
-                return {"sessionId": "handoff-fixture", "configOptions": options}
+                    opened["configOptions"][-1]["currentValue"] = "high"
+                return opened
+            if method == "session/set_config_option":
+                self.assertEqual(selection_fault, "refused-setting")
+                client._input.is_closing.return_value = False
+                client._input.drain = mock.AsyncMock()
+                client._output.readline = mock.AsyncMock(return_value=(json.dumps({
+                    "jsonrpc": "2.0", "id": identifier, "result": configuration(model, "high"),
+                }) + "\n").encode())
+                result = await exchange(client, identifier, method, params)
+                client._input.write.assert_called_once()
+                refused_settings.append(json.loads(client._input.write.call_args.args[0]))
+                return result
             self.assertEqual(method, "session/prompt")
             self.assertTrue(probe_stopped.is_set())
             prompts.append(method)
@@ -4521,19 +4561,28 @@ class CliTests(unittest.TestCase):
                 saved = request(lobby, "editor-save", path=path, expected_sha256=original["sha256"], buffer=outline)
                 self.assertEqual(saved["status"], "completed")
 
-                def review():
-                    started = request(lobby, "editor-advice-start", action="editor-review", document_path=path, arguments={
+                def review(attached=lobby):
+                    started = request(attached, "editor-advice-start", action="editor-review", document_path=path, arguments={
                         "agent_id": PLOT_ARCHITECT, "path": path, "expected_sha256": saved["document"]["sha256"],
                         "sources": [], "line_range": {"start": 1, "end": 2},
                     })
                     deadline = monotonic() + 5
                     while monotonic() < deadline:
-                        settled = request(lobby, "editor-advice-poll", request_id=started["request_id"])
+                        settled = request(attached, "editor-advice-poll", request_id=started["request_id"])
                         self.assertNotIn("authentication", settled)
                         if settled["state"] in {"completed", "failed", "cancelled", "awaiting_decision"}:
                             return settled
                         sleep(0.01)
                     self.fail(f"Review did not settle: {settled}")
+
+                def await_offers(selected_model):
+                    deadline = monotonic() + 5
+                    while monotonic() < deadline:
+                        observed = lobby._catalog.antigravity_snapshot(root, selected_model)
+                        if observed is not None and observed.ready:
+                            return observed
+                        sleep(0.01)
+                    self.fail(f"AGY choices for {selected_model} did not become ready")
 
                 try:
                     request(lobby)
@@ -4543,51 +4592,88 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(blocked["state"], "failed", blocked)
                     self.assertEqual((len(processes), prompts), (1, []))
                     self.assertFalse(probe_stopped.is_set())
-                    settled = review()
-                    self.assertEqual(settled["state"], "completed", settled)
-                    self.assertNotEqual(settled["request_id"], blocked["request_id"])
-                    self.assertEqual(settled["outcome"]["advice"]["response_text"], "Fixture review completed.")
-                    self.assertEqual((len(processes), prompts), (2, ["session/prompt"]))
-                    self.assertEqual(lobby._session.load_document(path).text, outline)
-
                     profiles = dict(lobby._session._profiles)
                     plot = profiles[PLOT_ARCHITECT]
                     self.assertEqual((plot.provider, plot.model, plot.effort), ("antigravity", model, "low"))
                     settings_notice = "선택한 모델 또는 추론 수준을 사용할 수 없습니다"
+
+                    selection_fault = "model"
+                    missing = review()
+                    self.assertEqual(missing["state"], "failed", missing)
+                    self.assertIn(settings_notice, missing["outcome"]["message"])
+                    self.assertTrue(probe_stopped.is_set())
+                    self.assertEqual((len(processes), prompts), (2, []))
+                    request(lobby, "advice-settings", recheck=True)
+                    self.assertIsNone(await_offers(model).catalog.model_for(model))
+                    self.assertEqual((prompts, preference.read_bytes()), ([], stored))
+
+                    selection_fault = None
+                    request(lobby, "advice-settings", recheck=True)
+                    offered = await_offers(model).catalog.model_for(model)
+                    self.assertIsNotNone(offered)
+                    self.assertEqual(tuple(effort.identity for effort in offered.efforts), ("low",))
+                    available = request(lobby)["catalogsByAgent"][PLOT_ARCHITECT]
+                    self.assertEqual((available["state"], available["availability"]), ("ready", "supported"))
+                    self.assertEqual((prompts, preference.read_bytes()), ([], stored))
+                    configuration_start = len(requested_configurations)
+                    settled = review()
+                    self.assertEqual(settled["state"], "completed", settled)
+                    self.assertEqual(len({settled["request_id"], missing["request_id"], blocked["request_id"]}), 3)
+                    self.assertEqual(settled["outcome"]["advice"]["response_text"], "Fixture review completed.")
+                    self.assertEqual(requested_configurations[configuration_start:], [(model, "low")])
+                    self.assertEqual(prompts, ["session/prompt"])
+                    self.assertEqual(lobby._session.load_document(path).text, outline)
+
                     refused = []
-                    for selection_fault in ("model", "effort", "malformed"):
+                    for selection_fault, notice in (
+                        ("malformed", "Antigravity could not confirm the selected model and reasoning level."),
+                        ("refused-setting", "Antigravity could not confirm the selected model and reasoning level."),
+                        ("effort", settings_notice),
+                    ):
+                        configuration_start = len(requested_configurations)
                         failure = review()
                         self.assertEqual(failure["state"], "failed", failure)
                         refused.append(failure["request_id"])
-                        message = failure["outcome"]["message"]
-                        self.assertEqual(settings_notice in message, selection_fault != "malformed", failure)
+                        self.assertIn(notice, failure["outcome"]["message"])
+                        self.assertEqual(requested_configurations[configuration_start:], [(model, "low")])
                         self.assertEqual(prompts, ["session/prompt"])
                         self.assertEqual(lobby._session._profiles, profiles)
                         self.assertEqual(preference.read_bytes(), stored)
-                    selection_fault = None
+                    self.assertEqual(refused_settings, [{
+                        "jsonrpc": "2.0", "id": 5, "method": "session/set_config_option",
+                        "params": {"sessionId": "handoff-fixture", "configId": "thought_level", "value": "low"},
+                    }])
+                    request(lobby, "advice-settings", recheck=True)
+                    offered = await_offers(model).catalog.model_for(model)
+                    self.assertIsNotNone(offered)
+                    self.assertEqual(tuple(effort.identity for effort in offered.efforts), ("high",))
+                    self.assertEqual((prompts, preference.read_bytes()), (["session/prompt"], stored))
+                    request(lobby, "advice-setting", agent=PLOT_ARCHITECT, field="effort", value="high")
+                    corrected = json.loads(stored)
+                    corrected["agents"][PLOT_ARCHITECT]["providers"]["antigravity"]["effort"] = "high"
+                    self.assertEqual(json.loads(preference.read_bytes()), corrected)
+                    self.assertEqual(prompts, ["session/prompt"])
+                    configuration_start = len(requested_configurations)
                     recovered = review()
                     self.assertEqual(recovered["state"], "completed", recovered)
                     self.assertEqual(len(set((*refused, settled["request_id"], recovered["request_id"]))), 5)
-                    self.assertEqual(observed_faults, ["model", "effort", "malformed"])
+                    self.assertEqual(requested_configurations[configuration_start:], [(model, "high")])
                     self.assertEqual(prompts, ["session/prompt"] * 2)
-                    self.assertEqual(lobby._session._profiles, profiles)
-                    self.assertEqual(preference.read_bytes(), stored)
+                    self.assertEqual(lobby._session._profiles, {**profiles, PLOT_ARCHITECT: replace(plot, effort="high")})
                     self.assertEqual(lobby._session.load_document(path).text, outline)
+
+                    selection_fault = None
+                    request(lobby, "advice-settings", recheck=True)
+                    await_offers(model)
+                    request(lobby, "advice-setting", agent=PLOT_ARCHITECT, field="effort", value="low")
+                    self.assertEqual(lobby._session._profiles, profiles)
+                    self.assertEqual(json.loads(preference.read_bytes()), json.loads(stored))
 
                     replacement_available = True
                     denied = review()
                     self.assertEqual(denied["state"], "failed", denied)
                     self.assertIn(settings_notice, denied["outcome"]["message"])
                     self.assertEqual(prompts, ["session/prompt"] * 2)
-
-                    def await_offers(selected_model):
-                        deadline = monotonic() + 5
-                        while monotonic() < deadline:
-                            observed = lobby._catalog.antigravity_snapshot(root, selected_model)
-                            if observed is not None and observed.ready:
-                                return observed
-                            sleep(0.01)
-                        self.fail(f"AGY choices for {selected_model} did not become ready")
 
                     request(lobby, "advice-settings", recheck=True)
                     choices = await_offers(model)
@@ -4613,6 +4699,32 @@ class CliTests(unittest.TestCase):
                         self.assertEqual(reopened._session._profiles, {**profiles, PLOT_ARCHITECT: replacement})
                         self.assertEqual(preference.read_bytes(), confirmed)
                         self.assertEqual(prompts, ["session/prompt"] * 3)
+                    try:
+                        for damage, expected in (
+                            ({"effort_model": model}, (replacement_model, None)),
+                            ({"provider": "codex"}, (None, None)),
+                        ):
+                            damaged = json.loads(confirmed)
+                            damaged["agents"][PLOT_ARCHITECT]["providers"]["antigravity"].update(damage)
+                            raw = json.dumps(damaged).encode()
+                            preference.write_bytes(raw)
+                            with contextlib.closing(writing_desktop._DesktopLobby(root, None)) as reopened:
+                                request(reopened, "open-session", name="probe-handoff")
+                                request(reopened, "editor-open", mode=path, path=None)
+                                current_profiles = dict(reopened._session._profiles)
+                                damaged_plot = current_profiles.pop(PLOT_ARCHITECT)
+                                self.assertEqual(current_profiles, {role: profile for role, profile in profiles.items()
+                                                                   if role != PLOT_ARCHITECT})
+                                self.assertEqual((damaged_plot.provider, damaged_plot.model, damaged_plot.effort),
+                                                 ("antigravity", *expected))
+                                configuration_start, prompt_start = len(requested_configurations), len(prompts)
+                                accepted = review(reopened)
+                                self.assertEqual(accepted["state"], "completed", accepted)
+                                self.assertEqual(requested_configurations[configuration_start:], [expected])
+                                self.assertEqual(prompts[prompt_start:], ["session/prompt"])
+                                self.assertEqual(preference.read_bytes(), raw)
+                    finally:
+                        preference.write_bytes(confirmed)
                 finally:
                     release_probe.set()
                     if probe_started.is_set():
