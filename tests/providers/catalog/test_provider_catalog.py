@@ -189,7 +189,7 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(field.name for field in fields(ProviderCatalogDiscovery)),
-            ("provider", "state", "catalog"),
+            ("provider", "state", "catalog", "executable_identity", "executable_digest"),
         )
 
         effort = ProviderEffort("future_2", "future_2", "Future-safe")
