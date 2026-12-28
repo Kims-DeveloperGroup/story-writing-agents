@@ -383,8 +383,8 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     const codex = profile?.provider === "codex";
     setChoices(fields.provider, [
       { value: "codex", label: "Codex" },
-      { value: "antigravity", label: "AGY · 지원하지 않음", disabled: true }
-    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY · 지원하지 않음"));
+      { value: "antigravity", label: "AGY", disabled: true }
+    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY"));
     fields.provider.disabled = pending || !profile;
 
     const models = snapshot?.models || [];
@@ -401,7 +401,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     const warnings = [error, snapshot?.refreshWarning, snapshot?.cleanupWarning].filter(Boolean).join(" ");
     const message = warnings || (
       !hasWorkspace ? "에이전트 설정을 변경하려면 v3 집필 워크스페이스를 여세요." :
-      profile && !codex ? "모델과 추론 수준을 선택하려면 Codex를 선택하세요." :
+      profile && !codex ? "이 화면에서 AGY 모델과 추론 수준을 변경할 수 없습니다." :
       !snapshot || snapshot.catalogState === "loading" ? "Codex 모델 불러오는 중…" :
       snapshot.catalogState !== "ready" ? "Codex 모델 목록을 사용할 수 없습니다." :
       !model ? "목록에서 모델을 선택하여 추론 수준을 확인하세요." :

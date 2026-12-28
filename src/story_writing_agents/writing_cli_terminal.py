@@ -514,7 +514,7 @@ class _WritingMenu:
             field = self.ui.choose(
                 label,
                 (
-                    Choice("provider", "제공자 · " + ("Codex" if codex else "AGY · 지원하지 않음")),
+                    Choice("provider", "제공자 · " + ("Codex" if codex else "AGY")),
                     Choice("model", "모델 · " + (profile["model"] or "기본값"), enabled=codex),
                     Choice("effort", "추론 수준 · " + (profile["effort"] or "기본값"), enabled=codex),
                     Choice("back", "뒤로"),
@@ -535,7 +535,7 @@ class _WritingMenu:
         match field:
             case "provider":
                 title = "제공자"
-                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY · 지원하지 않음", enabled=False))
+                options = (Choice("value:codex", "Codex"), Choice("agy", "AGY", enabled=False))
             case "model":
                 title = "모델"
                 options = tuple(Choice(f"value:{model.identity}", model.label) for model in catalog.models) if catalog else ()

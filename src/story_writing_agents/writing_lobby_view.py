@@ -979,7 +979,7 @@ def _settings_panel(
     frame.text(4, 7, "설정")
     if notice:
         frame.text(5, 7, notice, "warning", stop=width - 6)
-    frame.text(6, 7, "에이전트 설정은 Story를 종료할 때까지 적용됩니다.", "muted")
+    frame.text(6, 7, "제공자, 모델, 추론 수준은 워크스페이스에 저장됩니다.", "muted")
     frame.button(8, 7, "에이전트 설정", "agents", edge=width - 6)
     frame.text(9, 7, "응답 언어", "muted")
     frame.button(10, 7, settings.language, "language", edge=width - 6)
