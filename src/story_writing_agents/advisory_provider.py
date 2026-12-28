@@ -6,14 +6,31 @@ qualified by the supplied invocation. Callers retain source and result policy.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from .advisory_native_read import NativeReadInvocation, NativeReadReceipt
+if TYPE_CHECKING:
+    from .advisory_native_read import NativeReadInvocation, NativeReadReceipt
 
 
 AdvisoryObserver = Callable[[str, dict[str, object]], None]
+
+
+class AdvisoryProviderUnavailable(RuntimeError):
+    """The selected provider cannot admit the current operation."""
+
+
+class AdvisoryProviderAuthenticationRequired(AdvisoryProviderUnavailable):
+    """The provider requires sign-in before the current prompt was submitted."""
+
+
+class AdvisoryProviderSourceFailure(RuntimeError):
+    """The selected provider could not complete the required source reads."""
+
+    def __init__(self, message: str, *, denied: bool = False) -> None:
+        super().__init__(message)
+        self.denied = denied
 
 
 class AdvisoryProviderResult(Protocol):
@@ -46,6 +63,7 @@ class AdvisoryProviderThread(Protocol):
         effort: str | None = None,
         observer: AdvisoryObserver | None = None,
         whole_review: bool = False,
+        review_response_budget: bool = False,
     ) -> AdvisoryProviderResult: ...
 
     def abort(self) -> None: ...
@@ -58,10 +76,15 @@ class AdvisoryProvider(Protocol):
 
     ``provider_id`` is stable across compatible uses of the implementation and
     distinct between providers. It is part of each retained connection scope.
+    ``whole_review`` identifies a whole-outline evaluation. Providers may use
+    ``review_response_budget`` to accommodate longer responses for any review.
     """
 
     provider_id: str
     display_name: str
+    supports_plot: bool
+    supports_retained_plot: bool
+    plot_evidence: str
 
     async def run_once(
         self,
@@ -77,6 +100,19 @@ class AdvisoryProvider(Protocol):
         effort: str | None = None,
         observer: AdvisoryObserver | None = None,
         whole_review: bool = False,
-    ) -> AdvisoryProviderResult: ...
+        review_response_budget: bool = False,
+        required_source_ids: tuple[str, ...] = (),
+    ) -> AdvisoryProviderResult:
+        """Run one turn, with any mandatory source IDs selected by the feature host."""
+        ...
 
     def open_thread(self, *, virtual_sources_only: bool = False) -> AdvisoryProviderThread: ...
+
+
+@runtime_checkable
+class BrowserAuthenticationProvider(Protocol):
+    """Optional browser sign-in separate from any admitted model turn."""
+
+    async def browser_login(
+        self, executable: Path, *, open_browser: Callable[[str], None], request_code: Callable[[], Awaitable[str]],
+    ) -> None: ...

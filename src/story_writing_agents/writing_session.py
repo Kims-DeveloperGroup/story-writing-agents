@@ -15,6 +15,8 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from .advisory_provider import AdvisoryProviderAuthenticationRequired, BrowserAuthenticationProvider
+from .advisory_provider_selection import resolve_advisory_provider
 from .agents import PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
 from .errors import StoryWritingAgentsError, WorkspaceFormatError, WorkspaceSecurityError
@@ -60,13 +62,14 @@ from .writing_commands import (
     WritingArguments,
     WritingWarningAcknowledgements,
 )
-from .writing_codex_path import find_story_codex
+from .writing_codex_path import find_story_antigravity, find_story_codex
 from .writing_commit_host import WritingCommitHost, inspect_writing_commit
 from .writing_commit_view import open_selected_commit
 from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
 from .writing_history import HistoryDetail, HistoryPage, HistoryRecording, HistoryWarning, WritingHistoryStore
+from .writing_request_auth import open_login_browser, request_browser_authentication, request_browser_code
 from .writing_response_metadata import ResponseMetadata
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 from .writing_outline import (
@@ -327,7 +330,7 @@ class WritingSession:
                     ))
                     call = _OutlineCallRecording(
                         recording, persistence, binding, pin, profile=profile,
-                        executable=_codex_path(explicit_executable, profiles, root),
+                        executable=_plot_executable(profile.provider, explicit_executable, profiles, root),
                         language=language, timeout_seconds=timeout, current_session=current_session,
                     )
                     require_current(call)
@@ -347,18 +350,82 @@ class WritingSession:
             require_current(call)
             work_id = request.writer_task.get("work_id")
             scope = (group_id, work_id, call.generation_provenance()) if type(work_id) is str and work_id else ()
-            response = await run_plot_outline(
-                request,
-                provider=call.profile.provider,
-                executable=call.executable,
-                model=call.profile.model,
-                effort=call.profile.effort,
-                language=call.language,
-                timeout_seconds=call.timeout_seconds,
-                conversation=self._plot_conversation,
-                scope=scope,
-                **({"observer": observer} if observer is not None else {}),
-            )
+
+            async def run() -> OutlineProviderResult:
+                return await run_plot_outline(
+                    request,
+                    provider=call.profile.provider,
+                    executable=call.executable,
+                    model=call.profile.model,
+                    effort=call.profile.effort,
+                    language=call.language,
+                    timeout_seconds=call.timeout_seconds,
+                    conversation=self._plot_conversation,
+                    scope=scope,
+                    **({"observer": observer} if observer is not None else {}),
+                )
+
+            try:
+                response = await run()
+            except AdvisoryProviderAuthenticationRequired as error:
+                adapter = resolve_advisory_provider(call.profile.provider)
+                executable = call.executable
+                outline = self._outline_help
+                if not isinstance(adapter, BrowserAuthenticationProvider) or executable is None or outline is None:
+                    raise OutlineUnavailable(str(error)) from None
+                view = outline.view()
+                expected = (view.revision, view.state_revision, view.draft_sha256)
+                try:
+                    resumed = await request_browser_authentication(
+                        call.profile.provider,
+                        lambda: adapter.browser_login(
+                            executable, open_browser=open_login_browser, request_code=request_browser_code,
+                        ),
+                    )
+                except (OSError, RuntimeError) as failure:
+                    messages = {
+                        "google_denied": "Google 인증이 취소되거나 거절되었습니다.",
+                        "token_exchange": "Google 승인으로 AGY 자격을 발급받지 못했습니다.",
+                        "credential_write": "AGY가 비공개 로그인 자격을 저장하지 못했습니다.",
+                        "account_access": "Google 계정의 AGY 이용 권한을 확인하지 못했습니다.",
+                        "invalid_callback": "브라우저에서 유효한 인증 결과가 돌아오지 않았습니다.",
+                        "network": "Google 인증 서버에 연결하지 못했습니다.",
+                        "restricted_operation": "격리된 로그인 프로세스가 인증 작업을 완료하지 못했습니다.",
+                        "additional_interaction": "Google 로그인에 추가 확인이 필요합니다.",
+                        "browser_open": "Google 로그인 페이지를 열지 못했습니다.",
+                        "missing_credential": "Google 인증 뒤 AGY 자격 파일이 만들어지지 않았습니다.",
+                        "local_storage": "AGY의 비공개 로그인 저장소를 사용할 수 없습니다.",
+                        "timeout": "Google 로그인 대기 시간이 끝났습니다.",
+                    }
+                    code = getattr(failure, "code", "")
+                    code = code if type(code) is str and code in messages else "native_exit"
+                    call.observe("outcome", {"status": "failed", "stage": "provider_authentication", "reason": code})
+                    notice = messages.get(code, "Google 로그인을 완료하지 못했습니다.")
+                    raise OutlineUnavailable(notice + " 기존 개요를 보존했습니다.") from None
+                if not resumed:
+                    raise OutlineUnavailable(str(error)) from None
+                require_current(call)
+                view = outline.view()
+                with self._advice_guard:
+                    self._refresh_advice_profiles()
+                    current_profile = self._profiles[PLOT_ARCHITECT]
+                    current_language = self._languages.get(PLOT_ARCHITECT)
+                    unchanged = (
+                        current_profile == call.profile
+                        and current_language == call.language
+                        and self._timeout_seconds == call.timeout_seconds
+                        and _plot_executable(current_profile.provider, explicit_executable, self._profiles, root) == executable
+                    )
+                if not unchanged or (view.revision, view.state_revision, view.draft_sha256) != expected or any(
+                    (metadata := outline.reference_source_metadata(source.path.removeprefix("saved/"))) is None
+                    or metadata[0] != source.sha256
+                    for source in request.references if source.writer_selected
+                ):
+                    raise OutlineUnavailable("로그인 중 개요나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.")
+                try:
+                    response = await run()
+                except AdvisoryProviderAuthenticationRequired as retry_error:
+                    raise OutlineUnavailable(str(retry_error)) from None
             require_current(call)
             return response
 
@@ -1026,3 +1093,15 @@ def _codex_path(
         return explicit
     executable = find_story_codex(root) if any(profile.provider == "codex" for profile in profiles.values()) else None
     return None if executable is None or not executable.current() else executable.path
+
+
+def _plot_executable(
+    provider: str, explicit_codex: Path | None, profiles: Mapping[str, AgentExecutionProfile], root: Path,
+) -> Path | None:
+    if provider == "codex":
+        return _codex_path(explicit_codex, profiles, root)
+    if provider == "antigravity":
+        executable = find_story_antigravity(root)
+        if executable is not None and executable.current():
+            return executable.path
+    return None

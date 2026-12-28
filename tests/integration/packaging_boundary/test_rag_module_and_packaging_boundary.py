@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 549)
-        self.assertEqual(len(edges), 3446)
+        self.assertEqual(len(modules), 557)
+        self.assertEqual(len(edges), 3483)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2639,16 +2639,26 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             '_plot_persona': ((), ('writing_advice', 'writing_outline._plot')),
             'advisory_native_read._observation': (
-                (), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_executor',
+                (), ('advisory_native_read._antigravity_acp', 'advisory_native_read._antigravity_acp_plot',
+                     'advisory_native_read._antigravity_acp_witness',
+                     'advisory_native_read._codex_app_server', 'advisory_native_read._codex_executor',
                      'advisory_native_read._codex_witness', 'advisory_native_read._invocation'),
             ),
             'advisory_provider': (
-                ('advisory_native_read',),
-                ('advisory_native_read.codex', 'advisory_provider_selection', 'writing_advice', 'writing_advisory_continuation', 'writing_outline.transport'),
+                (),
+                ('advisory_native_read._antigravity_acp', 'advisory_native_read.antigravity', 'advisory_native_read.codex',
+                 'advisory_provider_selection', 'writing_advice', 'writing_advisory_continuation',
+                 'writing_outline.transport', 'writing_session'),
             ),
             'advisory_provider_selection': (
-                ('advisory_native_read.codex', 'advisory_provider'),
-                ('writing_advice', 'writing_advisory_continuation', 'writing_outline.transport'),
+                ('advisory_native_read.antigravity', 'advisory_native_read.codex', 'advisory_provider'),
+                ('writing_advice', 'writing_advisory_continuation', 'writing_outline.transport', 'writing_session'),
+            ),
+            'advisory_native_read.antigravity': (
+                ('advisory_native_read._antigravity_acp', 'advisory_native_read._antigravity_acp_plot',
+                 'advisory_native_read._invocation', 'advisory_native_read.antigravity_auth',
+                 'advisory_provider', 'errors', 'writing_artifacts.references'),
+                ('advisory_provider_selection',),
             ),
             'advisory_native_read.codex': (
                 ('advisory_native_read._codex_app_server', 'advisory_native_read._invocation', 'advisory_provider'),
@@ -2737,7 +2747,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             ),
             'writing_desktop_outline': (
                 ('writing_artifacts', 'writing_commands', 'writing_history_presentation', 'writing_outline',
-                 'writing_request_progress', 'writing_ui_text'),
+                 'writing_request_auth', 'writing_request_progress', 'writing_ui_text'),
                 ('writing_desktop_editor',),
             ),
             'writing_outline_terminal': (
@@ -2748,7 +2758,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('writing_editor', 'writing_editor_view'),
             ),
             'writing_request_progress': (
-                ('writing_ui_text',), ('advisory_native_read._codex_app_server', 'advisory_native_read._codex_witness',
+                ('writing_ui_text',), ('advisory_native_read._antigravity_acp_witness',
+                     'advisory_native_read._codex_app_server', 'advisory_native_read._codex_witness',
                      'writing_advice_requests', 'writing_advisory_host', 'writing_desktop',
                      'writing_desktop_outline', 'writing_lobby_view', 'writing_outline_terminal'),
             ),
@@ -2802,7 +2813,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         from story_writing_agents.errors import AdvisoryReviewSchemaError
 
         self.assertIs(type(resolve_advisory_provider("codex")), CodexAdvisoryProvider)
-        self.assertIsNone(resolve_advisory_provider("antigravity"))
+        from story_writing_agents.advisory_native_read.antigravity import AntigravityAcpAdvisoryProvider
+        self.assertIs(type(resolve_advisory_provider("antigravity")), AntigravityAcpAdvisoryProvider)
         self.assertIsNone(resolve_advisory_provider("unknown"))
         for name in ("AdvisoryProvider", "AdvisoryProviderResult", "AdvisoryProviderThread"):
             self.assertEqual(getattr(advisory_provider, name).__module__, advisory_provider.__name__)
@@ -4036,6 +4048,7 @@ class RagPackagingBoundaryTests(unittest.TestCase):
                 "story_writing_agents/writing_recent_workspaces.py",
                 "story_writing_agents/writing_advice_requests.py",
                 "story_writing_agents/advisory_provider.py", "story_writing_agents/advisory_provider_selection.py",
+                "story_writing_agents/advisory_native_read/antigravity.py",
                 "story_writing_agents/advisory_native_read/codex.py", "story_writing_agents/writing_outline/transport.py",
             "story_writing_agents/codex_event_decoding.py",
             "story_writing_agents/provider_schema_selection.py",

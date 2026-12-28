@@ -4399,6 +4399,67 @@ class CliTests(unittest.TestCase):
         from story_writing_agents.writing_outline._document import substantive_evidence
         from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
 
+        from story_writing_agents.writing_request_auth import RequestAuthentication, request_browser_authentication
+
+        async def check_authentication_lifetime():
+            browser = mock.AsyncMock()
+            self.assertFalse(await request_browser_authentication("antigravity", browser))
+            browser.assert_not_awaited()
+            authorization = RequestAuthentication()
+            self.assertFalse(authorization.begin())
+            with authorization.observe():
+                cancelled = asyncio.create_task(request_browser_authentication("antigravity", browser))
+                await asyncio.sleep(0)
+                self.assertEqual(authorization.snapshot(), {"provider": "antigravity", "status": "required"})
+                browser.assert_not_awaited()
+                cancelled.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await cancelled
+                self.assertFalse(authorization.begin())
+                self.assertFalse(await request_browser_authentication("antigravity", browser))
+            browser.assert_not_awaited()
+            authorization = RequestAuthentication()
+            browser.side_effect = RuntimeError("Synthetic login failed before provider submission")
+            with authorization.observe():
+                failed = asyncio.create_task(request_browser_authentication("antigravity", browser))
+                await asyncio.sleep(0)
+                self.assertTrue(authorization.begin())
+                self.assertFalse(authorization.begin())
+                with self.assertRaisesRegex(RuntimeError, "Synthetic login failed"):
+                    await failed
+                self.assertFalse(await request_browser_authentication("antigravity", browser))
+                self.assertFalse(authorization.begin())
+            browser.assert_awaited_once()
+            browser.reset_mock(side_effect=True)
+            authorization = RequestAuthentication()
+            submissions = []
+
+            async def submit_once():
+                self.assertTrue(await request_browser_authentication("antigravity", browser))
+                submissions.append("submitted")
+                raise RuntimeError("Synthetic failure after submission")
+
+            with authorization.observe():
+                failed = asyncio.create_task(submit_once())
+                await asyncio.sleep(0)
+                self.assertTrue(authorization.begin())
+                with self.assertRaisesRegex(RuntimeError, "after submission"):
+                    await failed
+                self.assertFalse(authorization.begin())
+                self.assertFalse(await request_browser_authentication("antigravity", browser))
+            self.assertEqual(submissions, ["submitted"])
+            browser.assert_awaited_once()
+
+        asyncio.run(check_authentication_lifetime())
+        browser_started, browser_release = Event(), Event()
+        authentication_needed = True
+        authentication_requests = []
+
+        async def browser_login():
+            browser_started.set()
+            while not browser_release.is_set():
+                await asyncio.sleep(0.01)
+
         ready, release = Event(), Event()
         placement_observer = None
         feedback_failed = False
@@ -4443,6 +4504,11 @@ class CliTests(unittest.TestCase):
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
             nonlocal placement_observer, feedback_failed, item_review_failed
+            nonlocal authentication_needed
+            if authentication_needed:
+                authentication_requests.append(turn)
+                self.assertTrue(await request_browser_authentication("antigravity", browser_login))
+                authentication_needed = False
             if timeout_seconds == 300:
                 self.assertTrue(turn.payload["reevaluate"])
                 raise AdvisoryResponseTimeout(timeout_seconds)
@@ -4682,7 +4748,38 @@ class CliTests(unittest.TestCase):
             self.assertFalse({"text", "original", "conversion_original"} & started.keys())
             self.assertEqual(outline("document", source="original")["buffer"], "")
             outline("guide", revision=started["revision"], answer=answer, focus=None)
+            try:
+                deadline = monotonic() + 5
+                while monotonic() < deadline:
+                    held = outline("view")
+                    if held.get("authentication") == {"provider": "antigravity", "status": "required"}:
+                        break
+                    sleep(0.01)
+                self.assertEqual(held["authentication"], {"provider": "antigravity", "status": "required"})
+                self.assertEqual(held["pending"], "guide")
+                self.assertFalse(browser_started.is_set())
+                self.assertEqual(outline("document", source="original")["buffer"], "")
+                self.assertEqual(len(authentication_requests), 1)
+                tokens = {"revision": held["outline"]["revision"],
+                          "state_revision": held["outline"]["state_revision"]}
+                stale, = exchange(frame(
+                    "stale-plot-sign-in", "editor-outline", operation="sign-in",
+                    arguments={**tokens, "request_id": "f" * 32},
+                ))
+                self.assertFalse(stale["ok"], stale)
+                self.assertFalse(browser_started.is_set())
+                outline("sign-in", **tokens, request_id=held["request_id"])
+                self.assertTrue(browser_started.wait(5))
+                signing = outline("view")
+                self.assertEqual(signing["authentication"], {"provider": "antigravity", "status": "signing_in"})
+                self.assertEqual(signing["request_id"], held["request_id"])
+                self.assertEqual(signing["pending"], "guide")
+                self.assertEqual(len(authentication_requests), 1)
+            finally:
+                browser_release.set()
             guided = settled()
+            self.assertEqual(len(authentication_requests), 1)
+            self.assertEqual(outline("view")["authentication"], {"provider": "antigravity", "status": "authenticated"})
             self.assertTrue(guided["can_preview"])
             self.assertEqual(guided["guidance"]["question"], "다음에는 어떤 장면을 보았나요?")
             preview = outline("preview", revision=guided["revision"], preset="essay")["outline"]

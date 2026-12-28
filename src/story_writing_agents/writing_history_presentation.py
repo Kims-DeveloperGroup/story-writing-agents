@@ -503,6 +503,8 @@ def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str
         return "도구 반환 · 거부됨"
     if event.kind == "host_snapshot" and event.content.get("kind") == "virtual_outline":
         return "개요 스냅샷 준비"
+    if event.kind == "source_read" and event.content.get("evidence") == "acp_same_turn":
+        return "같은 ACP 턴에서 확인"
     if event.kind in ("tool_return", "source_read"):
         confirmed = _delivery_key(event) in delivered
         state = "전달 확인" if confirmed else "전달 미확인"
@@ -586,7 +588,10 @@ def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
     for event in detail.events:
         content = event.content
         source = content.get("source")
-        if event.kind == "thread_configuration" and source in ("thread/start", "thread/settings/updated"):
+        if event.kind == "thread_configuration" and (
+            source in ("thread/start", "thread/settings/updated")
+            or (source == "session/set_config_option" and event.content.get("model_provider") == "antigravity")
+        ):
             provenance = source + (", 상속됨" if content.get("inherited") is True else "")
             for key in reported:
                 value = content.get(key)

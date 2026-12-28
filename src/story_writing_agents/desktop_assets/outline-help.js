@@ -13,6 +13,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const referenceUse = element("outline-reference-use");
   const referenceScroll = referencePanel.querySelector(".advice-panel-scroll");
   const status = element("outline-status");
+  const authCode = element("outline-authentication-code");
   const chooser = element("outline-preset");
   const presetFields = element("outline-preset-fields");
   const answers = element("outline-answers");
@@ -2060,7 +2061,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (dialog.open && s.pane === "guide" &&
           [document.body, dialog, composerPending].includes(document.activeElement)) reply.focus();
     }
-    let info = s.error || (waiting ? "" : s.completionNotice || view?.notice);
+    const authStatus = s.authentication?.status;
+    const authPending = s.pending && ["required", "signing_in", "code_required"].includes(authStatus);
+    const enteringCode = authPending && authStatus === "code_required";
+    element("outline-authentication-actions").hidden = !authPending;
+    controls["sign-in"].hidden = authStatus !== "required";
+    controls["sign-in"].disabled = Boolean(s.action);
+    authCode.hidden = !enteringCode;
+    authCode.disabled = Boolean(s.action);
+    if (!enteringCode) authCode.value = "";
+    controls["sign-in-code"].hidden = !enteringCode;
+    controls["sign-in-code"].disabled = Boolean(s.action) || !authCode.value.trim();
+    controls["cancel-sign-in"].disabled = Boolean(s.action);
+    const authNotice = authStatus === "required" ? "AGY를 사용하려면 Google 로그인이 필요합니다." :
+      authStatus === "code_required" ? "Google에서 발급된 인증 코드를 입력하세요." :
+      authStatus === "signing_in" ? "Google 로그인을 확인하고 있습니다." :
+      authStatus === "authenticated" ? "Google 로그인 성공 · 원래 요청을 재개했습니다." : "";
+    const info = s.error || (waiting ? authNotice : [authNotice, s.completionNotice || view?.notice].filter(Boolean).join("  "));
     put(status.id, info);
     status.classList.toggle("error", Boolean(s.error && !protectedTarget));
     put("outline-review-warning", s.reviewWarning);
@@ -2119,6 +2136,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.selectedSection = draftFocus(s, true);
     }
     s.pending = result.pending;
+    s.authentication = result.authentication;
     s.queuedReview = result.queued_review;
     s.requestId = s.pending ? result.request_id : undefined;
     if (result.settled_request) s.settledRequestId = result.settled_request.request_id;
@@ -3189,6 +3207,41 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.requestEdit = true;
     select("guide");
   });
+  async function submitAuthentication(action, expected, args = {}) {
+    const s = current;
+    if (!s?.requestId || s.action || s.authentication?.status !== expected) return;
+    s.action = action;
+    s.error = "";
+    render(s);
+    try {
+      const result = await call(action, { ...qualified(s), request_id: s.requestId, ...args });
+      if (live(s)) snapshot(s, result);
+    } catch (error) {
+      if (live(s)) s.error = error.message;
+    } finally {
+      if (live(s)) {
+        s.action = undefined;
+        render(s);
+        schedulePoll(s);
+      }
+    }
+  }
+  controls["sign-in"].addEventListener("click", () => submitAuthentication("sign-in", "required"));
+  controls["sign-in-code"].addEventListener("click", () => {
+    const code = authCode.value.trim();
+    if (!code) return;
+    authCode.value = "";
+    submitAuthentication("sign-in-code", "code_required", { code });
+  });
+  authCode.addEventListener("input", () => { controls["sign-in-code"].disabled = !authCode.value.trim(); });
+  authCode.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      controls["sign-in-code"].click();
+    }
+  });
+  controls["cancel-sign-in"].addEventListener("click", () => perform("interrupt"));
   controls.interrupt.addEventListener("click", () => {
     const s = current;
     if (!s?.pending || !s.requestId || s.action) return;

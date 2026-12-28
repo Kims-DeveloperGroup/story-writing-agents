@@ -215,6 +215,12 @@
     </header>
     <div class="outline-warnings">
       <p id="outline-status" role="status" hidden></p>
+      <div id="outline-authentication-actions" class="outline-actions" hidden>
+        <button type="button" class="primary" data-outline-action="sign-in">Google로 로그인</button>
+        <input type="password" id="outline-authentication-code" aria-label="Google 인증 코드" autocomplete="off" hidden>
+        <button type="button" class="primary" data-outline-action="sign-in-code" hidden>코드 확인</button>
+        <button type="button" class="quiet" data-outline-action="cancel-sign-in">취소</button>
+      </div>
       <p id="outline-review-warning" class="outline-warning" role="alert" hidden></p>
       <p id="outline-recovery-warning" class="outline-warning" role="alert" hidden></p>
       <button type="button" data-outline-action="retry-checkpoint" hidden>임시 작업 다시 저장</button>
