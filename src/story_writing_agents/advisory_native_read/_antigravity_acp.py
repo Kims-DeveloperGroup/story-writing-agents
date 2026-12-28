@@ -182,7 +182,7 @@ class _AcpClient:
         self._configuration_source = "session/new"
         return await self._select(3, opened, "mode", "plan")
 
-    async def configure(self, cwd: Path, model: str | None, effort: str | None) -> tuple[str, str]:
+    async def configure(self, cwd: Path, model: str | None, effort: str | None) -> tuple[str, str | None]:
         options = await self.open_session(cwd)
         models = _choice_values(_option(options, "model"))
         suffix = None
@@ -195,8 +195,15 @@ class _AcpClient:
                     raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
                 model, suffix = suffix_model, candidate
         options = await self._select(4, options, "model", model)
+        thought_level = _thought_level_option(options)
+        if thought_level is None:
+            if effort is not None or suffix is not None:
+                raise AntigravityAcpError("configuration", "AGY does not offer the requested thought_level")
+            self._profile = {"mode": "plan", "model": model}
+            self._require_profile(options)
+            return model, None
         if effort is None:
-            effort = suffix if suffix is not None else _current_choice(options, "thought_level")
+            effort = suffix if suffix is not None else thought_level[1]
         if suffix is not None and suffix != effort:
             raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
         options = await self._select(5, options, "thought_level", effort)
@@ -220,6 +227,7 @@ class _AcpClient:
         return options
 
     def _require_profile(self, options: dict[str, object]) -> None:
+        _thought_level_option(options)
         for key, expected in self._profile.items():
             if _option(options, key).get("currentValue") != expected:
                 raise AntigravityAcpError("configuration", f"AGY changed the confirmed {key}")
@@ -279,6 +287,45 @@ def _catalog_choices(option: dict[str, object], maximum: int) -> tuple[tuple[str
     if len({identity for identity, _ in choices}) != len(choices):
         raise AntigravityAcpError("configuration", "AGY returned ambiguous option identities")
     return tuple(choices)
+
+
+def _thought_level_option(
+    response: dict[str, object],
+) -> tuple[tuple[ProviderEffort, ...], str] | None:
+    """Validate an offered level selector; absence is a valid model capability."""
+    options = response.get("configOptions")
+    if type(options) is not list or any(
+        type(option) is not dict or type(option.get("id")) is not str or not option["id"] for option in options
+    ):
+        raise AntigravityAcpError("configuration", "AGY returned invalid session configuration")
+    matches = [option for option in options if option["id"] == "thought_level"]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise AntigravityAcpError("configuration", "AGY returned duplicate thought_level configuration")
+    option = matches[0]
+    if "type" in option and option["type"] != "select":
+        raise AntigravityAcpError("configuration", "AGY returned an invalid thought_level selector")
+    rows = option.get("options")
+    if type(rows) is not list or any(type(row) is not dict for row in rows):
+        raise AntigravityAcpError("configuration", "AGY returned invalid thought_level choices")
+    if any("options" in row for row in rows):
+        if any(type(row.get("options")) is not list or "value" in row for row in rows):
+            raise AntigravityAcpError("configuration", "AGY returned invalid thought_level groups")
+        leaves = (leaf for row in rows for leaf in row["options"])
+    else:
+        leaves = iter(rows)
+    if any(type(leaf) is not dict or "value" not in leaf or "options" in leaf for leaf in leaves):
+        raise AntigravityAcpError("configuration", "AGY returned invalid thought_level choices")
+    choices = _catalog_choices(option, CATALOG_MAX_EFFORTS_PER_MODEL)
+    try:
+        efforts = tuple(ProviderEffort(identity, label) for identity, label in choices)
+    except (TypeError, ValueError, UnicodeEncodeError):
+        raise AntigravityAcpError("configuration", "AGY returned invalid thought_level choices") from None
+    current = option.get("currentValue")
+    if type(current) is not str or current not in {item.identity for item in efforts}:
+        raise AntigravityAcpError("configuration", "AGY did not confirm a current thought_level")
+    return efforts, current
 
 
 def _current_choice(response: dict[str, object], key: str) -> str:
@@ -407,12 +454,9 @@ async def inspect_antigravity_configuration(
                     if (_option(options, "mode").get("currentValue") != "plan"
                             or _option(options, "model").get("currentValue") != selected_model):
                         raise AntigravityAcpError("configuration", "AGY changed the selected model")
-                    effort_option = _option(options, "thought_level")
-                    efforts = tuple(ProviderEffort(identity, label) for identity, label in
-                                    _catalog_choices(effort_option, CATALOG_MAX_EFFORTS_PER_MODEL))
-                    current = effort_option.get("currentValue")
-                    if type(current) is str and current in {item.identity for item in efforts}:
-                        default_effort = current
+                    thought_level = _thought_level_option(options)
+                    if thought_level is not None:
+                        efforts, default_effort = thought_level
                     effort_model = selected_model
                 catalog = ProviderCatalog("antigravity", tuple(
                     ProviderModel(identity, label, None,
@@ -554,7 +598,7 @@ async def _submit_turn(
     plan: AcpPrompt,
     *,
     model: str,
-    effort: str,
+    effort: str | None,
     instructions: str,
     user_request: str,
     request_label: str,
@@ -574,8 +618,10 @@ async def _submit_turn(
     fields: dict[str, object] = {
         "session_id": client.session_id, "thread_id": client.session_id,
         "prompt_rpc_id": _PROMPT_ID, "call_id": invocation.call_id,
-        "provider": "antigravity", "model": model, "effort": effort, "evidence": "acp_same_turn",
+        "provider": "antigravity", "model": model, "evidence": "acp_same_turn",
     }
+    if effort is not None:
+        fields["effort"] = effort
     if client.configuration_source is None:
         raise AntigravityAcpError("configuration", "AGY did not confirm a session configuration")
     observe_exchange(observer, "thread_configuration", {

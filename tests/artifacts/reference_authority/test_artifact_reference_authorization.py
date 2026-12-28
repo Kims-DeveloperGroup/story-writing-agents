@@ -2320,7 +2320,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         async def exercise(cwd, fault):
             observing = fault is not None and fault.startswith("observe-")
+            selecting_observed_model = observing and fault not in ("observe-omission", "observe-timeout")
             checking_suffix = fault in ("model-suffix", "model-suffix-conflict")
+            missing_effort_rejected = fault in ("no-effort-explicit", "no-effort-suffix")
+            without_effort = missing_effort_rejected or fault in ("observe-no-effort", "no-effort")
             if not observing and not checking_suffix:
                 invocation = NativeReadInvocation.capture(
                     self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
@@ -2339,8 +2342,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 for key, value in choices.items()
             ]
             opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
-            configure_defaults = checking_suffix or fault in ("default-profile", "default-effort", "configuration-effort")
-            rejected_profile = fault in ("configuration", "configuration-effort")
+            configure_defaults = checking_suffix or without_effort or fault in (
+                "default-profile", "default-effort", "configuration-effort",
+            )
+            rejected_profile = missing_effort_rejected or fault in ("configuration", "configuration-effort")
             if fault == "configuration":
                 options[1].update(currentValue="gemini-4-neon", options=[{"value": "gemini-4-neon"}])
             async def replies():
@@ -2356,9 +2361,16 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     initial_mode = {**plan, "currentValue": "fast", "options": [*plan["options"], {"value": "fast"}]}
                     yield {"id": 2, "result": {**opened, "configOptions": [initial_mode, selected, unselected_effort]}}
                     yield {"id": 3, "result": {"configOptions": [plan, selected, unselected_effort]}}
-                    if fault == "observe-options":
+                    if selecting_observed_model:
                         levels = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
-                        yield {"id": 4, "result": {"configOptions": [plan, {**selected, "currentValue": choices["model"]}, levels]}}
+                        selected_options = [plan, {**selected, "currentValue": choices["model"]}]
+                        if not without_effort:
+                            selected_options.append(levels)
+                        if fault == "observe-duplicate-effort":
+                            selected_options.append(levels)
+                        if fault == "observe-invalid-effort":
+                            levels["currentValue"] = "unoffered"
+                        yield {"id": 4, "result": {"configOptions": selected_options}}
                     return
                 if configure_defaults:
                     plan, model, effort = options
@@ -2371,7 +2383,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if fault != "default-profile":
                         chosen = {**neon, "currentValue": choices["model"]}
                         high = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
-                        yield {"id": 4, "result": {"configOptions": [plan, chosen, high]}}
+                        chosen_options = [plan, chosen] if without_effort else [plan, chosen, high]
+                        yield {"id": 4, "result": {"configOptions": chosen_options}}
                         if fault == "model-suffix":
                             yield {"id": 5, "result": {"configOptions": [plan, chosen, {**high, "currentValue": "low"}]}}
                 else:
@@ -2499,15 +2512,24 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         if fault == "observe-timeout":
                             with self.assertRaises(TimeoutError):
                                 await call
+                        elif fault in ("observe-duplicate-effort", "observe-invalid-effort"):
+                            with self.assertRaises(AntigravityAcpError) as raised:
+                                await call
+                            self.assertEqual(raised.exception.code, "configuration")
                         else:
                             observation = await call
                             self.assertEqual(observation.authorization_generation, launch.authorization_generation)
                             self.assertEqual(observation.catalog.provider, "antigravity")
                             self.assertEqual(observation.catalog.models[0].efforts, ())
-                            if fault == "observe-options":
+                            if selecting_observed_model:
                                 model = observation.catalog.model_for(choices["model"])
-                                self.assertEqual((observation.effort_model, model.default_effort), (choices["model"], "high"))
-                                self.assertEqual(tuple(level.identity for level in model.efforts), ("low", "high"))
+                                self.assertIsNotNone(model)
+                                self.assertEqual(observation.effort_model, choices["model"])
+                                if without_effort:
+                                    self.assertEqual((model.default_effort, model.efforts), (None, ()))
+                                else:
+                                    self.assertEqual(model.default_effort, "high")
+                                    self.assertEqual(tuple(level.identity for level in model.efforts), ("low", "high"))
                             else:
                                 self.assertIsNone(observation.effort_model)
                                 self.assertIsNone(observation.catalog.model_for(choices["model"]))
@@ -2519,7 +2541,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if fault != "observe-timeout":
                         methods.append("session/set_config_option")
                         self.assertEqual(sent[2]["params"], {"sessionId": _AGY_CONVERSATION, "configId": "mode", "value": "plan"})
-                    if fault == "observe-options":
+                    if selecting_observed_model:
                         methods.append("session/set_config_option")
                         self.assertEqual(sent[3]["params"], {"sessionId": _AGY_CONVERSATION,
                                                              "configId": "model", "value": choices["model"]})
@@ -2530,8 +2552,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
                 def run():
                     model = None if fault == "default-profile" else choices["model"]
-                    effort = ("medium" if fault == "configuration-effort" else None if configure_defaults
-                              else choices["thought_level"])
+                    if fault == "no-effort-suffix":
+                        model = choices["model"] + "-low"
+                    effort = None
+                    if fault == "configuration-effort":
+                        effort = "medium"
+                    elif not configure_defaults or fault == "no-effort-explicit":
+                        effort = choices["thought_level"]
                     return run_antigravity_acp_advice(
                         invocation, executable=executable, model=model, effort=effort,
                         timeout_seconds=0.01 if fault == "timeout" else 5, instructions="Review the excerpt.",
@@ -2539,7 +2566,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         on_submit=lambda: submissions.append(True), observer=observer,
                     )
 
-                if fault in (None, "default-profile", "default-effort"):
+                if fault in (None, "default-profile", "default-effort", "no-effort"):
                     result = await run()
                     self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
                     receipt, = result.receipts
@@ -2548,7 +2575,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     profile, = (call.args[1] for call in observer.call_args_list
                                 if call.args[0] == "thread_configuration")
                     self.assertEqual(profile["source"], "session/set_config_option" if configure_defaults else "session/new")
-                    if configure_defaults:
+                    if without_effort:
+                        self.assertEqual(profile["model"], choices["model"])
+                        self.assertNotIn("effort", profile)
+                        self.assertEqual(sum(request.get("method") == "session/prompt" for request in sent), 1)
+                    elif configure_defaults:
                         expected_profile = (("gemini-4-neon", "medium") if fault == "default-profile"
                                             else (choices["model"], "high"))
                         self.assertEqual((profile["model"], profile["effort"]), expected_profile)
@@ -2577,7 +2608,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
                       "response_before_reading", "timeout", "default-profile", "default-effort", "configuration-effort",
-                      "observe-options", "observe-omission", "observe-timeout", "model-suffix", "model-suffix-conflict"):
+                      "observe-options", "observe-no-effort", "observe-duplicate-effort", "observe-invalid-effort",
+                      "observe-omission", "observe-timeout",
+                      "model-suffix", "model-suffix-conflict", "no-effort", "no-effort-explicit", "no-effort-suffix"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 
