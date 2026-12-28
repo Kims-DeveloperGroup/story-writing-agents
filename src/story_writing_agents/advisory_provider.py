@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from .advisory_native_read import NativeReadInvocation, NativeReadReceipt
+if TYPE_CHECKING:
+    from .advisory_native_read import NativeReadInvocation, NativeReadReceipt
 
 
 AdvisoryObserver = Callable[[str, dict[str, object]], None]
