@@ -389,6 +389,10 @@ async def _submit_turn(
         citation_ids = response.get("cited_read_ids")
         if type(citation_ids) is not list or not citation_ids:
             raise AntigravityAcpError("read_output", "AGY did not provide current source citations")
+    evaluation = response.get("evaluation")
+    insufficient_review = whole_review and type(evaluation) is dict and evaluation.get("coverage") == "insufficient"
+    if not insufficient_review:
+        plan.witness.require_completed_plot_reads()
     receipts = plan.witness.qualify_reads()
     if plan.confirm_reads is not None:
         plan.confirm_reads(response, receipts)

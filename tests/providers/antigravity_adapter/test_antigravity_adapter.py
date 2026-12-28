@@ -1027,16 +1027,20 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
                 await adapter.invoke(binding, invocation)
             self.assertIsNone(getattr(caught.exception, 'response_diagnostic', None))
 
+        await self._check_plot_read_witness()
 
+    async def _check_plot_read_witness(self) -> None:
         from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeVirtualSnapshot
+        from story_writing_agents.advisory_native_read._antigravity_acp import AcpPrompt, _submit_turn
         from story_writing_agents.advisory_native_read._antigravity_acp_plot import _PlotReads
         from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpWitness, AntigravityAcpError
         from story_writing_agents.writing_artifacts import ArtifactLineRange
 
         content = "다섯\n여섯\n일곱\n여덟\n".encode()
         unapproved = b"one\ntwo\nthree\nfour\n"
+        longer_pages = (b"a" * 5300 + b"\n") * 2
         invocation = NativeReadInvocation.capture_virtual(
-            (NativeVirtualSnapshot("draft/current.md", unapproved + content, 5, 8),),
+            (NativeVirtualSnapshot("outline/draft", unapproved + content + longer_pages, 5, 10),),
             max_output_utf8_bytes=8192,
         )
         with tempfile.TemporaryDirectory() as directory, invocation:
@@ -1044,10 +1048,10 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
             manifest, = reads.manifest
             path = manifest["read_path"]
             self.assertEqual(manifest["original_start_line"], 5)
-            self.assertEqual(manifest["file_line_count"], 4)
-            self.assertEqual(Path(path).read_bytes(), content)
+            self.assertEqual(manifest["file_line_count"], 6)
+            self.assertEqual(Path(path).read_bytes(), content + longer_pages)
             arguments = {"Path": path, "StartLine": 1, "EndLine": 4}
-            for bad in ({**arguments, "EndLine": 5}, {**arguments, "StartLine": 0},
+            for bad in ({**arguments, "EndLine": 7}, {**arguments, "StartLine": 0},
                         {**arguments, "Path": str(Path(directory) / "foreign.txt")}):
                 with self.assertRaises(AntigravityAcpError):
                     reads.resolve(bad)
@@ -1056,6 +1060,14 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
                 invocation, "current-session", 17, (), lambda kind, data: observed.append((kind, data)),
                 resolve_read=reads.resolve,
             )
+            oversized = {"toolCallId": "over-limit", "name": "read_file",
+                         "rawInput": {**arguments, "EndLine": 6}}
+            witness.consume_update({"sessionUpdate": "tool_call", **oversized})
+            options = [{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}]
+            self.assertEqual(witness.permission({"toolCall": oversized, "options": options}),
+                             {"outcome": {"outcome": "selected", "optionId": "deny"}})
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "over-limit",
+                                    "status": "failed"})
             witness.consume_update({"sessionUpdate": "tool_call", "toolCallId": "read-1",
                                     "name": "read_file", "rawInput": arguments})
             execution = witness._tools["read-1"].read
@@ -1072,12 +1084,39 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
             self.assertFalse(any(kind == "source_read" for kind, _ in observed))
             with self.assertRaises(RuntimeError):
                 _ = invocation.receipts
-            witness.consume_update({"sessionUpdate": "agent_message_chunk", "messageId": "answer-1",
-                                    "content": {"type": "text", "text": "Current answer"}})
+
+            failed = {"toolCallId": "read-failed", "name": "read_file",
+                      "rawInput": {**arguments, "StartLine": 6, "EndLine": 6}}
+            witness.consume_update({"sessionUpdate": "tool_call", **failed})
+            witness.permission({"toolCall": failed, "options": options})
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-failed",
+                                    "status": "failed"})
+            late = {"toolCallId": "read-late", "name": "read_file",
+                    "rawInput": {**arguments, "StartLine": 5, "EndLine": 5}}
+            witness.consume_update({"sessionUpdate": "tool_call", **late})
+            witness.permission({"toolCall": late, "options": options})
+            answer = {"evaluation": {"coverage": "insufficient"}}
+            chunk = {"sessionUpdate": "agent_message_chunk", "messageId": "answer-1",
+                     "content": {"type": "text", "text": json.dumps(answer)}}
+            witness.consume_update(chunk)
+            with self.assertRaisesRegex(AntigravityAcpError, "complete Plot response"):
+                witness.consume_update({**chunk, "messageId": "answer-2"})
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-late",
+                                    "status": "completed", "rawOutput": witness._tools["read-late"].read.output})
             with self.assertRaises(AntigravityAcpError):
                 witness.complete({"stopReason": "cancelled"})
-            self.assertEqual(witness.complete({"stopReason": "end_turn"}), "Current answer")
-            witness.qualify_reads()
+            with self.assertRaisesRegex(AntigravityAcpError, "before completing an approved Plot read"):
+                witness.require_completed_plot_reads()
+            client = SimpleNamespace(session_id="current-session", request=mock.AsyncMock(return_value={"stopReason": "end_turn"}))
+            evaluation = {"type": "object", "required": ["coverage"], "additionalProperties": False,
+                          "properties": {"coverage": {"type": "string", "enum": ["insufficient"]}}}
+            schema = {"type": "object", "required": ["evaluation"], "additionalProperties": False,
+                      "properties": {"evaluation": evaluation}}
+            self.assertEqual(await _submit_turn(
+                client, invocation, AcpPrompt("", [], witness), model="gemini-4-hydrogen", effort="low",
+                instructions="", user_request="", request_label="Plot request", output_schema=schema,
+                observer=None, on_submit=None, require_citations=False, whole_review=True,
+            ), answer)
             invocation._record_native_outcome(success=True)
         receipt, = invocation.receipts
         self.assertEqual(receipt.line_range, ArtifactLineRange(5, 8))
