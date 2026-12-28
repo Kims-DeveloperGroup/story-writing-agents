@@ -2307,7 +2307,6 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertEqual(api.await_count, 3)
 
     async def _exercise_acp_transport(self, target: ArtifactReference) -> None:
-        from contextlib import nullcontext
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
 
@@ -2437,7 +2436,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                      authorization_generation="a" * 64)
             owner = "story_writing_agents.advisory_native_read._antigravity_acp"
             expected = AdvisoryResponseTimeout if fault == "timeout" else AntigravityAcpError
-            with mock.patch(owner + ".prepare_acp_launch", return_value=nullcontext(launch)), mock.patch(
+            @contextmanager
+            def prepare(_executable, *, on_authorization_generation=None):
+                yield launch
+                if on_authorization_generation is not None:
+                    on_authorization_generation(launch.authorization_generation)
+
+            with mock.patch(owner + ".prepare_acp_launch", side_effect=prepare), mock.patch(
                 owner + ".asyncio.create_subprocess_exec", new=mock.AsyncMock(return_value=process),
             ), mock.patch(owner + ".stop_process", new_callable=mock.AsyncMock) as stop:
                 if observing:
