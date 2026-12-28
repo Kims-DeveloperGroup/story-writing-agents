@@ -46,6 +46,7 @@ class AcpPrompt:
     instructions: str
     manifest: list[dict[str, object]]
     witness: AntigravityAcpWitness
+    confirm_reads: Callable[[dict[str, object], tuple[NativeReadReceipt, ...]], None] | None = None
 
 
 class _AcpClient:
@@ -281,6 +282,7 @@ async def run_acp_turn(
     if type(timeout_seconds) not in (float, int) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("invalid AGY advisory deadline")
     deadline = asyncio.timeout(timeout_seconds)
+    stage = "setup"
     try:
         with invocation, prepare_acp_launch(executable) as launch:
             invocation._bind_stream()
@@ -294,7 +296,9 @@ async def run_acp_turn(
                     client = _AcpClient(process, whole_review=whole_review)
                     model, effort = await client.configure(launch.cwd, model, effort)
                     assert client.session_id is not None
+                    stage = "prepare"
                     plan = prepare_prompt(launch.cwd, client.session_id, _PROMPT_ID)
+                    stage = "turn"
                     response = await _submit_turn(
                         client, invocation, plan, model=model, effort=effort, instructions=instructions,
                         user_request=user_request, request_label=request_label, output_schema=output_schema,
@@ -311,6 +315,12 @@ async def run_acp_turn(
             if deadline.expired():
                 raise AdvisoryResponseTimeout(timeout_seconds)
             invocation._record_native_outcome(success=True)
+    except AntigravityAcpError as error:
+        observe_exchange(observer, "outcome", {
+            "status": "failed", "stage": stage, "call_id": invocation.call_id,
+            "provider": "antigravity", "error": {"code": error.code},
+        })
+        raise
     except TimeoutError as error:
         if deadline.expired():
             raise AdvisoryResponseTimeout(timeout_seconds) from error
@@ -379,6 +389,8 @@ async def _submit_turn(
         citation_ids = response.get("cited_read_ids")
         if type(citation_ids) is not list or not citation_ids:
             raise AntigravityAcpError("read_output", "AGY did not provide current source citations")
-    plan.witness.qualify_reads()
+    receipts = plan.witness.qualify_reads()
+    if plan.confirm_reads is not None:
+        plan.confirm_reads(response, receipts)
     observe_exchange(observer, "outcome", {**fields, "status": "completed", "stage": "turn"})
     return response

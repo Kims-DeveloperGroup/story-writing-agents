@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Callable
@@ -11,7 +12,7 @@ from typing import Protocol
 
 from ..writing_artifacts.references import ArtifactReference
 from ..writing_request_progress import mark_request_accepted
-from ._invocation import NativeReadInvocation, NativeReadRequest
+from ._invocation import NativeReadInvocation, NativeReadReceipt, NativeReadRequest
 from ._observation import ExchangeObserver, observe_exchange
 from ._wire import unarmor_frame
 
@@ -55,10 +56,24 @@ class _ApprovedRead:
         return _returned_frame(output, self.armor).decode("utf-8")
 
 
+@dataclass(frozen=True, slots=True)
+class AcpReadCancellation:
+    """An approved argument shape that must be denied without running the tool."""
+
+    path: str
+    first: int
+    last: int
+
+    @property
+    def arguments(self) -> dict[str, object]:
+        return {"Path": self.path, "StartLine": self.first, "EndLine": self.last}
+
+
 @dataclass(slots=True)
 class _ToolExecution:
-    read: AcpRead
+    read: AcpRead | AcpReadCancellation
     authorized: bool = False
+    cancelled: bool = False
     completed: bool = False
 
 
@@ -128,7 +143,7 @@ class AntigravityAcpWitness:
     def __init__(
         self, invocation: NativeReadInvocation, session_id: str, prompt_id: int,
         reads: tuple[_ApprovedRead, ...], observer: ExchangeObserver | None,
-        *, resolve_read: Callable[[object], AcpRead] | None = None,
+        *, resolve_read: Callable[[object], AcpRead | AcpReadCancellation] | None = None,
         max_reply_bytes: int = _MAX_REPLY_BYTES,
         max_reply_chunks: int = _MAX_REPLY_BYTES,
     ) -> None:
@@ -144,6 +159,7 @@ class AntigravityAcpWitness:
         self._tools: dict[str, _ToolExecution] = {}
         self._started_reads: set[str] = set()
         self._completed_reads: set[str] = set()
+        self._recovery_paths: set[str] = set()
         self._reply_id: str | None = None
         self._earlier_messages: set[str] = set()
         self._reply: list[str] = []
@@ -175,7 +191,7 @@ class AntigravityAcpWitness:
                          "available_commands_update", "user_message_chunk"):
             raise AntigravityAcpError("protocol", "AGY sent an unsupported ACP update")
 
-    def _read_for_call(self, call: dict[str, object]) -> AcpRead:
+    def _read_for_call(self, call: dict[str, object]) -> AcpRead | AcpReadCancellation:
         if call.get("name") != _READ_TOOL:
             raise AntigravityAcpError("read_denied", "AGY requested a tool outside the approved read")
         args = call.get("rawInput")
@@ -195,22 +211,37 @@ class AntigravityAcpWitness:
             or update.get("rawOutput") is not None
         ):
             raise AntigravityAcpError("read_denied", "AGY repeated or altered an approved read")
+        self._reset_provisional_reply()
         read = self._read_for_call(update)
-        read_id = read.request.read_id
-        if read_id in self._started_reads:
-            raise AntigravityAcpError("read_denied", "AGY repeated an approved read")
-        self._started_reads.add(read_id)
+        fields: dict[str, object]
+        if isinstance(read, AcpReadCancellation):
+            fields = {"status": "denied", "reason": "read_page_too_large"}
+        else:
+            read_id = read.request.read_id
+            if read_id in self._started_reads:
+                raise AntigravityAcpError("read_denied", "AGY repeated an approved read")
+            self._started_reads.add(read_id)
+            fields = self._invocation._read_observation(read.request)
         self._tools[tool_id] = _ToolExecution(read)
+        observe_exchange(self._observer, "tool_call", {
+            **fields,
+            "name": _READ_TOOL, "execution_id": tool_id, "session_id": self._session_id,
+            "prompt_rpc_id": self._prompt_id,
+        })
+
+    def _reset_provisional_reply(self) -> None:
+        if self._resolve_read is not None and self._reply:
+            try:
+                json.loads("".join(self._reply), parse_int=str, parse_float=str)
+            except (ValueError, RecursionError):
+                pass
+            else:
+                raise AntigravityAcpError("response", "AGY requested another read after a complete Plot response")
         if self._reply_id is not None:
             self._earlier_messages.add(self._reply_id)
         self._reply_id = None
         self._reply.clear()
         self._reply_bytes = 0
-        observe_exchange(self._observer, "tool_call", {
-            **self._invocation._read_observation(read.request),
-            "name": _READ_TOOL, "execution_id": tool_id, "session_id": self._session_id,
-            "prompt_rpc_id": self._prompt_id,
-        })
 
     def permission(self, params: dict[str, object]) -> dict[str, object]:
         call, options = params.get("toolCall"), params.get("options")
@@ -218,7 +249,7 @@ class AntigravityAcpWitness:
             raise AntigravityAcpError("read_denied", "AGY requested malformed read permission")
         tool_id = _identifier(call.get("toolCallId"))
         execution = self._tools.get(tool_id)
-        if execution is None or execution.authorized or execution.completed:
+        if execution is None or execution.authorized or execution.cancelled or execution.completed:
             raise AntigravityAcpError("read_denied", "AGY requested unbound or repeated read permission")
         if call.get("name") != _READ_TOOL or not _matches_arguments(call.get("rawInput"), execution.read.arguments):
             raise AntigravityAcpError("read_denied", "AGY changed an approved read permission")
@@ -231,6 +262,10 @@ class AntigravityAcpWitness:
         ]
         if len(set(option_ids)) != len(option_ids) or len(offered) != 1:
             raise AntigravityAcpError("read_denied", "AGY did not offer one-time read permission")
+        if isinstance(execution.read, AcpReadCancellation):
+            execution.cancelled = True
+            self._recovery_paths.add(execution.read.path)
+            return {"outcome": {"outcome": "cancelled"}}
         execution.authorized = True
         return {"outcome": {"outcome": "selected", "optionId": offered[0]}}
 
@@ -249,17 +284,30 @@ class AntigravityAcpWitness:
         raw_output = update.get("rawOutput")
         if status in (None, "pending", "in_progress") and raw_output is None:
             return
+        read = execution.read
+        if isinstance(read, AcpReadCancellation):
+            if not execution.cancelled or status not in ("failed", "cancelled") or raw_output not in (None, ""):
+                raise AntigravityAcpError("read_output", "AGY returned data or success for a cancelled Plot read")
+            execution.completed = True
+            return
         if status != "completed" or not execution.authorized:
             raise AntigravityAcpError("read_output", "AGY did not complete an authorized source read")
-        read = execution.read
         frame = read.verified_frame(raw_output)
         self._invocation._observe_completion(read.request, tool_id, frame, success=True)
         execution.completed = True
         self._completed_reads.add(read.request.read_id)
+        path = read.arguments["Path"]
+        if type(path) is str:
+            self._recovery_paths.discard(path)
+
+    def _ready_for_reply(self) -> bool:
+        return self._required <= self._completed_reads and not self._recovery_paths and all(
+            execution.completed or execution.cancelled for execution in self._tools.values()
+        )
 
     def _observe_message(self, update: dict[str, object]) -> None:
         message_id = _identifier(update.get("messageId"))
-        if not self._required <= self._completed_reads or self._started_reads != self._completed_reads:
+        if not self._ready_for_reply():
             self._earlier_messages.add(message_id)
             return
         content = update.get("content")
@@ -280,21 +328,26 @@ class AntigravityAcpWitness:
     def complete(self, result: dict[str, object]) -> str:
         if result.get("stopReason") != "end_turn":
             raise AntigravityAcpError("response", "AGY did not finish the ACP prompt normally")
-        if not self._required <= self._completed_reads or self._started_reads != self._completed_reads:
+        if not self._ready_for_reply():
             raise AntigravityAcpError("read_output", "AGY did not finish the required source reads")
         if self._reply_id is None or not self._reply:
             raise AntigravityAcpError("response", "AGY did not answer after completing the source reads")
         return "".join(self._reply)
 
-    def qualify_reads(self) -> None:
+    def qualify_reads(self) -> tuple[NativeReadReceipt, ...]:
+        qualified = []
         for tool_id, execution in self._tools.items():
             read = execution.read
+            if isinstance(read, AcpReadCancellation):
+                continue
             receipt = self._invocation._qualify_acp_same_turn(read.request, tool_id)
             if receipt is None:
                 raise AntigravityAcpError("read_output", "AGY could not match the source evidence")
+            qualified.append(receipt)
             observe_exchange(self._observer, "source_read", {
                 **self._invocation._read_observation(read.request),
                 "evidence": receipt.evidence, "execution_id": tool_id,
                 "session_id": self._session_id, "prompt_rpc_id": self._prompt_id,
                 "message_id": self._reply_id,
             })
+        return tuple(qualified)

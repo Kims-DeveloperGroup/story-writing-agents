@@ -1034,8 +1034,10 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
         from story_writing_agents.writing_artifacts import ArtifactLineRange
 
         content = "다섯\n여섯\n일곱\n여덟\n".encode()
+        unapproved = b"one\ntwo\nthree\nfour\n"
         invocation = NativeReadInvocation.capture_virtual(
-            (NativeVirtualSnapshot("draft/current.md", content, 5, 8),), max_output_utf8_bytes=8192,
+            (NativeVirtualSnapshot("draft/current.md", unapproved + content, 5, 8),),
+            max_output_utf8_bytes=8192,
         )
         with tempfile.TemporaryDirectory() as directory, invocation:
             reads = _PlotReads(invocation, Path(directory))
