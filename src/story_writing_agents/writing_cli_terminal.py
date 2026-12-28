@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Mapping
 from functools import partial
 from pathlib import Path
 from time import sleep
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from .errors import StoryWritingAgentsError, WorkspaceFormatError
 from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX, GitSessionResourceState
@@ -19,6 +19,7 @@ from .interactive_terminal import (
     ExternalViewUnavailableError,
     InteractiveAdvisoryProgress,
     InteractiveChoiceMenu,
+    InteractiveExternalViewer,
     InteractiveInputLifecycle,
     InteractivePromptInput,
     InteractiveSemanticOutput,
@@ -51,7 +52,8 @@ from .writing_commands import (
     SaveDocument,
     WritingArguments,
 )
-from .writing_desktop_auth import DesktopCodexAuth
+from .writing_desktop_auth import DesktopAntigravityAuth, DesktopCodexAuth
+from .writing_editor_canvas import EditorCanvas
 from .writing_lobby_view import (
     LobbySelection, LobbySession, LobbySettings, WritingWaitScreen, confirm_story_quit, run_lobby, run_lobby_settings,
     run_writing_wait,
@@ -70,6 +72,13 @@ _EDITOR_HELP = (
 )
 
 
+class _SecretInputHost(Protocol):
+    def terminal_size(self) -> tuple[int, int]: ...
+    def color_enabled(self) -> bool: ...
+    def present(self, frame: str) -> None: ...
+    def read_event(self) -> str | None: ...
+
+
 class _Terminal:
     def __init__(self, terminal: InteractiveTerminal) -> None:
         self.terminal = terminal
@@ -81,6 +90,43 @@ class _Terminal:
     def ask(self, label: str) -> str | None:
         result = self._prompt.read_prompt(Prompt(label))
         return result.text if result.kind is ControlOutcomeKind.COMMIT else None
+
+    def ask_secret(self, *, theme: MenuTheme) -> str | None:
+        """Read a Google code on the borrowed terminal without painting its bytes."""
+        result = None
+
+        def visit(host: _SecretInputHost) -> None:
+            nonlocal result
+            value = ""
+            while True:
+                columns, rows = host.terminal_size()
+                canvas = EditorCanvas(max(1, columns - 1), max(1, rows), theme, host.color_enabled())
+                canvas.put(1, 2, "Google 인증 코드", ink="accent", bold=True)
+                canvas.put(3, 2, "•" * min(len(value), max(1, columns - 5)))
+                canvas.put(5, 2, "Enter/F9 확인 · Esc 취소", ink="muted")
+                host.present(canvas.render())
+                event = host.read_event()
+                if event == "key\tinterrupt":
+                    raise KeyboardInterrupt
+                if event in (None, "key\teof", "key\tescape", "key\tctrl_q"):
+                    return
+                if event in ("key\tenter", "key\tf9") and value:
+                    result = value
+                    return
+                if event == "key\tbackspace":
+                    value = value[:-1]
+                elif event == "key\tctrl_u":
+                    value = ""
+                elif event.startswith("text\t"):
+                    entered = event.partition("\t")[2]
+                    if len(value) + len(entered) <= 4096 and all("!" <= character <= "~" for character in entered):
+                        value += entered
+
+        try:
+            InteractiveExternalViewer(self.terminal).open(visit, transient_only=True, editor_keys=True)
+        except ExternalViewUnavailableError:
+            return None
+        return result
 
     def choose(
         self, title: str, choices: tuple[Choice, ...], *,
@@ -306,6 +352,7 @@ class _WritingMenu:
         self.last_session_id: str | None = None
         self._recent = recent
         self._admitted = False
+        self._settings_auth_agent: str | None = None
         self._reconcile_settings()
 
     def _record_workspace(self) -> None:
@@ -506,6 +553,7 @@ class _WritingMenu:
             selected = agent
 
     def _show_agent_fields(self, agent: str, label: str) -> None:
+        self._settings_auth_agent = agent
         selected = None
         initial = next(choice for choice in self.settings.agent_choices(self.root) if choice["agent"] == agent)
         if initial["provider"] == "antigravity":
@@ -581,6 +629,37 @@ class _WritingMenu:
                 ), persist=True,
             )
 
+    def _confirmed_advice_provider(self, agent: str) -> str | None:
+        update = self._settings_updates.get(self.root)
+        if update is not None and update.ticket.pending:
+            return None
+        try:
+            if self.session is not None:
+                provider = self.session.advice_provider(agent)
+            else:
+                profile = self.settings.profiles(self.root).get(agent)
+                provider = profile.provider if profile is not None else None
+        except (StoryWritingAgentsError, OSError, RuntimeError, ValueError):
+            return None
+        return provider if provider in ("codex", "antigravity") else None
+
+    def _settings_auth_provider(self) -> str | None:
+        if self._settings_auth_agent is not None:
+            return self._confirmed_advice_provider(self._settings_auth_agent)
+        update = self._settings_updates.get(self.root)
+        if update is not None and update.ticket.pending:
+            return None
+        try:
+            profiles = self.settings.profiles(self.root)
+            providers = {self.session.advice_provider(agent) if self.session is not None else profile.provider
+                         for agent, profile in profiles.items()}
+        except (StoryWritingAgentsError, OSError, RuntimeError, ValueError):
+            return None
+        if len(providers) == 1:
+            provider = next(iter(providers))
+            return provider if provider in ("codex", "antigravity") else None
+        return None
+
     def _show_live_settings(
         self, sessions: tuple[LobbySession, ...], first: int, *, allow_auth: bool = True, allow_agents: bool = True,
     ) -> None:
@@ -604,6 +683,7 @@ class _WritingMenu:
                     "한국어 (ko)" if language.lower() == "ko" else language,
                     not self.ui.terminal.progress_frame_collapsed,
                     self.settings.timeout_seconds,
+                    self._settings_auth_provider(),
                 ),
                 first=first, notice=notice, focus=focus,
             )
@@ -630,9 +710,9 @@ class _WritingMenu:
                             self._replace_advice_settings(self.settings.update_timeout(value), persist=True)
                     case "auth":
                         if allow_auth:
-                            self._show_auth()
+                            self._show_auth(choose_provider=True)
                         else:
-                            notice = "Codex 로그인 확인을 위해 v3 집필 워크스페이스를 여세요."
+                            notice = "제공자 로그인 확인을 위해 v3 집필 워크스페이스를 여세요."
             except (StoryWritingAgentsError, OSError, ValueError) as error:
                 notice = str(error)
             if notice is None and (self._retired_sessions or (
@@ -699,11 +779,10 @@ class _WritingMenu:
         )
         self.ui.choose(title, choices, theme=self._theme)
 
-    def _show_auth(self, view: WritingEditorView | None = None) -> bool:
-        auth = DesktopCodexAuth()
-        sibling = self.root.with_name(f"{self.root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}")
-        auth.bind(self.root, excluded=(sibling,))
-
+    def _show_auth(
+        self, view: WritingEditorView | None = None, *, provider: str | None = None,
+        choose_provider: bool = False,
+    ) -> bool:
         def choose(title: str, choices: tuple[Choice, ...], *, selected: str) -> str | None:
             if view is None:
                 return self.ui.choose(title, choices, theme=self._theme, selected_id=selected)
@@ -713,21 +792,52 @@ class _WritingMenu:
                 shortcuts={"refresh": "F8", "login": "F9"},
             )
 
-        def status(action: str, token: object = None) -> dict[str, object]:
-            result = auth.dispatch(action, token)
-            if view is not None and result["status"] == "checking":
-                view.progress("Codex 로그인 상태", "상태 확인 중…")
-            while result["status"] == "checking":
+        agent = getattr(view, "advice_auth_specialist", None) if view is not None else self._settings_auth_agent
+        if provider is None and (view is not None or choose_provider):
+            if agent is not None:
+                provider = self._confirmed_advice_provider(agent)
+                if provider is None:
+                    notice = "현재 에이전트 설정을 확인한 뒤 다시 시도하세요."
+                    if view is not None:
+                        view.page("제공자 확인", notice)
+                    else:
+                        self._show_lobby_summary("제공자 확인", (notice,))
+                    return False
+            elif choose_provider:
+                provider = self._settings_auth_provider()
+            if provider is None:
+                provider = choose("인증할 제공자", (
+                    Choice("codex", "Codex"), Choice("antigravity", "AGY"), Choice("back", "뒤로"),
+                ), selected="back")
+                if provider in (None, "back"):
+                    return False
+        provider = provider or "codex"
+        if provider not in ("codex", "antigravity"):
+            raise ValueError("인증할 제공자를 선택하세요.")
+        agy = provider == "antigravity"
+        name = "AGY" if agy else "Codex"
+        auth = DesktopAntigravityAuth() if agy else DesktopCodexAuth()
+        sibling = self.root.with_name(f"{self.root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}")
+        auth.bind(self.root, excluded=(sibling,))
+
+        def status(action: str, token: object = None, code: object = None) -> dict[str, object]:
+            result = auth.dispatch(action, token, code) if agy else auth.dispatch(action, token)
+            if view is not None and result["status"] in ("checking", "cancelling"):
+                view.progress(name + " 로그인 상태", "상태 확인 중…")
+            while result["status"] in ("checking", "cancelling"):
                 sleep(.05)
                 result = auth.dispatch("auth")
             if view is not None:
                 label = {
-                    "authenticated": "로그인됨",
-                    "unauthenticated": "로그아웃됨",
-                    "signing_in": "로그인 중",
+                    "authenticated": "로그인됨", "unauthenticated": "로그아웃됨",
+                    "signing_in": "로그인 중", "code_required": "인증 코드 필요",
                     "unavailable": "사용할 수 없음",
                 }.get(str(result["status"]), "알 수 없음")
-                view.set_provider_status(label)
+                setter = getattr(view, "set_advice_provider_status", None)
+                if callable(setter):
+                    setter(provider, label)
+                else:
+                    view.set_provider_status(label)
             return result
 
         show_unavailable = False
@@ -736,19 +846,38 @@ class _WritingMenu:
             while True:
                 match result["status"]:
                     case "authenticated":
-                        options = (Choice("ready", "로그인됨 · Codex 사용 가능", enabled=False),)
+                        options = (Choice("ready", "로그인됨 · " + name + " 사용 가능", enabled=False),)
                         if view is None:
                             options += (Choice("settings", "설정"), Choice("back", "집필로 돌아가기"))
                         else:
                             options += (Choice("refresh", "새로 고침"),)
-                        action = choose("Codex 연결됨", options, selected="back")
+                        action = choose(name + " 연결됨", options, selected="back")
                         if action == "refresh":
                             result = status("auth-refresh")
                             continue
                         return action == "settings"
+                    case "code_required" if agy:
+                        token = result["pending"]
+                        code = (view.prompt("Google 인증 코드", field="인증 코드", submit="확인", secret=True)
+                                if view is not None else self.ui.ask_secret(theme=self._theme))
+                        try:
+                            if code is None:
+                                result = status("auth-cancel", token)
+                            else:
+                                result = status("auth-code", token, code)
+                        except ValueError:
+                            notice = "인증 코드를 확인하거나 현재 로그인 상태를 다시 확인하세요."
+                            if view is not None:
+                                view.page("Google 인증 코드", notice)
+                            else:
+                                self._show_lobby_summary("Google 인증 코드", (notice,))
+                            result = status("auth")
+                        finally:
+                            code = None
+                        continue
                     case "signing_in":
                         action = choose(
-                            "Codex에서 계속",
+                            "Google에서 계속" if agy else "Codex에서 계속",
                             (Choice("wait", "로그인 후 Story로 돌아와 새로 고침하세요.", enabled=False),
                              Choice("cancel", "취소"), Choice("refresh", "상태 새로 고침")),
                             selected="cancel",
@@ -764,8 +893,8 @@ class _WritingMenu:
                 missing = result["status"] == "unavailable"
                 if missing and not show_unavailable:
                     action = choose(
-                        "Codex 사용 불가",
-                        (Choice("details", "질문 또는 검토를 위해 Codex CLI를 설치하세요.", enabled=False),
+                        name + " 사용 불가",
+                        (Choice("details", "질문 또는 검토를 위해 " + name + " CLI를 설치하세요.", enabled=False),
                          Choice("back", "뒤로"), Choice("close", "집필 계속")),
                         selected="back",
                     )
@@ -773,12 +902,14 @@ class _WritingMenu:
                         return False
                     show_unavailable = True
                 signed_out = result["status"] == "unauthenticated"
-                label = "로그인 필요" if signed_out else "상태를 확인하지 못했습니다."
+                label = ("로그인 필요" if signed_out else "로그인이 취소되었습니다." if result["status"] == "cancelled"
+                         else "로그인을 완료하지 못했습니다." if result["status"] == "failed"
+                         else "상태를 확인하지 못했습니다.")
                 choices = (Choice("status", label, enabled=False),)
-                if signed_out:
-                    choices += (Choice("login", "Codex 로그인"),)
+                if signed_out or agy and not missing:
+                    choices += (Choice("login", "Google 로그인" if agy else "Codex 로그인"),)
                 action = choose(
-                    "Codex 로그인 상태",
+                    name + " 로그인 상태",
                     (*choices, Choice("refresh", "상태 새로 고침"), Choice("close", "닫기")),
                     selected="close",
                 )
@@ -846,6 +977,7 @@ class _WritingMenu:
         except (StoryWritingAgentsError, OSError, ValueError) as error:
             raise ValueError(f"최근 워크스페이스 사용 불가. 재시도하거나 열어 주세요. {error}") from error
         self.root, self.settings = target, settings
+        self._settings_auth_agent = None
         if update is not None and confirmed is not None:
             update.ticket.settle()
             self._settings_updates.pop(target, None)

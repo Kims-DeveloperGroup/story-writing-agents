@@ -3460,8 +3460,12 @@ class CliTests(unittest.TestCase):
                     other_bindings = {agent: value for agent, value in lobby._session._commands._service._bindings.items()
                                       if agent != PLOT_ARCHITECT}
                     self.assertEqual(other_roles[LEAD_ORCHESTRATOR]["provider"], "codex")
+                    self.assertEqual(request(lobby, "advice-provider", agent=PLOT_ARCHITECT), {"provider": "codex"})
                     check_plot(lobby, codex_identity, "codex", "saved-C", "xhigh")
                     choose_plot(lobby, "provider", "antigravity")
+                    self.assertEqual(request(lobby, "advice-provider", agent=PLOT_ARCHITECT),
+                                     {"provider": "antigravity"})
+                    self.assertEqual(request(lobby, "advice-provider", agent=LEAD_ORCHESTRATOR), {"provider": "codex"})
                     unqualified = await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root))
                     self.assertIsNone(unqualified.effort_model)
                     choose_plot(lobby, "model", plot_model.identity)
@@ -4814,6 +4818,7 @@ class CliTests(unittest.TestCase):
             recent_file = root.parent / "desktop-config" / "story-writing-agents" / "recent-workspaces.json"
             recent_before = recent_file.read_bytes()
             self.assertEqual(request("auth")["status"], "indeterminate")
+            self._assert_graphical_provider_auth(request, exchange, frame)
             self.assertEqual(request("advice-settings")["timeoutSeconds"], 60)
             self.assertEqual(exchange(frame("workspace-timeout", "timeout", value="137"))[0]["state"]["timeoutSeconds"], 137)
             attached, = exchange(frame("attach", "open-session", name="proof"))
@@ -4919,11 +4924,71 @@ class CliTests(unittest.TestCase):
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
             self._assert_writing_advice_catalog(root, worktree)
 
+    def _assert_graphical_provider_auth(self, request, exchange, frame):
+        from time import monotonic, sleep
+        from story_writing_agents import writing_desktop_auth
+        from story_writing_agents.writing_codex_path import LocalPathIdentity
+
+        provider = {"provider": "antigravity"}
+        identity = LocalPathIdentity.capture(Path(sys.executable).resolve(), directory=False)
+        calls = []
+
+        class GoogleLogin:
+            async def browser_login(self, executable, *, open_browser, request_code):
+                calls.append(executable)
+                open_browser("https://accounts.google.com/")
+                calls.append(await request_code())
+
+        def until_status(expected):
+            deadline = monotonic() + 5
+            while (result := request("provider-auth", **provider))["status"] != expected:
+                if monotonic() >= deadline:
+                    self.fail(f"Expected {expected}: {result}")
+                sleep(0.01)
+            return result
+
+        with (
+            mock.patch.object(writing_desktop_auth, "_find_antigravity", return_value=identity),
+            mock.patch.object(writing_desktop_auth, "resolve_advisory_provider", return_value=GoogleLogin()),
+            mock.patch.object(writing_desktop_auth, "open_login_browser") as browser,
+            mock.patch.object(writing_desktop_auth, "_antigravity_status",
+                              side_effect=[("unauthenticated", None), ("authenticated", "fixture-generation")]) as status,
+            mock.patch.object(writing_desktop_auth, "_antigravity_generation", return_value="fixture-generation") as generation,
+        ):
+            request("provider-auth-refresh", **provider)
+            self.assertIsNone(until_status("unauthenticated")["pending"])
+            browser.assert_not_called()
+            request("provider-auth-start", **provider)
+            attempt = until_status("code_required")["pending"]
+            rejected, = exchange(frame("wrong-token", "provider-auth-code",
+                                       **provider, token="expired", code="fixture-code"))
+            self.assertEqual(set(rejected), {"id", "ok", "error"})
+            self.assertFalse(rejected["ok"])
+            self.assertNotIn("fixture-code", rejected["error"])
+            request("provider-auth-cancel", **provider, token=attempt)
+            cancelled = until_status("cancelled")
+            self.assertEqual((cancelled["pending"], cancelled["attempt"]), (None, attempt))
+            self.assertEqual(calls, [identity.path])
+            request("provider-auth-start", **provider)
+            next_attempt = until_status("code_required")["pending"]
+            self.assertNotEqual(next_attempt, attempt)
+            request("provider-auth-code", **provider, token=next_attempt, code="fixture-code")
+            connected = until_status("authenticated")
+            self.assertEqual((connected["pending"], connected["attempt"]), (None, next_attempt))
+            self.assertEqual(calls, [identity.path, identity.path, "fixture-code"])
+            self.assertEqual((browser.call_count, status.await_count), (2, 2))
+            generation.return_value = "changed-generation"
+            self.assertEqual(request("provider-auth", **provider)["status"], "indeterminate")
+            self.assertEqual(status.await_count, 2)
+            self.assertEqual(request("provider-auth", provider="codex")["status"], "indeterminate")
+
     def _assert_graphical_session_history(self, session, request, exchange, frame, history, conversation, path, digest):
         from asyncio import CancelledError
+        from story_writing_agents.advisory_native_read import NativeReadReceipt
         from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents import writing_history
+        from story_writing_agents.writing_artifacts import ArtifactLineRange
         from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
 
         prior = {"purpose": "specialist_answer", "question": "Earlier question", "mode": None, "sources": []}
@@ -4956,6 +5021,8 @@ class CliTests(unittest.TestCase):
         deep_array = "[" * 100 + ",".join(["0"] * 1000) + "]" * 100
         selected = {"path": path, "sha256": digest, "line_range": [1, 1], "selected_sha256": "e" * 64,
                     "execution_id": "fixture-execution", "read_id": "fixture-read"}
+        receipt = NativeReadReceipt("fixture-call", "fixture-read", path, ArtifactLineRange(1, 1), False,
+                                    digest, "e" * 64, 5, "fixture-execution")
         lost = True
         retired_observer = None
         retired_progress = None
@@ -5015,7 +5082,7 @@ class CliTests(unittest.TestCase):
                 observer("host_snapshot", {"path": path, "sha256": digest, "line_range": [1, 1]})
                 observer("tool_return", {**selected, "status": "returned", "output": "Observed source"})
                 observer("tool_return", {**selected, "read_id": "other-read", "status": "returned", "output": "Undelivered"})
-                observer("source_delivery", selected)
+                observer("source_delivery", {**selected, "response_id": "fixture-delivery"})
                 observer("raw_response", {"text": raw})
                 if arguments.question == "Retry this":
                     observer("agent_message_delta", {"item_id": "answer", "text": fragments[0], "partial": True})
@@ -5049,6 +5116,8 @@ class CliTests(unittest.TestCase):
                     observer("recording_error", {"stage": "copy", "kind": "tool_result"})
             if arguments.question == "Interrupt":
                 raise CancelledError
+            if arguments.question == "Retry this":
+                return AdviceMessage(PLOT_ARCHITECT, AdvicePurpose.SPECIALIST_ANSWER, raw, (receipt,), (receipt,))
             return AdviceMessage(PLOT_ARCHITECT, AdvicePurpose.SPECIALIST_ANSWER, raw)
 
         def ask(question, *, observed=False, **fields):
@@ -5122,9 +5191,23 @@ class CliTests(unittest.TestCase):
             metadata = {"model": "fallback-model", "effort": "미확인", "elapsed": "8.4초"}
             self.assertEqual(retried["advice"]["response_metadata"], metadata)
             self.assertEqual(retried["recorded_advice"]["response_metadata"], metadata)
-            restored = request("editor-conversation-read", conversation_id=conversation)["turns"]
-            retry_turn, = [turn for turn in restored if turn["request_id"] == retried["recorded_advice"]["request_id"]]
+            receipt_scope = {"request_id": retried["recorded_advice"]["request_id"],
+                             "conversation_id": conversation, "agent_id": PLOT_ARCHITECT}
+            with mock.patch.object(session, "read_history", wraps=session.read_history) as read_history:
+                restored = request("editor-conversation-read", conversation_id=conversation)["turns"]
+                read_history.assert_not_called()
+                rejected, = exchange(frame("other-role-evidence", "editor-advice-evidence",
+                                            **(receipt_scope | {"agent_id": "other-role"})))
+                self.assertFalse(rejected["ok"])
+                read_history.assert_not_called()
+                evidence = request("editor-advice-evidence", **receipt_scope)
+                read_history.assert_called_once()
+            retry_turn, = [turn for turn in restored if turn["request_id"] == receipt_scope["request_id"]]
             self.assertEqual((retry_turn["response_text"], retry_turn["response_metadata"]), (raw, metadata))
+            source = {"path": path, "line_range": {"start": 1, "end": 1}, "source_sha256": digest}
+            self.assertEqual(retry_turn["cited_sources"], [source])
+            self.assertEqual(evidence, {"read_sources": [source | {"evidence": "model_delivery"}],
+                                        "cited_sources": [source | {"evidence": "model_delivery"}]})
             entry, = history(conversation_id=conversation, limit=1)["entries"]
             self.assertEqual(entry["retry_of_request_id"], pending["request_id"])
             remembered = request("editor-history-read", record_id=entry["record_id"])
@@ -5133,8 +5216,12 @@ class CliTests(unittest.TestCase):
             self.assertIn(pending["request_id"], {item["request_id"] for item in remembered["related_entries"]})
             self.assertEqual([item["label"] for item in remembered["reference_evidence"]], [
                 "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 확인 · 전달 확인",
-                "도구 반환 확인 · 전달 미확인", "자료 전달 확인",
+                "도구 반환 확인 · 전달 미확인", "자료 전달 확인", "인용한 자료",
             ])
+            self.assertEqual([item["evidence"] for item in remembered["reference_evidence"]], [
+                "unverified", "unverified", "model_delivery", "unverified", "model_delivery", "model_delivery",
+            ])
+            self._assert_history_read_evidence_scope(session.read_history(entry["record_id"]), selected)
             from story_writing_agents.writing_history_terminal import HistoryBrowser
             history_view = mock.Mock()
             history_view.choose.return_value = None
@@ -5287,6 +5374,35 @@ class CliTests(unittest.TestCase):
         finally:
             scope.chmod(0o700)
         return remembered
+
+    def _assert_history_read_evidence_scope(self, detail, selected):
+        from story_writing_agents.writing_history import HistoryEvent
+        from story_writing_agents.writing_history_presentation import advisory_read_evidence, detail_payload, recorded_read_identity
+
+        entry = detail.entry
+        identity = recorded_read_identity(selected)
+
+        def evidence(record, *, request_id=entry.request_id, conversation_id=entry.conversation_id):
+            return advisory_read_evidence(lambda _: record, entry.record_id, request_id, entry.agent_id,
+                                          conversation_id=conversation_id)
+
+        self.assertEqual(evidence(detail), {identity: "model_delivery"})
+        self.assertEqual(evidence(detail, request_id="different-request"), {})
+        self.assertEqual(evidence(detail, conversation_id="different-conversation"), {})
+        self.assertEqual(evidence(replace(detail, entry=replace(entry, recording_complete=False))), {})
+        failed = replace(detail, entry=replace(entry, status="failed"))
+        self.assertEqual(evidence(failed), {})
+        self.assertIn("model_delivery", [row["evidence"] for row in detail_payload(failed)["reference_evidence"]])
+        agy = replace(detail, entry=replace(entry, provider="antigravity"))
+        self.assertEqual(evidence(agy), {})
+        marker = {"evidence": "acp_same_turn", "prompt_rpc_id": 7, "session_id": "fixture-session",
+                  "message_id": "fixture-message"}
+        witness = HistoryEvent("source_read", {**selected, **marker}, 1)
+        self.assertEqual(evidence(replace(agy, events=(witness,))), {identity: "acp_same_turn"})
+        missing_message = replace(witness, content={**witness.content, "message_id": None})
+        self.assertEqual(evidence(replace(agy, events=(missing_message,))), {})
+        wrong_range = replace(witness, content={**witness.content, "line_range": [2, 2]})
+        self.assertNotIn(identity, evidence(replace(agy, events=(wrong_range,))))
 
     def _assert_history_response_projection(self, session, request, record_id, payload, prompt, schema, completed, fragments,
                                             partial_fragments):

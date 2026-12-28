@@ -54,7 +54,10 @@ from .writing_editor_advice_panel import AdviceTranscript, request_active
 from .writing_response_metadata import ResponseMetadata
 from .writing_outline_terminal import OutlineTerminalSession
 from .writing_outline import OutlineError, OutlineHelp
-from .writing_history_presentation import outline_dialogue_turn, warning_text
+from .writing_history_presentation import (
+    SOURCE_EVIDENCE_LABELS, ReadIdentity, SourceEvidence, advisory_read_evidence, outline_dialogue_turn,
+    receipt_read_identity, recorded_read_identity, warning_text,
+)
 from .writing_ui_text import command_message, role_label, status_label, warning_heading, warning_label
 from .writing_history_terminal import HistoryBrowser, HistoryQuery
 
@@ -284,6 +287,17 @@ class _EditHistory:
             self.text = buffer.text
 
 
+@dataclass(frozen=True, slots=True)
+class _AdviceReadEvidence:
+    """Keep each displayed source associated with its exact read, even for duplicate ranges."""
+
+    record_id: object
+    request_id: str | None
+    agent_id: str
+    sources: dict[int, ReadIdentity]
+    conversation_id: str | None = None
+
+
 class WritingEditor:
     """Retain one editor and its unsaved drafts across borrowed terminal views."""
 
@@ -307,7 +321,7 @@ class WritingEditor:
         self._active_conversation_id: str | None = None
         self._conversation_id: str | None = None
         self._advice_history: deque[tuple[str, Advice]] = deque(maxlen=64)
-        self._response_metadata: deque[tuple[Advice, ResponseMetadata]] = deque(maxlen=64)
+        self._response_metadata: deque[tuple[Advice, ResponseMetadata, _AdviceReadEvidence | None]] = deque(maxlen=64)
         self._initial: OpenDocument | None = initial
         self._new_manuscripts: set[str] = set()
         self._dirty_paths: set[str] = set()
@@ -428,6 +442,7 @@ class WritingEditor:
         navigate: Callable[[str], bool | MenuTheme] | None = None,
         workspace_name: str = "", session_name: str = "",
         advice_auth: Callable[[WritingEditorView], bool] | None = None,
+        advice_provider: Callable[[str], str | None] | None = None,
         retained: WritingWaitScreen | None = None,
     ) -> None:
         """Borrow the current terminal and continue the same editor session."""
@@ -439,6 +454,8 @@ class WritingEditor:
                     terminal, theme, can_commit=commit is not None, navigation=navigate is not None,
                     workspace=workspace_name, session=session_name, retained=retained,
                 )
+                if advice_provider is not None:
+                    view.set_advice_provider_resolver(advice_provider)
                 self._open_themed(view, commit, navigate, advice_auth)
         finally:
             self._remember_draft()
@@ -504,9 +521,11 @@ class WritingEditor:
             try:
                 if action is EditorAction.AUTH:
                     if advice_auth is not None:
+                        view.set_advice_auth_specialist(self._state.specialist)
                         advice_auth(view)
                 else:
                     self._perform(view, action)
+                    view.set_advice_auth_specialist(self._state.specialist)
                 return self._state.advice
             finally:
                 rail_advice = self._state.advice
@@ -533,6 +552,7 @@ class WritingEditor:
 
         while True:
             rail_advice = self._state.advice
+            view.set_advice_auth_specialist(self._state.specialist)
             action = view.edit(
                 run_canvas, state=self._state, focused=self._focused, editing_source=self._editing_source,
                 advice_open=self._advice_open, run_advice=run_advice, reference_summary=reference_summary,
@@ -1054,7 +1074,11 @@ class WritingEditor:
             if selected is None:
                 continue
             source = sources[int(selected)]
-            detail = f"{source.label}\n저장본 · {source.revision or '사용할 수 없음'}"
+            state = self._source_evidence_for(advice, source)
+            detail = (
+                f"{source.label}\n저장본 · {source.revision or '사용할 수 없음'}"
+                f"\n근거 · {SOURCE_EVIDENCE_LABELS[state]}"
+            )
             open_file = view.page(title, detail, confirm=None if read_only else "파일 열기")
             if not read_only and open_file:
                 mode = next((item for item in AuthoringTarget if item.value == source.path), AuthoringTarget.MANUSCRIPT)
@@ -1162,11 +1186,14 @@ class WritingEditor:
             if selected is None:
                 break
             turn = turns[int(selected)]
-            reads, cited = self._recorded_sources(turn)
-            label = "검토 · 같은 ACP 턴에서 확인" if _recorded_acp_evidence(turn) else "에이전트 응답"
+            reads, cited, sources = self._recorded_sources(turn)
             advice = self._api.Advice(str(turn.advice.get("text", "")), dict(_SPECIALIST_LABELS)[conversation.agent_id],
-                                      tuple(reads), tuple(cited), label)
-            self._retain_execution(advice, turn.response_metadata)
+                                      tuple(reads), tuple(cited), "에이전트 응답")
+            proof = _AdviceReadEvidence(
+                turn.advice.get("history_record_id"), turn.request_id, conversation.agent_id, sources,
+                conversation.conversation_id,
+            )
+            self._retain_execution(advice, turn.response_metadata, proof)
             if self._read_advice(view, advice):
                 return True
         return False
@@ -1362,9 +1389,7 @@ class WritingEditor:
                             f"  |  {_review_range(old.line_range)}"
                         )
             lines.append(str(turn.advice.get("text", "")))
-            reads, citations = self._recorded_sources(turn)
-            if _recorded_acp_evidence(turn):
-                lines.append("같은 ACP 턴에서 확인")
+            reads, citations, _ = self._recorded_sources(turn)
             lines.extend(_advice_evidence_lines(reads, citations))
             entries.extend(("\n".join(lines), turn.response_metadata or ResponseMetadata(), ""))
         if pending is not None:
@@ -1377,9 +1402,10 @@ class WritingEditor:
 
     def _recorded_sources(
         self, turn: AdvisoryHistoryTurn
-    ) -> tuple[list[SourceScope], list[SourceScope]]:
+    ) -> tuple[list[SourceScope], list[SourceScope], dict[int, ReadIdentity]]:
         reads: list[SourceScope] = []
         citations: list[SourceScope] = []
+        identities: dict[int, ReadIdentity] = {}
         sources = turn.advice.get("read_sources", [])
         if not isinstance(sources, list):
             raise ValueError("에이전트 기록의 출처 정보가 유효하지 않습니다.")
@@ -1396,7 +1422,10 @@ class WritingEditor:
             reads.append(source)
             if item.get("cited") is True:
                 citations.append(source)
-        return reads, citations
+            key = recorded_read_identity(item)
+            if key is not None:
+                identities[id(source)] = key
+        return reads, citations, identities
 
     def _notice(self, message: str) -> None:
         self._state.status = self._api.ReplyStatus.NEEDS_INPUT
@@ -1627,12 +1656,27 @@ class WritingEditor:
             return self._missing_projection()
         return self._api.EditorReply(status, message, advice=advice)
 
-    def _retain_execution(self, advice: Advice, metadata: ResponseMetadata | None) -> Advice:
-        self._response_metadata.append((advice, metadata or ResponseMetadata()))
+    def _retain_execution(
+        self, advice: Advice, metadata: ResponseMetadata | None, proof: _AdviceReadEvidence | None = None,
+    ) -> Advice:
+        self._response_metadata.append((advice, metadata or ResponseMetadata(), proof))
         return advice
 
     def _execution_for(self, advice: Advice | None) -> ResponseMetadata | None:
-        return next((value for answer, value in reversed(self._response_metadata) if answer is advice), None)
+        return next((value for answer, value, _ in reversed(self._response_metadata) if answer is advice), None)
+
+    def _source_evidence_for(self, advice: Advice, source: SourceScope) -> SourceEvidence:
+        proof = next((proof for answer, _, proof in reversed(self._response_metadata) if answer is advice), None)
+        if proof is None or not isinstance(self._commands, HistoryQuery):
+            return "unverified"
+        identity = proof.sources.get(id(source))
+        if identity is None:
+            return "unverified"
+        evidence = advisory_read_evidence(
+            self._commands.read_history, proof.record_id, proof.request_id, proof.agent_id,
+            conversation_id=proof.conversation_id,
+        )
+        return evidence.get(identity, "unverified")
 
     def _display_advice(
         self, arguments: _EditorCommand, outcome: AdvisoryCommandOutcome, message: str | None
@@ -1663,10 +1707,12 @@ class WritingEditor:
         if status is CommandStatus.COMPLETED and advice is None and recorded is not None:
             text = recorded.advice.get("text")
             if isinstance(text, str) and recorded.request.get("purpose") == expected.value and outcome.result.message == text:
-                reads, cited = self._recorded_sources(recorded)
-                label = "검토 · 같은 ACP 턴에서 확인" if _recorded_acp_evidence(recorded) else "에이전트 응답"
-                answer = self._api.Advice(text, specialist, tuple(reads), tuple(cited), label)
-                return self._retain_execution(answer, recorded.response_metadata)
+                reads, cited, sources = self._recorded_sources(recorded)
+                answer = self._api.Advice(text, specialist, tuple(reads), tuple(cited), "에이전트 응답")
+                proof = _AdviceReadEvidence(
+                    recorded.advice.get("history_record_id"), recorded.request_id, arguments.agent_id, sources,
+                )
+                return self._retain_execution(answer, recorded.response_metadata, proof)
         if (
             status is not CommandStatus.COMPLETED or not isinstance(advice, AdviceMessage)
             or advice.purpose is not expected or advice.agent_id != arguments.agent_id
@@ -1674,18 +1720,17 @@ class WritingEditor:
         ):
             return None
         kind = "검토" if expected is AdvicePurpose.SPECIALIST_REVIEW else "에이전트"
-        if any(receipt.evidence == "acp_same_turn" for receipt in advice.read_sources):
-            kind += " · 같은 ACP 턴에서 확인"
         if advice.previous_revision:
             kind += " · 이전 저장본"
-        answer = self._api.Advice(
-            advice.response_text,
-            specialist,
-            tuple(self._receipt_scope(receipt) for receipt in advice.read_sources),
-            tuple(self._receipt_scope(receipt) for receipt in advice.cited_sources),
-            kind,
-        )
-        return self._retain_execution(answer, outcome.response_metadata)
+        reads = tuple(self._receipt_scope(receipt) for receipt in advice.read_sources)
+        cited = tuple(self._receipt_scope(receipt) for receipt in advice.cited_sources)
+        answer = self._api.Advice(advice.response_text, specialist, reads, cited, kind)
+        sources = {
+            id(source): receipt_read_identity(receipt)
+            for source, receipt in zip((*reads, *cited), (*advice.read_sources, *advice.cited_sources), strict=True)
+        }
+        proof = _AdviceReadEvidence(outcome.history_record_id, outcome.result.request_id, advice.agent_id, sources)
+        return self._retain_execution(answer, outcome.response_metadata, proof)
 
     def _receipt_scope(self, receipt: NativeReadReceipt) -> SourceScope:
         lines = receipt.line_range
@@ -1770,13 +1815,6 @@ def _warning_text(warning: WritingWarning) -> str:
     if warning.related_path:
         parts.append(warning.related_path)
     return " · ".join(parts)
-
-
-def _recorded_acp_evidence(turn: AdvisoryHistoryTurn) -> bool:
-    sources = turn.advice.get("read_sources")
-    return isinstance(sources, list) and any(
-        isinstance(item, dict) and item.get("evidence") == "acp_same_turn" for item in sources
-    )
 
 
 def _advice_text(advice: Advice) -> str:

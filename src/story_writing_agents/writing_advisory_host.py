@@ -573,7 +573,9 @@ class WritingAdvisoryHost:
                         self._connection.close()
                         return AdvisoryCommandOutcome(result)
                     try:
-                        record = claim.finish(payload, _advisory_response(advice))
+                        record = claim.finish(payload, _advisory_response(
+                            advice, history_record_id=recording.record_id if recording is not None else None,
+                        ))
                     except (AdvisoryHistoryError, OSError):
                         self._connection.close()
                         result = CommandResult(
@@ -635,8 +637,9 @@ def _advisory_request(
     }
 
 
-def _advisory_response(advice: AdviceMessage) -> dict[str, object]:
+def _advisory_response(advice: AdviceMessage, *, history_record_id: str | None = None) -> dict[str, object]:
     return {
+        **({"history_record_id": history_record_id} if history_record_id is not None else {}),
         "text": advice.response_text,
         "source_scope": advice.source_scope,
         "source_permissions": [
@@ -647,7 +650,8 @@ def _advisory_response(advice: AdviceMessage) -> dict[str, object]:
         "read_sources": [
             {
                 "path": read.path, "line_range": _line_span(read.line_range), "sha256": read.source_sha256,
-                "cited": read in advice.cited_sources,
+                "read_id": read.read_id, "execution_id": read.execution_id,
+                "selected_sha256": read.selected_sha256, "cited": read in advice.cited_sources,
                 **({"evidence": "acp_same_turn"} if read.evidence == "acp_same_turn" else {}),
             }
             for read in advice.read_sources

@@ -344,7 +344,7 @@ class GitExternalOperationInspectionTests(DisposableGitTestCase):
 
         modules, edges = module_graph(_SOURCE_ROOT)
         self.assertEqual(len(modules), 560)
-        self.assertEqual(len(edges), 3511)
+        self.assertEqual(len(edges), 3516)
         git_contracts = "story_writing_agents.git.contracts"
         git_adapter = "story_writing_agents.git.adapter"
         self.assertEqual(

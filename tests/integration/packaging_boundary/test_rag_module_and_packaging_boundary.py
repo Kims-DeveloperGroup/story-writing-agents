@@ -449,7 +449,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
         self.assertEqual(len(modules), 560)
-        self.assertEqual(len(edges), 3511)
+        self.assertEqual(len(edges), 3516)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2647,15 +2647,15 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 (),
                 ('advisory_native_read._antigravity_acp', 'advisory_native_read.antigravity', 'advisory_native_read.codex',
                  'advisory_provider_selection', 'writing_advice', 'writing_advice_catalog', 'writing_advisory_continuation',
-                 'writing_outline._help', 'writing_outline.transport', 'writing_session'),
+                 'writing_desktop_auth', 'writing_outline._help', 'writing_outline.transport', 'writing_session'),
             ),
             'advisory_native_read.antigravity_capabilities': (
                 ('advisory_native_read._antigravity_acp', 'advisory_native_read._antigravity_acp_credentials'),
-                ('writing_advice_catalog',),
+                ('writing_advice_catalog', 'writing_desktop_auth'),
             ),
             'advisory_provider_selection': (
                 ('advisory_native_read.antigravity', 'advisory_native_read.codex', 'advisory_provider'),
-                ('writing_advice', 'writing_advisory_continuation', 'writing_outline.transport', 'writing_session'),
+                ('writing_advice', 'writing_advisory_continuation', 'writing_desktop_auth', 'writing_outline.transport', 'writing_session'),
             ),
             'advisory_native_read.antigravity': (
                 ('advisory_native_read._antigravity_acp', 'advisory_native_read._antigravity_acp_plot',

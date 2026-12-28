@@ -819,9 +819,18 @@ class WritingSession:
 
         editor.open(
             terminal, theme=theme, commit=open_commit, navigate=navigate_editor if navigate else None,
-            workspace_name=self.root.name, session_name=self.session_id, advice_auth=advice_auth, retained=retained,
+            workspace_name=self.root.name, session_name=self.session_id, advice_auth=advice_auth,
+            advice_provider=self.advice_provider, retained=retained,
         )
         return editor
+
+    def advice_provider(self, agent: str) -> str | None:
+        """Read the currently confirmed role provider without querying a transport."""
+        with self._advice_guard:
+            if self._closed or self._settings_recheck_required():
+                return None
+            profile = self._profiles.get(agent)
+            return None if profile is None else profile.provider
 
     def commit(
         self, terminal: InteractiveTerminal, *, theme: MenuTheme | None = None,

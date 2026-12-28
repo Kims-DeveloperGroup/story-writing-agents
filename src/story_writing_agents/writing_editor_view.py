@@ -413,7 +413,8 @@ class _EditorChrome:
         on_advice_visibility: Callable[[bool], None] | None = None,
         authorize_suspended_close: Callable[[], bool] | None = None,
         dirty_paths: frozenset[str] = frozenset(), reference_summary: Callable[[], str] | None = None,
-        provider_status: Callable[[], str] | None = None, documents_visited: bool = False,
+        provider_status: Callable[[], str] | None = None,
+        provider_info: Callable[[str | None], tuple[str, str]] | None = None, documents_visited: bool = False,
         history_warning: Callable[[], str] | None = None,
         requests: Callable[[], tuple[AdviceRequestSnapshot, ...]] | None = None,
         outline_status: Callable[[], tuple[str, int, bool, str | None, str] | None] | None = None,
@@ -449,6 +450,7 @@ class _EditorChrome:
         self._dirty_paths = dirty_paths
         self._references = reference_summary or (lambda: "선택한 참고 자료 없음")
         self._provider_status = provider_status or (lambda: "미확인")
+        self._provider_info = provider_info or (lambda _: ("Codex", self._provider_status()))
         self._history_warning = history_warning or (lambda: "")
         self._requests = requests or (lambda: ())
         self._outline_status = outline_status or (lambda: None)
@@ -721,11 +723,12 @@ class _EditorChrome:
                     scroll=self._request_scroll, reduced_motion=self._reduced_motion, focus=self._control,
                 )
             else:
+                provider_name, provider_status = self._provider_info(self._state.specialist)
                 panel = inline if inline is not None else ready_advice(
                     bounds, specialist=specialist,
                     can_review=self._can_review, reference_summary=self._references(), latest=self._advice.text if self._advice else None,
                     latest_specialist=self._advice.specialist if self._advice else None,
-                    provider="Codex", provider_status=self._provider_status(), focus=self._control, hover=self._hover,
+                    provider=provider_name, provider_status=provider_status, focus=self._control, hover=self._hover,
                     pressed=self._pressed[0] if self._pressed else None, history_warning=self._history_warning(),
                 )
             paint_advice_panel(canvas, panel)
@@ -1023,7 +1026,10 @@ class _EditorChrome:
         self._advice = advice
 
     def advice_context(self) -> tuple[str, str]:
-        return self._provider_status(), self._advice.text if self._advice else ""
+        return self._provider_info(self._state.specialist)[1], self._advice.text if self._advice else ""
+
+    def advice_provider(self) -> str:
+        return self._provider_info(self._state.specialist)[0]
 
     @staticmethod
     def _compact_advice_bounds(size: tuple[int, int]) -> AdviceBounds:
@@ -1522,11 +1528,46 @@ class WritingEditorView:
         self._session = session
         self._inline: InlineAdvice | None = None
         self._provider_status = "미확인"
+        self._provider_statuses: dict[str, str] = {}
+        self._advice_provider_resolver: Callable[[str], str | None] | None = None
+        self._advice_auth_specialist: str | None = None
         self._documents_visited = False
         self._advice_placement = _AdvicePlacement()
 
     def set_provider_status(self, label: str) -> None:
         self._provider_status = clean(label)
+
+    def set_advice_provider_status(self, provider: str, label: str) -> None:
+        if provider in ("codex", "antigravity"):
+            self._provider_statuses[provider] = clean(label)
+
+    def set_advice_provider_resolver(self, resolver: Callable[[str], str | None] | None) -> None:
+        self._advice_provider_resolver = resolver
+
+    def advice_provider_for(self, agent: str | None) -> str | None:
+        if agent is None or self._advice_provider_resolver is None:
+            return None
+        try:
+            provider = self._advice_provider_resolver(agent)
+        except (OSError, RuntimeError, ValueError):
+            return None
+        return provider if provider in ("codex", "antigravity") else None
+
+    def _advice_provider_info(self, agent: str | None) -> tuple[str, str]:
+        if self._advice_provider_resolver is None:
+            return "Codex", self._provider_status
+        provider = self.advice_provider_for(agent)
+        if provider is None:
+            return "미확인", "미확인"
+        return ("Codex" if provider == "codex" else "AGY", self._provider_statuses.get(provider, "미확인"))
+
+    @property
+    def advice_auth_specialist(self) -> str | None:
+        """Identify the specialist whose existing authentication action is open."""
+        return self._advice_auth_specialist
+
+    def set_advice_auth_specialist(self, agent: str | None) -> None:
+        self._advice_auth_specialist = agent
 
     def set_theme(self, theme: MenuTheme) -> None:
         self._theme = theme
@@ -1635,6 +1676,7 @@ class WritingEditorView:
                     reference_summary or (lambda: "선택한 참고 자료 없음"),
                     specialist=lambda: next((item.label for item in state.specialists if item.value == state.specialist), ""),
                     confirm_scope=action is EditorAction.REVIEW, more_context=chrome.advice_context,
+                    more_provider=chrome.advice_provider,
                 )
                 previous, self._inline = self._inline, inline
                 previous_chrome, self._inline_chrome = self._inline_chrome, chrome
@@ -1665,6 +1707,7 @@ class WritingEditorView:
                 run_advice=run_inline if run_advice is not None else None, on_advice_visibility=on_advice_visibility,
                 authorize_suspended_close=authorize_suspended_close,
                 dirty_paths=dirty_paths, reference_summary=reference_summary, provider_status=lambda: self._provider_status,
+                provider_info=self._advice_provider_info,
                 documents_visited=self._documents_visited, history_warning=history_warning,
                 requests=requests, outline_status=outline_status,
             )
@@ -1791,10 +1834,13 @@ class WritingEditorView:
 
     def prompt(
         self, label: str, *, default: str | None = None, field: str | None = None,
-        submit: str = "계속", references: bool = False,
+        submit: str = "계속", references: bool = False, secret: bool = False,
     ) -> str | None:
         if self._inline is not None:
-            return self._inline.prompt(label, default=default, field=field, submit=submit, references=references)
+            return self._inline.prompt(label, default=default, field=field, submit=submit, references=references,
+                                       **({"secret": True} if secret else {}))
+        if secret:
+            return None
         outcome = self._prompt.read_prompt(Prompt(label, default=default))
         return outcome.text if outcome.kind is ControlOutcomeKind.COMMIT else None
 
