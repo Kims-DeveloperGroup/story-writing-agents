@@ -717,6 +717,7 @@ def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
             (175355, 176263), (175833, 176263),
             (175584, 176894), (176263, 176894),
             (175599, 176909), (176894, 176909),
+            (175629, 176939), (176909, 176939),
             (174613, 175090),
             (174613, 175156), (175090, 175156),
             (174613, 175221), (175156, 175221),
@@ -740,7 +741,9 @@ def check_monotonic(current: dict[str, Any], base: dict[str, Any]) -> None:
             (175355, 175550), (175499, 175550),
             (175355, 175551), (175499, 175551), (175550, 175551),
             (175355, 175584), (175551, 175584),
+            (175584, 175614),
             (175584, 175599),
+            (175599, 175629), (175614, 175629),
             )
             and base["schema_version"] == current["schema_version"] == 1
             and tuple(base[name] for name in time_fields) == tuple(current[name] for name in time_fields) == (18000, 3600)
