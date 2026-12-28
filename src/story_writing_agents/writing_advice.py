@@ -15,8 +15,9 @@ from .advisory_native_read import (
     NativeReadRevisionMismatch,
     NativeReadSourceProof,
     NativeReadSourceReader,
-    run_codex_native_advice,
 )
+from .advisory_provider import AdvisoryProvider
+from .advisory_provider_selection import resolve_advisory_provider
 from .agents import (
     AGENT_SPECS,
     CHARACTER_CUSTODIAN,
@@ -179,10 +180,9 @@ class WritingAdviceService:
             type(warning) is not WritingWarning for warning in warnings
         ):
             raise ValueError("advice requires exact writing warnings")
+        binding, provider = self._binding(LEAD_ORCHESTRATOR)
         return await self._run(
-            LEAD_ORCHESTRATOR,
-            self._binding(LEAD_ORCHESTRATOR),
-            AdvicePurpose.WORKFLOW_ADVICE,
+            LEAD_ORCHESTRATOR, binding, provider, AdvicePurpose.WORKFLOW_ADVICE,
             {"warnings": [_warning_metadata(warning) for warning in warnings]},
             _LEAD_INSTRUCTIONS, observer=observer,
         )
@@ -209,30 +209,32 @@ class WritingAdviceService:
             raise TypeError("advice requires an explicit specialist request")
 
         agent_id = arguments.agent_id
-        binding = self._binding(agent_id)
+        binding, provider = self._binding(agent_id)
         required, approved = _select_sources(arguments)
         request["required_sources"] = [_reference_metadata(reference) for reference in required]
         role = AGENT_SPECS[agent_id].display_name
         return await self._run(
-            agent_id, binding, purpose, request,
+            agent_id, binding, provider, purpose, request,
             f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_SPECIALIST_INSTRUCTIONS}",
             approved=approved, required=required, expected_sha256=expected, turn=turn, observer=observer,
         )
 
-    def _binding(self, agent_id: str) -> AdviceProviderBinding:
+    def _binding(self, agent_id: str) -> tuple[AdviceProviderBinding, AdvisoryProvider]:
         binding = self._bindings.get(agent_id)
         if type(binding) is not AdviceProviderBinding:
             raise AdviceUnavailable("No writing advice provider is configured.")
-        if binding.provider != "codex":
+        provider = resolve_advisory_provider(binding.provider)
+        if provider is None or provider.provider_id != binding.provider:
             raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.", provider=binding.provider)
         if binding.executable is None:
-            raise AdviceUnavailable("The configured Codex executable is unavailable.")
-        return binding
+            raise AdviceUnavailable(f"The configured {provider.display_name} executable is unavailable.")
+        return binding, provider
 
     async def _run(
         self,
         agent_id: str,
         binding: AdviceProviderBinding,
+        provider: AdvisoryProvider,
         purpose: AdvicePurpose,
         request: dict[str, object],
         instructions: str,
@@ -264,7 +266,7 @@ class WritingAdviceService:
         request = {"purpose": purpose.value, **request}
         try:
             if turn is None:
-                result = await run_codex_native_advice(
+                result = await provider.run_once(
                     invocation, executable=binding.executable, model=binding.model,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
@@ -279,6 +281,7 @@ class WritingAdviceService:
                 )
                 result, source_scope = await turn.connection.run(
                     invocation, executable=binding.executable, model=binding.model,
+                    provider=provider,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     output_schema=schema, request=request, history=turn.history,
                     previous_review=turn.previous_review, on_submit=turn.on_submit, effort=binding.effort,
@@ -287,16 +290,16 @@ class WritingAdviceService:
         except (AdvisoryResponseTimeout, AdviceStale, AdvisoryHistoryError):
             raise
         except (OSError, RuntimeError, ValueError):
-            raise AdviceFailure("Codex writing advice could not be completed.") from None
+            raise AdviceFailure(f"{provider.display_name} writing advice could not be completed.") from None
 
         response = result.response
         if diagnose_value(response, schema):
-            raise AdviceFailure("Codex returned invalid writing advice.")
+            raise AdviceFailure(f"{provider.display_name} returned invalid writing advice.")
         response_text = response["response_text"]
         try:
             response_text.encode("utf-8")
         except UnicodeEncodeError:
-            raise AdviceFailure("Codex returned invalid Unicode writing advice.") from None
+            raise AdviceFailure(f"{provider.display_name} returned invalid Unicode writing advice.") from None
         reads = _verified_reads(invocation, required, result.receipts)
         try:
             citation_ids = dict.fromkeys(response.get("cited_read_ids", ()))

@@ -41,26 +41,11 @@ Accepted [planning snapshot](https://github.com/Kims-DeveloperGroup/story-writin
 
 ## Workspace-local agent settings persistence (#1362)
 
-- **FR-5** Confirmed per-agent provider, model and reasoning-level selections
-  and the workspace-wide response timeout survive Story restarts. Sessions
-  within the same workspace and both Story interfaces share these choices.
-  Each other workspace retains independent choices. Preferences are private
-  local data outside manuscript changes and commits. Explicit launch overrides
-  remain launch-local.
-- **FR-6** Missing or invalid stored values use the applicable defaults for
-  affected choices while independent valid values remain available. A default
-  selection clears the relevant override. Invalid input, cancelled editing and
-  failed persistence preserve the previous confirmed settings and show feedback.
-  Timeout editing remains independent of the model catalog.
-- **FR-7** New Advice and Plot requests, including continuations and sessions
-  opened after a preference change, use the current restored values. In-flight
-  requests retain their admission-time values.
+- **FR-5** Each workspace remembers the active provider for each agent and the last confirmed model and model-qualified reasoning selection for each provider separately. Restore them whenever that provider becomes active, including after switching away, opening another session, changing Story interfaces or restarting Story. Preserve prior v3 Codex choices. Keep the workspace-wide timeout independent. Other workspaces keep their own private choices outside manuscript changes and commits. Explicit launch overrides remain launch-local. Preserve a legacy v3 selection when its original provider ownership, value types, character safety and model-to-effort association are valid. Do not infer that an earlier catalog approved the selection.
+- **FR-6** Use the applicable defaults for missing or malformed data only where affected. Never execute a value that fails stored-data validation. A previously confirmed choice remains stored and visible when discovery is pending, unavailable, or reports that the choice is no longer supported. Distinguish unknown availability from known unavailability. A hidden entry, incomplete listing, first page alone or insufficient catalog access does not establish that a saved choice is unsupported. With unknown availability, only use the exact saved choice when existing safety checks allow it. If execution is unavailable, explain how to correct or recheck it. Never silently substitute another provider, model, effort or default. Once support returns, the next request can use the same choice without re-entry or automatic resubmission. An explicit default clears the corresponding override. An explicit model change retains only a compatible effort. Invalid input, cancellation and failed persistence preserve the prior confirmed choices and show feedback. Timeout editing remains independent of catalog availability. An absent historical approval record or a missing catalog entry alone does not make a safe legacy value malformed. Preserve it across switches, saves and restarts. Apply the same availability and execution checks as for other restored values.
+- **FR-7** New Advice and Plot requests, including continuations and requests from sessions opened after a change, use the current restored selections and timeout. Each launch-only model applies only to agents using that provider, with individual confirmed model selections retaining priority. In-flight requests retain their original admission-time values.
 
-Acceptance: set Codex, a catalog model, its supported reasoning level and 300
-seconds, then reopen the same workspace in the other interface and a different
-session. New requests use the restored selections. Open a second workspace to
-verify isolation. Check invalid, cancelled, cleared and failed saves, catalog
-unavailability and an in-flight request.
+Acceptance follows [Writing provider parity](writing-provider-parity.md) FR-01–04 and AC-001–042, AC-267–276 and AC-290–293. Confirm a Codex model and effort, an AGY model and supported effort or default, and a 300-second timeout. Switch in both directions, reopen in the other interface and another session, and compare another workspace. Exercise temporary catalog failure, incomplete results, hidden entries, insufficient permissions, discontinued model and effort independently, restored availability, explicit correction and clearing, legacy and malformed data, canceled and failed saves, mixed launch options and an in-flight request. Verify previous choices remain available for the appropriate provider and that no unavailable choice is silently replaced.
 
 Accepted [#1362 snapshot](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1362#issuecomment-7882068288).
 

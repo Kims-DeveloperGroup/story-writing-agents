@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 _ARMOR_PREFIX = b"STORY-READ-V1 "
 
@@ -20,6 +21,31 @@ def _invalid_constant(value: str) -> object:
     raise ValueError("invalid JSON number in native read evidence")
 
 
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("invalid JSON number in native read evidence")
+    return result
+
+
+def _validate_unicode(value: object) -> None:
+    # JSON strings may contain escaped surrogates even when the line's UTF-8
+    # bytes were valid. Check keys and values after every observable decoding.
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if type(item) is str:
+            try:
+                item.encode("utf-8", errors="strict")
+            except UnicodeError:
+                raise ValueError("invalid Unicode in native read evidence") from None
+        elif type(item) is dict:
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif type(item) is list:
+            pending.extend(item)
+
+
 def decode_evidence_line(line: bytes, maximum_bytes: int) -> dict[str, object]:
     if type(line) is not bytes or not line.endswith(b"\n") or len(line) > maximum_bytes:
         raise ValueError("invalid native read evidence line")
@@ -28,11 +54,13 @@ def decode_evidence_line(line: bytes, maximum_bytes: int) -> dict[str, object]:
             line.decode("utf-8", errors="strict"),
             object_pairs_hook=_unique_object,
             parse_constant=_invalid_constant,
+            parse_float=_finite_float,
         )
     except RecursionError as error:
         raise ValueError("nested native read evidence") from error
     if type(event) is not dict:
         raise ValueError("expected a native read evidence object")
+    _validate_unicode(event)
     return event
 
 

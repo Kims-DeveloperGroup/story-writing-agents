@@ -1,0 +1,82 @@
+"""Provider-neutral native advice calls and retained connection contracts.
+
+Implementations own their native processes and may publish only read receipts
+qualified by the supplied invocation. Callers retain source and result policy.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Protocol
+
+from .advisory_native_read import NativeReadInvocation, NativeReadReceipt
+
+
+AdvisoryObserver = Callable[[str, dict[str, object]], None]
+
+
+class AdvisoryProviderResult(Protocol):
+    """The provider's response and this invocation's authenticated receipts."""
+
+    @property
+    def response(self) -> dict[str, object]: ...
+
+    @property
+    def receipts(self) -> tuple[NativeReadReceipt, ...]: ...
+
+
+class AdvisoryProviderThread(Protocol):
+    """A provider-owned connection bound to its creating thread and loop."""
+
+    @property
+    def is_open(self) -> bool: ...
+
+    async def run(
+        self,
+        invocation: NativeReadInvocation,
+        *,
+        executable: Path,
+        user_request: str,
+        instructions: str,
+        output_schema: Mapping[str, object],
+        model: str | None,
+        timeout_seconds: float,
+        on_submit: Callable[[], None] | None = None,
+        effort: str | None = None,
+        observer: AdvisoryObserver | None = None,
+        whole_review: bool = False,
+    ) -> AdvisoryProviderResult: ...
+
+    def abort(self) -> None: ...
+
+    async def aclose(self) -> None: ...
+
+
+class AdvisoryProvider(Protocol):
+    """One provider's stateless factory and native invocation boundary.
+
+    ``provider_id`` is stable across compatible uses of the implementation and
+    distinct between providers. It is part of each retained connection scope.
+    """
+
+    provider_id: str
+    display_name: str
+
+    async def run_once(
+        self,
+        invocation: NativeReadInvocation,
+        *,
+        executable: Path,
+        user_request: str,
+        instructions: str,
+        output_schema: Mapping[str, object],
+        model: str | None,
+        timeout_seconds: float,
+        on_submit: Callable[[], None] | None = None,
+        effort: str | None = None,
+        observer: AdvisoryObserver | None = None,
+        whole_review: bool = False,
+    ) -> AdvisoryProviderResult: ...
+
+    def open_thread(self, *, virtual_sources_only: bool = False) -> AdvisoryProviderThread: ...
