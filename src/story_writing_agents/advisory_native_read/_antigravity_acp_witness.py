@@ -144,6 +144,7 @@ class AntigravityAcpWitness:
         self, invocation: NativeReadInvocation, session_id: str, prompt_id: int,
         reads: tuple[_ApprovedRead, ...], observer: ExchangeObserver | None,
         *, resolve_read: Callable[[object], AcpRead | AcpReadCancellation] | None = None,
+        on_read_failure: Callable[[AcpRead], None] | None = None,
         max_reply_bytes: int = _MAX_REPLY_BYTES,
         max_reply_chunks: int = _MAX_REPLY_BYTES,
     ) -> None:
@@ -154,6 +155,7 @@ class AntigravityAcpWitness:
         self._required = {read.request.read_id for read in reads if read.required}
         self._observer = observer
         self._resolve_read = resolve_read
+        self._on_read_failure = on_read_failure
         self._max_reply_bytes = max_reply_bytes
         self._max_reply_chunks = max_reply_chunks
         self._tools: dict[str, _ToolExecution] = {}
@@ -303,6 +305,8 @@ class AntigravityAcpWitness:
         ):
             execution.completed = True
             self._failed_plot_reads[read.request.read_id] = frozenset(self._completed_reads)
+            if self._on_read_failure is not None:
+                self._on_read_failure(read)
             observe_exchange(self._observer, "tool_result", {
                 **self._invocation._read_observation(read.request),
                 "status": "failed", "reason": "native_read_failed", "execution_id": tool_id,

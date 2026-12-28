@@ -1058,7 +1058,7 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
             observed = []
             witness = AntigravityAcpWitness(
                 invocation, "current-session", 17, (), lambda kind, data: observed.append((kind, data)),
-                resolve_read=reads.resolve,
+                resolve_read=reads.resolve, on_read_failure=reads.allow_failed_read_retry,
             )
             oversized = {"toolCallId": "over-limit", "name": "read_file",
                          "rawInput": {**arguments, "EndLine": 6}}
@@ -1091,6 +1091,14 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
             witness.permission({"toolCall": failed, "options": options})
             witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-failed",
                                     "status": "failed"})
+            retry = {**failed, "toolCallId": "read-retry"}
+            witness.consume_update({"sessionUpdate": "tool_call", **retry})
+            witness.permission({"toolCall": retry, "options": options})
+            retry_read = witness._tools["read-retry"].read
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-retry",
+                                    "status": "completed", "rawOutput": retry_read.output})
+            with self.assertRaisesRegex(AntigravityAcpError, "repeated a Plot range"):
+                witness.consume_update({"sessionUpdate": "tool_call", **retry, "toolCallId": "repeat-retry"})
             late = {"toolCallId": "read-late", "name": "read_file",
                     "rawInput": {**arguments, "StartLine": 5, "EndLine": 5}}
             witness.consume_update({"sessionUpdate": "tool_call", **late})
@@ -1118,12 +1126,14 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
                 observer=None, on_submit=None, require_citations=False, whole_review=True,
             ), answer)
             invocation._record_native_outcome(success=True)
-        receipt, = invocation.receipts
+        receipt, retried_receipt = invocation.receipts
         self.assertEqual(receipt.line_range, ArtifactLineRange(5, 8))
         self.assertEqual(receipt.read_id, execution.request.read_id)
         self.assertEqual(receipt.selected_utf8_bytes, len(content))
         self.assertEqual(receipt.selected_sha256, hashlib.sha256(content).hexdigest())
         self.assertEqual(receipt.evidence, "acp_same_turn")
+        self.assertEqual(retried_receipt.line_range, ArtifactLineRange(10, 10))
+        self.assertEqual(retried_receipt.read_id, retry_read.request.read_id)
 
 
 if __name__ == "__main__":
