@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Never
 
@@ -82,8 +82,10 @@ class AntigravityAcpAdvisoryProvider:
         except OSError:
             raise AdvisoryProviderUnavailable("Antigravity could not establish its local review boundary.") from None
 
-    async def browser_login(self, executable: Path) -> None:
-        await run_antigravity_browser_login(executable)
+    async def browser_login(
+        self, executable: Path, *, open_browser: Callable[[str], None], request_code: Callable[[], Awaitable[str]],
+    ) -> None:
+        await run_antigravity_browser_login(executable, open_browser=open_browser, request_code=request_code)
 
     def open_thread(self, *, virtual_sources_only: bool = False) -> Never:
         raise AdvisoryProviderUnavailable("Antigravity uses a fresh session for every supported operation.")

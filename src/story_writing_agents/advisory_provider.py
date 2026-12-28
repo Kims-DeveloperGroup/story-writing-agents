@@ -6,7 +6,7 @@ qualified by the supplied invocation. Callers retain source and result policy.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -109,4 +109,6 @@ class AdvisoryProvider(Protocol):
 class BrowserAuthenticationProvider(Protocol):
     """Optional browser sign-in separate from any admitted model turn."""
 
-    async def browser_login(self, executable: Path) -> None: ...
+    async def browser_login(
+        self, executable: Path, *, open_browser: Callable[[str], None], request_code: Callable[[], Awaitable[str]],
+    ) -> None: ...

@@ -6,7 +6,9 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from subprocess import DEVNULL, TimeoutExpired, run
 from threading import Lock
+from urllib.parse import urlsplit
 
 _current: ContextVar[RequestAuthentication | None] = ContextVar("request_authentication", default=None)
 
@@ -19,6 +21,7 @@ class RequestAuthentication:
         self._provider: str | None = None
         self._status: str | None = None
         self._decision: asyncio.Future[None] | None = None
+        self._code: asyncio.Future[str] | None = None
 
     @contextmanager
     def observe(self) -> Iterator[None]:
@@ -51,6 +54,28 @@ class RequestAuthentication:
                 return False
             self._status = "signing_in"
             decision.get_loop().call_soon_threadsafe(_confirm, decision)
+            return True
+
+    async def wait_for_code(self) -> str:
+        with self._guard:
+            if self._status != "signing_in" or self._code is not None:
+                raise RuntimeError("The authorization request cannot accept a login code.")
+            decision = asyncio.get_running_loop().create_future()
+            self._code = decision
+            self._status = "code_required"
+        try:
+            return await decision
+        finally:
+            with self._guard:
+                self._code = None
+
+    def provide_code(self, code: str) -> bool:
+        with self._guard:
+            decision = self._code
+            if self._status != "code_required" or decision is None:
+                return False
+            self._status = "signing_in"
+            decision.get_loop().call_soon_threadsafe(_complete_code, decision, code)
             return True
 
     async def request(self, provider: str, start: Callable[[], Awaitable[None]]) -> bool:
@@ -87,3 +112,30 @@ async def request_browser_authentication(
     """Run sign-in only under a client that can collect an explicit author action."""
     request = _current.get()
     return False if request is None else await request.request(provider, start)
+
+
+def _complete_code(decision: asyncio.Future[str], code: str) -> None:
+    if not decision.done():
+        decision.set_result(code)
+
+
+async def request_browser_code() -> str:
+    request = _current.get()
+    if request is None:
+        raise RuntimeError("The current client cannot accept a Google login code.")
+    return await request.wait_for_code()
+
+
+def open_login_browser(url: str) -> None:
+    """Open the provider-validated OAuth page outside the model process."""
+    target = urlsplit(url)
+    if target.scheme != "https" or not target.hostname or target.username or target.password:
+        raise ValueError("Invalid provider login URL.")
+    try:
+        result = run(
+            ("/usr/bin/open", url), stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, timeout=10, check=False,
+        )
+    except TimeoutExpired:
+        raise OSError("Could not open the provider sign-in page.") from None
+    if result.returncode:
+        raise OSError("Could not open the provider sign-in page.")
