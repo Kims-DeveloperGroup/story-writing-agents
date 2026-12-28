@@ -350,7 +350,7 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings, g
   }
 
   function renderAgySignIn(status) {
-    const refresh = ["상태 새로고침", () => readAgyStatus("provider-auth-refresh"), "", "F8"];
+    const refresh = (style = "") => ["상태 새로고침", () => readAgyStatus("provider-auth-refresh"), style, "F8"];
     const dismiss = ["닫기", closeSignIn, "", "Escape"];
     const signInButton = ["Google 로그인", () => readAgyStatus("provider-auth-start"), "primary", "F9"];
     const heading = "AGY 로그인 상태";
@@ -393,14 +393,14 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings, g
     }
     if (status.status === "signing_in" && status.pending) {
       show({ view: "auth-agy", heading: "Google에서 계속", intro: "브라우저에서 Google 인증을 완료하고 Story로 돌아오세요.",
-        contents: [details("로그인 확인 중", "이 창에서 취소할 수 있습니다.", "warning")],
-        buttons: [cancelButton, refresh], cancel });
+        contents: [details("로그인 확인 중", "이 창에서 취소할 수 있습니다.", "neutral")],
+        buttons: [cancelButton, refresh("primary")], cancel });
       return;
     }
     if (status.status === "authenticated") {
       show({ view: "auth-agy", heading, intro: "Google 로그인 성공",
         contents: [details("로그인됨", "이제 선택한 공급자를 사용할 수 있습니다.", "success")],
-        buttons: [dismiss, refresh], cancel: closeSignIn });
+        buttons: [dismiss, refresh("primary")], cancel: closeSignIn });
       return;
     }
     const cancelled = status.status === "cancelled";
@@ -414,7 +414,7 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings, g
     }
     const checking = status.status === "checking";
     const unavailable = status.status === "unavailable";
-    const buttons = checking ? [dismiss] : [dismiss, refresh];
+    const buttons = checking ? [dismiss] : [dismiss, refresh()];
     if (!checking && !unavailable) buttons.push(signInButton);
     show({ view: "auth-agy", heading,
       intro: checking ? "AGY 인증을 확인하는 중입니다." : (status.lines || []).join(" "),

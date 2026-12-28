@@ -81,6 +81,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     ["model_delivery", "모델 입력 확인"],
   ]);
   const evidenceLabel = evidence => evidenceLabels.get(evidence) || "미확인";
+  const evidenceStyle = evidence => evidenceLabels.has(evidence) ? "advice-evidence-confirmed" : "";
   const requests = new Map();
   const decidingIds = new Set();
   const inProgress = item => ["sending", "waiting", "awaiting_decision"].includes(item.state);
@@ -114,9 +115,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     return labels[id] || fallback;
   }
 
-  function detail(label, value) {
+  function detail(label, value, valueStyle) {
     const group = node("div", undefined, "advice-detail");
-    group.append(node("span", label), node("strong", value));
+    group.append(node("span", label), node("strong", value, valueStyle));
     return group;
   }
 
@@ -1210,7 +1211,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       for (const reference of data.reference_evidence) {
         items.push(eyebrow(reference.label), detail("경로", reference.path),
           detail("범위", reference.range_label),
-          detail("저장 버전", reference.sha256 || "사용 불가"), detail("근거", evidenceLabel(reference.evidence)));
+          detail("저장 버전", reference.sha256 || "사용 불가"),
+          detail("근거", evidenceLabel(reference.evidence), evidenceStyle(reference.evidence)));
       }
       if (!items.length) items.push(note("확인된 참고 자료 상세가 없습니다."));
       readIssues(items, data.read_issues);
@@ -1284,7 +1286,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function receiptView(receipt) {
     const revision = "저장 버전 " + shortRevision(receipt.source_sha256);
-    return detail(nameOf(receipt.path), [rangeLabel(receipt.line_range), revision, evidenceLabel(receipt.evidence)].join(" · "));
+    const group = detail(nameOf(receipt.path), rangeLabel(receipt.line_range) + " · " + revision);
+    group.append(node("strong", evidenceLabel(receipt.evidence), evidenceStyle(receipt.evidence)));
+    return group;
   }
 
   function openAnswer(item, back, historyOnly = false) {
@@ -1309,7 +1313,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const items = [];
       if (chosen) {
         items.push(detail("문서", nameOf(chosen.path)), detail("저장 버전", shortRevision(chosen.source_sha256)),
-          detail("선택한 범위", rangeLabel(chosen.line_range)), detail("근거", evidenceLabel(chosen.evidence)));
+          detail("선택한 범위", rangeLabel(chosen.line_range)),
+          detail("근거", evidenceLabel(chosen.evidence), evidenceStyle(chosen.evidence)));
       } else items.push(note("원본 기록이 없습니다."));
       if (receipts.length > 1) items.push(...receipts.map(receipt => option(
         nameOf(receipt.path) + " · " + rangeLabel(receipt.line_range),
