@@ -565,6 +565,7 @@ def _recorded_advice(turn: AdvisoryHistoryTurn) -> dict[str, object]:
             "path": _text(item.get("path")),
             "line_range": _recorded_range(item.get("line_range")),
             "source_sha256": _text(item.get("sha256")),
+            **({"evidence": "acp_same_turn"} if item.get("evidence") == "acp_same_turn" else {}),
         }
         read_sources.append(receipt)
         if item.get("cited") is True:
@@ -633,6 +634,7 @@ def _source(receipt: NativeReadReceipt) -> dict[str, object]:
         "source_sha256": receipt.source_sha256,
         "selected_sha256": receipt.selected_sha256,
         "selected_utf8_bytes": receipt.selected_utf8_bytes,
+        **({"evidence": "acp_same_turn"} if receipt.evidence == "acp_same_turn" else {}),
     }
 
 

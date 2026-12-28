@@ -503,6 +503,8 @@ def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str
         return "도구 반환 · 거부됨"
     if event.kind == "host_snapshot" and event.content.get("kind") == "virtual_outline":
         return "개요 스냅샷 준비"
+    if event.kind == "source_read" and event.content.get("evidence") == "acp_same_turn":
+        return "같은 ACP 턴에서 확인"
     if event.kind in ("tool_return", "source_read"):
         confirmed = _delivery_key(event) in delivered
         state = "전달 확인" if confirmed else "전달 미확인"

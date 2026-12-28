@@ -1,4 +1,4 @@
-"""Resolve the Codex executable outside Story workspace directories."""
+"""Resolve installed provider executables outside Story workspace directories."""
 
 from __future__ import annotations
 
@@ -41,9 +41,8 @@ def _directory_key(path: Path) -> tuple[int, int]:
     return status.st_dev, status.st_ino
 
 
-def find_codex_executable(excluded: tuple[Path, ...]) -> LocalPathIdentity | None:
-    """Find an installed Codex outside the supplied workspace directories."""
-    # A checkout may contain a launcher named codex. Compare its physical
+def _find_provider_executable(name: str, excluded: tuple[Path, ...]) -> LocalPathIdentity | None:
+    # A checkout may contain a launcher with the same name. Compare its physical
     # ancestors too, since APFS may accept a different spelling of a path.
     excluded_ids = set()
     for path in excluded:
@@ -64,7 +63,7 @@ def find_codex_executable(excluded: tuple[Path, ...]) -> LocalPathIdentity | Non
         try:
             if in_workspace(directory.resolve(strict=True)):
                 continue
-            candidate = shutil.which("codex", path=entry)
+            candidate = shutil.which(name, path=entry)
             if candidate is not None:
                 executable = LocalPathIdentity.capture(Path(candidate), directory=False)
                 if not in_workspace(executable.path):
@@ -74,14 +73,28 @@ def find_codex_executable(excluded: tuple[Path, ...]) -> LocalPathIdentity | Non
     return None
 
 
-def find_story_codex(root: Path) -> LocalPathIdentity | None:
-    """Exclude a Story workspace and its sibling session worktrees."""
+def find_codex_executable(excluded: tuple[Path, ...]) -> LocalPathIdentity | None:
+    """Find an installed Codex outside the supplied workspace directories."""
+    return _find_provider_executable("codex", excluded)
+
+
+def _story_workspace_paths(root: Path) -> tuple[Path, ...]:
     if not root.name:  # Filesystem roots have no sibling path.
-        return find_codex_executable(())
+        return ()
     parent = root.parent
     if parent.name.endswith(GIT_SESSION_WORKTREE_SIBLING_SUFFIX):
         workspace_name = parent.name.removesuffix(GIT_SESSION_WORKTREE_SIBLING_SUFFIX)
         if workspace_name:
-            return find_codex_executable((parent.with_name(workspace_name), parent))
+            return (parent.with_name(workspace_name), parent)
     sibling = root.with_name(f"{root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}")
-    return find_codex_executable((root, sibling))
+    return (root, sibling)
+
+
+def find_story_codex(root: Path) -> LocalPathIdentity | None:
+    """Find Codex outside a Story workspace and its sibling worktrees."""
+    return find_codex_executable(_story_workspace_paths(root))
+
+
+def find_story_antigravity(root: Path) -> LocalPathIdentity | None:
+    """Find Antigravity outside a Story workspace and its sibling worktrees."""
+    return _find_provider_executable("agy", _story_workspace_paths(root))

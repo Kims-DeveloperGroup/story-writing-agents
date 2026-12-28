@@ -1,6 +1,9 @@
 """Native advisory read contracts and host evidence. Launch requires a verified boundary."""
 
 from ._antigravity import AntigravityNativeReadStream
+from ._antigravity_acp import (
+    AntigravityAcpAdviceResult, AntigravityAcpError, run_antigravity_acp_advice,
+)
 from ._codex import CodexNativeReadStream
 from ._codex_app_server import (
     CodexNativeAdviceResult, CodexNativeAdviceThread, CodexNativeReviewSchemaError, run_codex_native_advice,
@@ -16,6 +19,8 @@ from ._snapshot import (
 )
 
 __all__ = [
+    "AntigravityAcpAdviceResult",
+    "AntigravityAcpError",
     "AntigravityNativeReadStream",
     "CodexNativeAdviceResult",
     "CodexNativeAdviceThread",
@@ -30,5 +35,6 @@ __all__ = [
     "NativeReadSourceReader",
     "NativeVirtualSnapshot",
     "MAX_VIRTUAL_SOURCE_COUNT",
+    "run_antigravity_acp_advice",
     "run_codex_native_advice",
 ]

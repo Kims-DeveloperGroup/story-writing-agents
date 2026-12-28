@@ -10,11 +10,13 @@ from enum import StrEnum
 from pathlib import Path
 
 from .advisory_native_read import (
+    AntigravityAcpError,
     NativeReadInvocation,
     NativeReadReceipt,
     NativeReadRevisionMismatch,
     NativeReadSourceProof,
     NativeReadSourceReader,
+    run_antigravity_acp_advice,
     run_codex_native_advice,
 )
 from .agents import (
@@ -106,6 +108,10 @@ class AdviceFailure(RuntimeError):
 
 class AdviceSourceFailure(AdviceFailure):
     """A source was unavailable or read evidence did not satisfy the request."""
+
+    def __init__(self, message: str, *, denied: bool = False) -> None:
+        super().__init__(message)
+        self.denied = denied
 
 
 class AdviceStale(AdviceFailure):
@@ -210,6 +216,15 @@ class WritingAdviceService:
 
         agent_id = arguments.agent_id
         binding = self._binding(agent_id)
+        if binding.provider == "antigravity" and (
+            type(arguments) is not ReviewDocument
+            or arguments.target.line_range is None
+            or (turn is not None and (turn.history or turn.previous_review is not None))
+        ):
+            raise AdviceUnavailable(
+                "Antigravity can review a selected saved line range in its first turn.",
+                provider=binding.provider,
+            )
         required, approved = _select_sources(arguments)
         request["required_sources"] = [_reference_metadata(reference) for reference in required]
         role = AGENT_SPECS[agent_id].display_name
@@ -223,9 +238,11 @@ class WritingAdviceService:
         binding = self._bindings.get(agent_id)
         if type(binding) is not AdviceProviderBinding:
             raise AdviceUnavailable("No writing advice provider is configured.")
-        if binding.provider != "codex":
+        if binding.provider not in ("codex", "antigravity"):
             raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.", provider=binding.provider)
         if binding.executable is None:
+            if binding.provider == "antigravity":
+                raise AdviceUnavailable("The installed Antigravity CLI was not found.", provider=binding.provider)
             raise AdviceUnavailable("The configured Codex executable is unavailable.")
         return binding
 
@@ -244,6 +261,14 @@ class WritingAdviceService:
         observer: Callable[[str, dict[str, object]], None] | None = None,
     ) -> AdviceMessage:
         assert binding.executable is not None
+        acp = binding.provider == "antigravity"
+        if acp and purpose is not AdvicePurpose.SPECIALIST_REVIEW:
+            raise AdviceUnavailable(
+                "Antigravity can review a selected saved line range in its first turn.",
+                provider=binding.provider,
+            )
+        expected_evidence = "acp_same_turn" if acp else "model_delivery"
+        provider = "Antigravity" if acp else "Codex"
         try:
             invocation = NativeReadInvocation.capture(
                 self._repository, approved,
@@ -263,7 +288,16 @@ class WritingAdviceService:
         source_scope = None
         request = {"purpose": purpose.value, **request}
         try:
-            if turn is None:
+            if acp:
+                result = await run_antigravity_acp_advice(
+                    invocation, executable=binding.executable, model=binding.model, effort=binding.effort,
+                    timeout_seconds=binding.timeout_seconds, instructions=instructions,
+                    user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
+                    output_schema=schema, required_sources=required,
+                    **({"on_submit": turn.on_submit} if turn is not None else {}),
+                    **({"observer": observer} if observer is not None else {}),
+                )
+            elif turn is None:
                 result = await run_codex_native_advice(
                     invocation, executable=binding.executable, model=binding.model,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
@@ -286,23 +320,47 @@ class WritingAdviceService:
                 )
         except (AdvisoryResponseTimeout, AdviceStale, AdvisoryHistoryError):
             raise
-        except (OSError, RuntimeError, ValueError):
-            raise AdviceFailure("Codex writing advice could not be completed.") from None
+        except AntigravityAcpError as error:
+            if error.code == "authentication":
+                raise AdviceUnavailable(
+                    "Antigravity must be signed in locally before reviewing.", provider=binding.provider,
+                ) from None
+            if error.code == "configuration":
+                raise AdviceUnavailable(
+                    "Antigravity could not confirm the selected model and reasoning level.", provider=binding.provider,
+                ) from None
+            if error.code in ("read_scope", "read_denied", "read_output"):
+                raise AdviceSourceFailure(
+                    "Antigravity could not confirm the required source reads.", denied=error.code == "read_denied",
+                ) from None
+            raise AdviceFailure(f"{provider} writing advice could not be completed.") from None
+        except OSError:
+            if acp:
+                raise AdviceUnavailable(
+                    "Antigravity could not establish its local review boundary.", provider=binding.provider,
+                ) from None
+            raise AdviceFailure(f"{provider} writing advice could not be completed.") from None
+        except (RuntimeError, ValueError):
+            raise AdviceFailure(f"{provider} writing advice could not be completed.") from None
 
         response = result.response
         if diagnose_value(response, schema):
-            raise AdviceFailure("Codex returned invalid writing advice.")
+            raise AdviceFailure(f"{provider} returned invalid writing advice.")
         response_text = response["response_text"]
         try:
             response_text.encode("utf-8")
         except UnicodeEncodeError:
-            raise AdviceFailure("Codex returned invalid Unicode writing advice.") from None
-        reads = _verified_reads(invocation, required, result.receipts)
+            raise AdviceFailure(f"{provider} returned invalid Unicode writing advice.") from None
+        reads = _verified_reads(invocation, required, result.receipts, evidence=expected_evidence)
         try:
             citation_ids = dict.fromkeys(response.get("cited_read_ids", ()))
             cited = tuple(reads[read_id] for read_id in citation_ids)
         except KeyError:
-            raise AdviceSourceFailure("The advice cites a source the provider did not receive.") from None
+            message = (
+                "The advice cites a source without verified evidence in this request." if acp
+                else "The advice cites a source the provider did not receive."
+            )
+            raise AdviceSourceFailure(message) from None
         if purpose is AdvicePurpose.SPECIALIST_REVIEW and not cited:
             raise AdviceSourceFailure("A review requires at least one verified citation.")
         read_sources = tuple(reads.values())
@@ -402,12 +460,15 @@ def _verified_reads(
     invocation: NativeReadInvocation,
     required: tuple[ArtifactReference, ...],
     receipts: tuple[NativeReadReceipt, ...],
+    *,
+    evidence: str = "model_delivery",
 ) -> dict[str, NativeReadReceipt]:
     proofs = invocation.source_proofs
     read_by_id: dict[str, NativeReadReceipt] = {}
     for read in receipts:
         if (
             read.call_id != invocation.call_id
+            or read.evidence != evidence
             or read.read_id not in invocation.read_ids
             or read.read_id in read_by_id
             or not any(_within_scope(read, proof) for proof in proofs)
@@ -423,7 +484,12 @@ def _verified_reads(
             if read.path == reference.path and read.source_sha256 == source.source_sha256
         )
         if not _covers_span(span, observed):
-            raise AdviceSourceFailure("A required saved source range did not reach the provider.")
+            message = (
+                "A required saved source range was not confirmed in the ACP turn."
+                if evidence == "acp_same_turn"
+                else "A required saved source range did not reach the provider."
+            )
+            raise AdviceSourceFailure(message)
     return read_by_id
 
 

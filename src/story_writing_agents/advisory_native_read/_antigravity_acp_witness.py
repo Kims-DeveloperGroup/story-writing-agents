@@ -1,0 +1,264 @@
+"""Match AGY read-file approvals and exact snapshot returns on one ACP prompt."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..writing_artifacts.references import ArtifactReference
+from ..writing_request_progress import mark_request_accepted
+from ._invocation import NativeReadInvocation, NativeReadRequest
+from ._observation import ExchangeObserver, observe_exchange
+from ._wire import unarmor_frame
+
+_MAX_REPLY_BYTES = 32_768
+_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_READ_TOOL = "read_file"
+
+
+class AntigravityAcpError(RuntimeError):
+    """A bounded diagnostic for the ACP failure stage."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class _ApprovedRead:
+    path: Path
+    request: NativeReadRequest
+    required: bool
+    armor: str = field(repr=False)
+
+
+@dataclass(slots=True)
+class _ToolExecution:
+    read: _ApprovedRead
+    authorized: bool = False
+    completed: bool = False
+
+
+def _contains_source(scope: ArtifactReference, required: ArtifactReference) -> bool:
+    if scope.path != required.path:
+        return False
+    if scope.line_range is None:
+        return True
+    wanted = required.line_range
+    return (
+        wanted is not None
+        and scope.line_range.start <= wanted.start <= wanted.end <= scope.line_range.end
+    )
+
+
+def stage_approved_reads(
+    invocation: NativeReadInvocation, cwd: Path, required_sources: tuple[ArtifactReference, ...],
+) -> tuple[_ApprovedRead, ...]:
+    """Materialize only host-approved frames in the launcher's isolated directory."""
+    approved = invocation.approved_sources
+    if not required_sources or any(
+        not any(_contains_source(source.reference, required) for source in approved)
+        for required in required_sources
+    ):
+        raise AntigravityAcpError("read_scope", "AGY has no approved frame for a required source")
+    reads: list[_ApprovedRead] = []
+    if invocation.is_virtual:
+        raise AntigravityAcpError("read_scope", "AGY does not accept virtual advisory sources")
+    for source, read_id in zip(approved, invocation.read_ids):
+        request = NativeReadRequest(read_id, source.source_id, source.reference.line_range)
+        armor = invocation._serve(request, armored=True)
+        target = cwd / f"{read_id}.txt"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(target, flags, 0o400), "wb") as file:
+            file.write(armor.encode("utf-8"))
+        reads.append(_ApprovedRead(
+            target, request,
+            any(_contains_source(source.reference, required) for required in required_sources),
+            armor,
+        ))
+    return tuple(reads)
+
+
+def _returned_frame(output: object, expected: str) -> bytes:
+    if type(output) is not str:
+        raise AntigravityAcpError("read_output", "AGY did not return a complete source frame")
+    if output != "Showing lines 1-1 of 1\n1: " + expected.removesuffix("\n"):
+        raise AntigravityAcpError("read_output", "AGY changed or truncated an approved source frame")
+    return unarmor_frame(expected.encode("utf-8"))
+
+
+def _identifier(value: object) -> str:
+    if type(value) is not str or _ID.fullmatch(value) is None:
+        raise AntigravityAcpError("protocol", "AGY sent an invalid ACP identifier")
+    return value
+
+
+class AntigravityAcpWitness:
+    """Qualify only reads whose ACP tool lifecycle leads to this prompt's answer."""
+
+    def __init__(
+        self, invocation: NativeReadInvocation, session_id: str, prompt_id: int,
+        reads: tuple[_ApprovedRead, ...], observer: ExchangeObserver | None,
+    ) -> None:
+        self._invocation = invocation
+        self._session_id = session_id
+        self._prompt_id = prompt_id
+        self._reads = {str(read.path): read for read in reads}
+        self._required = {read.request.read_id for read in reads if read.required}
+        self._observer = observer
+        self._tools: dict[str, _ToolExecution] = {}
+        self._started_reads: set[str] = set()
+        self._completed_reads: set[str] = set()
+        self._reply_id: str | None = None
+        self._earlier_messages: set[str] = set()
+        self._reply: list[str] = []
+        self._reply_bytes = 0
+        self._accepted = False
+
+    def _accept(self) -> None:
+        if not self._accepted:
+            self._accepted = True
+            mark_request_accepted()
+            observe_exchange(self._observer, "turn_started", {
+                "session_id": self._session_id, "thread_id": self._session_id,
+                "prompt_rpc_id": self._prompt_id, "turn_id": str(self._prompt_id),
+                "call_id": self._invocation.call_id,
+            })
+
+    def consume_update(self, update: dict[str, object]) -> None:
+        kind = update.get("sessionUpdate")
+        if kind == "tool_call":
+            self._accept()
+            self._start_tool(update)
+        elif kind == "tool_call_update":
+            self._accept()
+            self._update_tool(update)
+        elif kind == "agent_message_chunk":
+            self._accept()
+            self._observe_message(update)
+        elif kind not in ("agent_thought_chunk", "plan", "usage_update", "session_info_update",
+                         "available_commands_update", "user_message_chunk"):
+            raise AntigravityAcpError("protocol", "AGY sent an unsupported ACP update")
+
+    def _read_for_call(self, call: dict[str, object]) -> _ApprovedRead:
+        args = call.get("rawInput")
+        if call.get("name") != _READ_TOOL or type(args) is not dict or args.keys() != {"Path"}:
+            raise AntigravityAcpError("read_denied", "AGY requested a tool outside the approved read")
+        path = args["Path"]
+        if type(path) is not str or path not in self._reads:
+            raise AntigravityAcpError("read_denied", "AGY requested a file outside the approved read")
+        return self._reads[path]
+
+    def _start_tool(self, update: dict[str, object]) -> None:
+        tool_id = _identifier(update.get("toolCallId"))
+        read = self._read_for_call(update)
+        read_id = read.request.read_id
+        if (
+            tool_id in self._tools or read_id in self._started_reads
+            or update.get("status") not in (None, "pending", "in_progress")
+            or update.get("rawOutput") is not None
+        ):
+            raise AntigravityAcpError("read_denied", "AGY repeated or altered an approved read")
+        self._started_reads.add(read_id)
+        self._tools[tool_id] = _ToolExecution(read)
+        if self._reply_id is not None:
+            self._earlier_messages.add(self._reply_id)
+        self._reply_id = None
+        self._reply.clear()
+        self._reply_bytes = 0
+        observe_exchange(self._observer, "tool_call", {
+            **self._invocation._read_observation(read.request),
+            "name": _READ_TOOL, "execution_id": tool_id, "session_id": self._session_id,
+            "prompt_rpc_id": self._prompt_id,
+        })
+
+    def permission(self, params: dict[str, object]) -> dict[str, object]:
+        call, options = params.get("toolCall"), params.get("options")
+        if type(call) is not dict or type(options) is not list:
+            raise AntigravityAcpError("read_denied", "AGY requested malformed read permission")
+        tool_id = _identifier(call.get("toolCallId"))
+        execution = self._tools.get(tool_id)
+        if execution is None or execution.authorized or execution.completed:
+            raise AntigravityAcpError("read_denied", "AGY requested unbound or repeated read permission")
+        if self._read_for_call(call) != execution.read:
+            raise AntigravityAcpError("read_denied", "AGY changed an approved read permission")
+        if any(type(option) is not dict for option in options):
+            raise AntigravityAcpError("read_denied", "AGY sent malformed permission options")
+        option_ids = [_identifier(option.get("optionId")) for option in options]
+        offered = [
+            option_id for option, option_id in zip(options, option_ids, strict=True)
+            if option.get("kind") == "allow_once"
+        ]
+        if len(set(option_ids)) != len(option_ids) or len(offered) != 1:
+            raise AntigravityAcpError("read_denied", "AGY did not offer one-time read permission")
+        execution.authorized = True
+        return {"outcome": {"outcome": "selected", "optionId": offered[0]}}
+
+    def _update_tool(self, update: dict[str, object]) -> None:
+        tool_id = _identifier(update.get("toolCallId"))
+        execution = self._tools.get(tool_id)
+        if execution is None or execution.completed:
+            raise AntigravityAcpError("read_denied", "AGY updated an unbound or completed read")
+        if (
+            update.get("name") not in (None, _READ_TOOL)
+            or (update.get("rawInput") is not None
+                and update["rawInput"] != {"Path": str(execution.read.path)})
+        ):
+            raise AntigravityAcpError("read_denied", "AGY changed the approved read arguments")
+        status = update.get("status")
+        raw_output = update.get("rawOutput")
+        if status in (None, "pending", "in_progress") and raw_output is None:
+            return
+        if status != "completed" or not execution.authorized:
+            raise AntigravityAcpError("read_output", "AGY did not complete an authorized source read")
+        read = execution.read
+        received = _returned_frame(raw_output, read.armor)
+        self._invocation._observe_completion(
+            read.request, tool_id, received.decode("utf-8"), success=True,
+        )
+        execution.completed = True
+        self._completed_reads.add(read.request.read_id)
+
+    def _observe_message(self, update: dict[str, object]) -> None:
+        message_id = _identifier(update.get("messageId"))
+        if not self._required <= self._completed_reads or self._started_reads != self._completed_reads:
+            self._earlier_messages.add(message_id)
+            return
+        content = update.get("content")
+        if (
+            type(content) is not dict or content.get("type") != "text"
+            or type(content.get("text")) is not str
+            or self._reply_id not in (None, message_id)
+            or message_id in self._earlier_messages
+        ):
+            raise AntigravityAcpError("response", "AGY did not send one final text message")
+        text = content["text"]
+        self._reply_bytes += len(text.encode("utf-8"))
+        if self._reply_bytes > _MAX_REPLY_BYTES or len(self._reply) >= _MAX_REPLY_BYTES:
+            raise AntigravityAcpError("response", "AGY advisory response exceeded its limit")
+        self._reply_id = message_id
+        self._reply.append(text)
+
+    def complete(self, result: dict[str, object]) -> str:
+        if result.get("stopReason") != "end_turn":
+            raise AntigravityAcpError("response", "AGY did not finish the ACP prompt normally")
+        if not self._required <= self._completed_reads or self._started_reads != self._completed_reads:
+            raise AntigravityAcpError("read_output", "AGY did not finish the required source reads")
+        if self._reply_id is None or not self._reply:
+            raise AntigravityAcpError("response", "AGY did not answer after completing the source reads")
+        return "".join(self._reply)
+
+    def qualify_reads(self) -> None:
+        for tool_id, execution in self._tools.items():
+            read = execution.read
+            receipt = self._invocation._qualify_acp_same_turn(read.request, tool_id)
+            if receipt is None:
+                raise AntigravityAcpError("read_output", "AGY could not match the source evidence")
+            observe_exchange(self._observer, "source_read", {
+                **self._invocation._read_observation(read.request),
+                "evidence": receipt.evidence, "execution_id": tool_id,
+                "session_id": self._session_id, "prompt_rpc_id": self._prompt_id,
+                "message_id": self._reply_id,
+            })
