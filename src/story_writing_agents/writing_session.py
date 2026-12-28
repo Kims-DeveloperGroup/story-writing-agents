@@ -69,7 +69,7 @@ from .writing_document_host import load_session_writing_document
 from .writing_editor import WritingEditor
 from .writing_editor_session import SessionEditorWorkspace
 from .writing_history import HistoryDetail, HistoryPage, HistoryRecording, HistoryWarning, WritingHistoryStore
-from .writing_request_auth import open_login_browser, request_browser_authentication
+from .writing_request_auth import request_browser_authentication
 from .writing_response_metadata import ResponseMetadata
 from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 from .writing_outline import (
@@ -377,7 +377,7 @@ class WritingSession:
                 expected = (view.revision, view.state_revision, view.draft_sha256)
                 try:
                     resumed = await request_browser_authentication(
-                        call.profile.provider, lambda: adapter.browser_login(executable, open_browser=open_login_browser),
+                        call.profile.provider, lambda: adapter.browser_login(executable),
                     )
                 except (OSError, RuntimeError) as failure:
                     messages = {

@@ -1028,5 +1028,62 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
             self.assertIsNone(getattr(caught.exception, 'response_diagnostic', None))
 
 
+        from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeVirtualSnapshot
+        from story_writing_agents.advisory_native_read._antigravity_acp_plot import _PlotReads
+        from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpWitness, AntigravityAcpError
+        from story_writing_agents.writing_artifacts import ArtifactLineRange
+
+        content = "다섯\n여섯\n일곱\n여덟\n".encode()
+        invocation = NativeReadInvocation.capture_virtual(
+            (NativeVirtualSnapshot("draft/current.md", content, 5, 8),), max_output_utf8_bytes=8192,
+        )
+        with tempfile.TemporaryDirectory() as directory, invocation:
+            reads = _PlotReads(invocation, Path(directory))
+            manifest, = reads.manifest
+            path = manifest["read_path"]
+            self.assertEqual(manifest["original_start_line"], 5)
+            self.assertEqual(manifest["file_line_count"], 4)
+            self.assertEqual(Path(path).read_bytes(), content)
+            arguments = {"Path": path, "StartLine": 1, "EndLine": 4}
+            for bad in ({**arguments, "EndLine": 5}, {**arguments, "StartLine": 0},
+                        {**arguments, "Path": str(Path(directory) / "foreign.txt")}):
+                with self.assertRaises(AntigravityAcpError):
+                    reads.resolve(bad)
+            observed = []
+            witness = AntigravityAcpWitness(
+                invocation, "current-session", 17, (), lambda kind, data: observed.append((kind, data)),
+                resolve_read=reads.resolve,
+            )
+            witness.consume_update({"sessionUpdate": "tool_call", "toolCallId": "read-1",
+                                    "name": "read_file", "rawInput": arguments})
+            execution = witness._tools["read-1"].read
+            self.assertEqual(execution.request.line_range, ArtifactLineRange(5, 8))
+            self.assertIn(execution.request.read_id, invocation.read_ids)
+            with self.assertRaises(AntigravityAcpError):
+                witness.permission({"toolCall": {"toolCallId": "foreign"}, "options": []})
+            witness.permission({"toolCall": {"toolCallId": "read-1", "name": "read_file", "rawInput": arguments},
+                                "options": [{"optionId": "once", "kind": "allow_once"}]})
+            with self.assertRaises(AntigravityAcpError):
+                execution.verified_frame(execution.output + "OUTSIDE")
+            witness.consume_update({"sessionUpdate": "tool_call_update", "toolCallId": "read-1",
+                                    "status": "completed", "rawOutput": execution.output})
+            self.assertFalse(any(kind == "source_read" for kind, _ in observed))
+            with self.assertRaises(RuntimeError):
+                _ = invocation.receipts
+            witness.consume_update({"sessionUpdate": "agent_message_chunk", "messageId": "answer-1",
+                                    "content": {"type": "text", "text": "Current answer"}})
+            with self.assertRaises(AntigravityAcpError):
+                witness.complete({"stopReason": "cancelled"})
+            self.assertEqual(witness.complete({"stopReason": "end_turn"}), "Current answer")
+            witness.qualify_reads()
+            invocation._record_native_outcome(success=True)
+        receipt, = invocation.receipts
+        self.assertEqual(receipt.line_range, ArtifactLineRange(5, 8))
+        self.assertEqual(receipt.read_id, execution.request.read_id)
+        self.assertEqual(receipt.selected_utf8_bytes, len(content))
+        self.assertEqual(receipt.selected_sha256, hashlib.sha256(content).hexdigest())
+        self.assertEqual(receipt.evidence, "acp_same_turn")
+
+
 if __name__ == "__main__":
     unittest.main()

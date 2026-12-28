@@ -6,9 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from subprocess import DEVNULL, run
 from threading import Lock
-from urllib.parse import urlsplit
 
 _current: ContextVar[RequestAuthentication | None] = ContextVar("request_authentication", default=None)
 
@@ -89,15 +87,3 @@ async def request_browser_authentication(
     """Run sign-in only under a client that can collect an explicit author action."""
     request = _current.get()
     return False if request is None else await request.request(provider, start)
-
-
-def open_login_browser(url: str) -> None:
-    """Open a provider-validated HTTPS login URL outside the model process."""
-    target = urlsplit(url)
-    if target.scheme != "https" or not target.hostname or target.username or target.password:
-        raise ValueError("Invalid provider login URL.")
-    result = run(
-        ("/usr/bin/open", url), stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, timeout=10, check=False,
-    )
-    if result.returncode:
-        raise OSError("Could not open the provider sign-in page.")

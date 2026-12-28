@@ -82,8 +82,8 @@ class AntigravityAcpAdvisoryProvider:
         except OSError:
             raise AdvisoryProviderUnavailable("Antigravity could not establish its local review boundary.") from None
 
-    async def browser_login(self, executable: Path, *, open_browser: Callable[[str], None]) -> None:
-        await run_antigravity_browser_login(executable, open_browser=open_browser)
+    async def browser_login(self, executable: Path) -> None:
+        await run_antigravity_browser_login(executable)
 
     def open_thread(self, *, virtual_sources_only: bool = False) -> Never:
         raise AdvisoryProviderUnavailable("Antigravity uses a fresh session for every supported operation.")

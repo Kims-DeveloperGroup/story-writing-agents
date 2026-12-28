@@ -16,6 +16,7 @@ from ._antigravity_acp_credentials import CredentialLease, credential_lease
 
 _SANDBOX = Path("/usr/bin/sandbox-exec")
 _KEYCHAIN_CLIENT = Path("/usr/bin/security")
+_BROWSER_CLIENT = Path("/usr/bin/open")
 _SYSTEM_CERTS = Path("/private/etc/ssl/cert.pem")
 _AGENT = "story-approved-line-review"
 _AGENT_DEFINITION = """---
@@ -62,7 +63,7 @@ def _filter(kind: str, path: str | Path) -> str:
     return f"({kind} {json.dumps(str(path), ensure_ascii=False)})"
 
 
-def _profile(root: Path, cwd: Path, home: Path, executable: Path) -> str:
+def _profile(root: Path, cwd: Path, home: Path, executable: Path, *, browser_login: bool = False) -> str:
     system_reads = (
         "/System/Library", "/usr/lib", "/private/var/db/dyld",
         "/private/var/db/timezone",
@@ -72,10 +73,12 @@ def _profile(root: Path, cwd: Path, home: Path, executable: Path) -> str:
         "/etc/localtime", "/private/etc/passwd", "/private/etc/group", "/private/etc/shells",
         "/private/etc/hosts", _SYSTEM_CERTS, _SYSTEM_CERTS.resolve(strict=True), executable,
     )
+    executable_paths = (executable, _BROWSER_CLIENT) if browser_login else (executable,)
     reads = " ".join([
         *(_filter("subpath", path) for path in (root, *system_reads)),
-        *(_filter("literal", path) for path in dict.fromkeys(system_files)),
+        *(_filter("literal", path) for path in dict.fromkeys((*system_files, *executable_paths))),
     ])
+    executable_rules = " ".join(_filter("literal", path) for path in executable_paths)
     keychains = " ".join(_filter("subpath", path) for path in (
         home / "Library" / "Keychains", "/Library/Keychains", "/System/Library/Keychains",
     ))
@@ -84,7 +87,7 @@ def _profile(root: Path, cwd: Path, home: Path, executable: Path) -> str:
         f"(deny file-read* (require-any {keychains}))"
         f"(deny file-write* (require-not {_filter('subpath', root)}))"
         f"(deny file-write* {_filter('subpath', cwd)})"
-        f"(deny process-exec (require-not {_filter('literal', executable)}))"
+        f"(deny process-exec (require-not (require-any {executable_rules})))"
         f"(deny process-exec {_filter('literal', _KEYCHAIN_CLIENT)})"
     )
 
@@ -101,7 +104,9 @@ def _mkdir_private(path: Path) -> None:
     path.mkdir(mode=0o700)
 
 
-def _launch(root: Path, executable: Path, arguments: tuple[str, ...]) -> _AcpLaunch:
+def _launch(
+    root: Path, executable: Path, arguments: tuple[str, ...], *, browser_login: bool = False,
+) -> _AcpLaunch:
     import pwd
 
     host_home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(strict=True)
@@ -114,7 +119,8 @@ def _launch(root: Path, executable: Path, arguments: tuple[str, ...]) -> _AcpLau
         "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
         **{f"XDG_{name.upper()}_HOME": str(root / name) for name in ("config", "cache", "data")},
     }
-    command = (str(_SANDBOX), "-p", _profile(root, cwd, host_home, executable), str(executable), *arguments)
+    profile = _profile(root, cwd, host_home, executable, browser_login=browser_login)
+    command = (str(_SANDBOX), "-p", profile, str(executable), *arguments)
     return _AcpLaunch(cwd=cwd, command=command, environment=environment)
 
 
@@ -130,8 +136,12 @@ def prepare_browser_login(executable: Path) -> Iterator[BrowserLoginLaunch]:
         with TemporaryDirectory(prefix="login-", dir=credentials.directory) as folder:
             root = Path(folder)
             credentials.check_directory()
-            launch = _launch(root, executable, ("login",))
             gemini = root / "home" / ".gemini"
+            launch = _launch(root, executable, (
+                "acp", "--sandbox", "--disable-telemetry", "--include-default-customizations=false",
+                "--gemini-dir", str(gemini), "--app-data-dir", "antigravity-cli",
+                "--log-file", str(root / "auth.log"),
+            ), browser_login=True)
             _mkdir_private(gemini)
             token_directory = gemini / "antigravity-cli"
             _mkdir_private(token_directory)

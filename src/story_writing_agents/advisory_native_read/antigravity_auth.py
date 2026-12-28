@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import re
-from collections.abc import Callable
+import json
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 from ..provider_process import stop_process
 from ._antigravity_acp_launch import AntigravityLoginFileMissing, prepare_browser_login
 
 
 _LOGIN_TIMEOUT_SECONDS = 300.0
-_LINE_LIMIT = 8 * 1024
-_STREAM_LIMIT = 32 * 1024
-_URL = re.compile(r"https://[^\s\x00-\x1f<>]+")
+_LINE_LIMIT = 32 * 1024
+_EVENT_LIMIT = 16
 
 
 class AntigravityBrowserLoginError(RuntimeError):
@@ -50,68 +47,66 @@ def _native_failure(line: bytes) -> tuple[str, str] | None:
     return None
 
 
-def _google_browser_url(line: bytes) -> str | None:
-    for match in _URL.finditer(line.decode("utf-8", errors="replace")):
-        url = match[0]
-        parsed = urlsplit(url)
-        if (parsed.netloc != "accounts.google.com" or parsed.fragment
-                or parsed.path not in ("/o/oauth2/auth", "/o/oauth2/v2/auth")):
+async def _request(
+    process: asyncio.subprocess.Process, request_id: int, method: str, params: dict[str, object],
+) -> dict[str, object]:
+    assert process.stdin is not None and process.stdout is not None
+    encoded = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+    process.stdin.write(encoded.encode("utf-8") + b"\n")
+    await process.stdin.drain()
+    for _ in range(_EVENT_LIMIT):
+        line = await process.stdout.readline()
+        if not line or len(line) > _LINE_LIMIT:
+            break
+        reply = json.loads(line)
+        if type(reply) is not dict or reply.get("jsonrpc") != "2.0":
+            break
+        if reply.get("method") == "auth/status_update" and "id" not in reply:
             continue
-        values = parse_qs(parsed.query, strict_parsing=True, max_num_fields=32)
-        if any(len(values.get(key, ())) != 1 for key in ("redirect_uri", "state", "code_challenge")):
-            continue
-        callback = urlsplit(values["redirect_uri"][0])
-        if (callback.scheme == "http" and callback.hostname in ("localhost", "127.0.0.1")
-                and callback.username is None and callback.password is None
-                and callback.port is not None and callback.port >= 1024
-                and callback.path == "/auth/callback" and not callback.query and not callback.fragment):
-            return url
-    return None
+        if type(reply.get("id")) is not int or reply["id"] != request_id:
+            break
+        if type(reply.get("error")) is dict and "result" not in reply:
+            message = reply["error"].get("message")
+            diagnostic = _native_failure(message.encode("utf-8")) if type(message) is str else None
+            code, reason = diagnostic or ("native_rejection", "AGY rejected the Google authorization request.")
+            raise AntigravityBrowserLoginError(reason, code=code)
+        if type(reply.get("result")) is dict and "error" not in reply:
+            return reply["result"]
+        break
+    raise AntigravityBrowserLoginError("AGY returned an invalid browser authorization response.", code="unexpected_output")
 
 
-async def _read_login(process: asyncio.subprocess.Process, open_browser: Callable[[str], None]) -> None:
-    assert process.stdout is not None
-    opened = False
-    received = 0
-    failure = None
-    while line := await process.stdout.readline():
-        received += len(line)
-        if len(line) > _LINE_LIMIT or received > _STREAM_LIMIT:
-            raise AntigravityBrowserLoginError("AGY login returned unexpected output.", code="unexpected_output")
-        if not opened and (url := _google_browser_url(line)) is not None:
-            try:
-                open_browser(url)
-            except (OSError, ValueError):
-                raise AntigravityBrowserLoginError("Story could not open Google login.", code="browser_open") from None
-            opened = True
-        elif diagnostic := _native_failure(line):
-            failure = diagnostic
+async def _authenticate(process: asyncio.subprocess.Process) -> None:
+    ready = await _request(process, 1, "initialize", {
+        "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "Story", "version": "1"},
+    })
+    methods = ready.get("authMethods")
+    if ready.get("protocolVersion") != 1 or type(methods) is not list or not any(
+        type(method) is dict and method.get("id") == "oauth-personal" and method.get("type", "agent") == "agent"
+        for method in methods
+    ):
+        raise AntigravityBrowserLoginError("AGY does not offer Google browser authorization.", code="no_browser_url")
+    await _request(process, 2, "authenticate", {"methodId": "oauth-personal"})
+    assert process.stdin is not None
+    process.stdin.close()
     status = await process.wait()
-    if status == 0 and opened:
-        return
-    if failure is not None:
-        code, message = failure
-        raise AntigravityBrowserLoginError(message, code=code)
-    if not opened:
-        raise AntigravityBrowserLoginError("AGY did not open its Google authorization page.", code="no_browser_url")
-    raise AntigravityBrowserLoginError(f"AGY exited after opening Google login (status {status}).")
+    if status != 0:
+        raise AntigravityBrowserLoginError(f"AGY exited after Google authorization (status {status}).")
 
 
-async def run_antigravity_browser_login(
-    executable: Path, *, open_browser: Callable[[str], None],
-) -> None:
-    """Open the native Google URL and accept only a successful native callback."""
+async def run_antigravity_browser_login(executable: Path) -> None:
+    """Let the native ACP login-only child open Google and publish its successful credential."""
     try:
         with prepare_browser_login(executable) as login:
             launch = login.process
             async with asyncio.timeout(_LOGIN_TIMEOUT_SECONDS):
                 process = await asyncio.create_subprocess_exec(
                     *launch.command, cwd=launch.cwd, env=launch.environment,
-                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.STDOUT, limit=_LINE_LIMIT, umask=0o077,
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL, limit=_LINE_LIMIT, umask=0o077,
                 )
                 try:
-                    await _read_login(process, open_browser)
+                    await _authenticate(process)
                     login.publish()
                 finally:
                     if process.returncode is None:
