@@ -2493,6 +2493,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         large_sha256 = hashlib.sha256(large_content).hexdigest()
         unreadable_source = ArtifactReference("manuscript/part-01/native-unreadable.md")
         role_path = "core_documents/narrative_rules.md"
+        retired_output = asyncio.StreamReader()
+        retired_events = b""
+        retired_completion = None
 
         async def exercise(cwd, fault):
             observing = fault is not None and fault.startswith("observe-")
@@ -2517,6 +2520,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process.stdin.drain = mock.AsyncMock()
             process.wait = mock.AsyncMock()
             sent = []
+            duplicate_replies = []
             submissions = []
             resuming = False
             opening_resumed_session, allow_resumed_session = asyncio.Event(), asyncio.Event()
@@ -2568,16 +2572,22 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                    "status": "failed" if reject else "completed", "rawOutput": raw_output()},
                     }}
 
-            def answer(response):
+            def answer_chunk(text, *, message_id="step-3", kind="agent_message_chunk"):
                 return {"method": "session/update", "params": {
                     "sessionId": _AGY_CONVERSATION, "update": {
-                        "sessionUpdate": "agent_message_chunk", "messageId": "step-3",
-                        "content": {"type": "text", "text": json.dumps(response)},
+                        "sessionUpdate": kind, "messageId": message_id,
+                        "content": {"type": "text", "text": text},
                     },
                 }}
 
+            def answer(response):
+                return answer_chunk(json.dumps(response))
+
+            def wire(event):
+                return json.dumps({"jsonrpc": "2.0", **event}).encode("utf-8") + b"\n"
 
             async def replies():
+                nonlocal retired_completion, retired_events
                 yield {"id": 1, "result": {"protocolVersion": 1}}
                 if auth and not resuming:
                     yield {"id": 2, "error": {"code": -32000, "message": "sign in required"}}
@@ -2747,13 +2757,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         "sessionId": _AGY_CONVERSATION,
                         "update": {"sessionUpdate": "config_option_update", "configOptions": options[:2]},
                     }}
-                if fault == "foreign_session":
-                    yield {"method": "session/update", "params": {
-                        "sessionId": "foreign-session", "update": {"sessionUpdate": "usage_update"},
-                    }}
-                if fault == "uncorrelated_prompt":
-                    yield {"id": 7, "result": {"stopReason": "end_turn"}}
                 frame = cwd / "r01.txt"
+                if fault is None:
+                    self.assertTrue(retired_events)
+                    retired_output.feed_data(retired_events)
+                    retired_output.feed_eof()
+                    yield answer_chunk("Reading the approved excerpt.", message_id="progress")
                 if fault == "response_before_reading":
                     early = json.dumps({"response_text": "An early assessment.", "cited_read_ids": [frame.stem]})
                     for fragment in (early[:12], early[12:]):
@@ -2763,19 +2772,61 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                 "content": {"type": "text", "text": fragment},
                             },
                         }}
-                tool = {"toolCallId": "call-0", "name": "read_file", "rawInput": {"Path": str(frame)}}
-                for event in read_events(
-                    tool, lambda: "Showing lines 1-1 of 1\n1: " + frame.read_text().removesuffix("\n"),
-                ):
+                tool_id = "retired-call" if fault == "cancel_after_read" else "call-0"
+                tool = {"toolCallId": tool_id, "name": "read_file", "rawInput": {"Path": str(frame)}}
+
+                def returned_frame():
+                    output = "Showing lines 1-1 of 1\n1: " + frame.read_text().removesuffix("\n")
+                    if fault == "changed_output":
+                        changed = output.replace("gamma", "delta", 1)
+                        self.assertNotEqual(changed, output)
+                        self.assertEqual(len(changed.encode("utf-8")), len(output.encode("utf-8")))
+                        return changed
+                    return output
+
+                for event in read_events(tool, returned_frame):
+                    update = event["params"].get("update", {})
+                    if update.get("status") == "completed":
+                        if fault == "cancel_after_read":
+                            retired_completion = event
+                        if fault == "foreign_session":
+                            event["params"]["sessionId"] = "foreign-session"
+                        if fault == "previous_tool_completion":
+                            self.assertIsNotNone(retired_completion)
+                            yield retired_completion
                     yield event
-                yield answer({"response_text": "Consider pacing.", "cited_read_ids": [frame.stem, frame.stem]})
-                yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
+
+                response = {"response_text": "Consider pacing.", "cited_read_ids": [frame.stem, frame.stem]}
+                terminal = {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
+                if fault == "cancel_after_read":
+                    retired_events = wire(answer({**response, "response_text": "Retired advice."})) + wire(terminal)
+                    return
+                if fault is None:
+                    payload = json.dumps(response)
+                    for fragment in (payload[:12], payload[12:31], payload[31:]):
+                        yield answer_chunk(fragment)
+                elif fault == "progress_only":
+                    yield answer_chunk("Checking the excerpt.", kind="agent_thought_chunk")
+                else:
+                    yield answer(response)
+                if fault == "uncorrelated_prompt":
+                    yield {**terminal, "id": prompt["id"] - 1}
+                if fault == "missing_terminal":
+                    await asyncio.Event().wait()
+                if fault == "duplicate_terminal":
+                    duplicate_replies.append(terminal)
+                yield terminal
 
             events = replies()
 
             async def readline():
                 event = await anext(events, None)
-                return b"" if event is None else (json.dumps({"jsonrpc": "2.0", **event}).encode("utf-8") + b"\n")
+                if event is None and fault == "cancel_after_read":
+                    asyncio.current_task().cancel()
+                    return await retired_output.readline()
+                if event is None and duplicate_replies:
+                    event = duplicate_replies.pop()
+                return b"" if event is None else wire(event)
 
             async def wait():
                 process.returncode = 0
@@ -2806,7 +2857,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={},
                                      authorization_generation="a" * 64)
             owner = "story_writing_agents.advisory_native_read._antigravity_acp"
-            expected = AdvisoryResponseTimeout if fault == "timeout" else AntigravityAcpError
+            has_deadline = fault in ("timeout", "missing_terminal")
+            expected = {
+                "cancel_after_read": asyncio.CancelledError,
+                "missing_terminal": AdvisoryResponseTimeout,
+                "timeout": AdvisoryResponseTimeout,
+            }.get(fault, AntigravityAcpError)
 
             @contextmanager
             def prepare(_executable, *, on_authorization_generation=None):
@@ -3030,17 +3086,32 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         effort = choices["thought_level"]
                     return run_antigravity_acp_advice(
                         invocation, executable=executable, model=model, effort=effort,
-                        timeout_seconds=0.01 if fault == "timeout" else 5, instructions="Review the excerpt.",
+                        timeout_seconds=0.01 if has_deadline else 5, instructions="Review the excerpt.",
                         user_request="{}", output_schema=schema, required_sources=(target,),
                         on_submit=lambda: submissions.append(True), observer=observer,
                     )
 
-                if fault in (None, "default-profile", "default-effort", "no-effort", "late-effort"):
+                if fault in (None, "duplicate_terminal", "default-profile", "default-effort", "no-effort", "late-effort"):
                     result = await run()
                     self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
                     receipt, = result.receipts
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()
+                    if fault in (None, "duplicate_terminal"):
+                        published = [(kind, body) for kind, body in (call.args for call in observer.call_args_list)
+                                     if kind in ("raw_response", "source_read", "outcome")]
+                        self.assertEqual([kind for kind, _ in published], ["raw_response", "source_read", "outcome"])
+                        self.assertEqual(json.loads(published[0][1]["text"]), result.response)
+                        source = published[1][1]
+                        prompt = next(request for request in sent if request.get("method") == "session/prompt")
+                        self.assertEqual((source["session_id"], source["prompt_rpc_id"], source["message_id"],
+                                          source["execution_id"], source["call_id"]),
+                                         (_AGY_CONVERSATION, prompt["id"], "step-3", "call-0", invocation.call_id))
+                        self.assertEqual(published[2][1]["status"], "completed")
+                    if fault is None:
+                        self.assertEqual(await retired_output.read(), retired_events)
+                    if fault == "duplicate_terminal":
+                        self.assertEqual(duplicate_replies, [{"id": prompt["id"], "result": {"stopReason": "end_turn"}}])
                     profile, = (call.args[1] for call in observer.call_args_list
                                 if call.args[0] == "thread_configuration" and call.args[1]["source"] != "session/update")
                     self.assertEqual(profile["source"], "session/set_config_option" if configure_defaults else "session/new")
@@ -3085,7 +3156,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual((page["label"], page["content"]["effort"]), ("전송 후 관찰한 ACP 설정", "medium"))
                 else:
                     with self.assertRaises(expected, msg=fault) as raised:
-                        await run()
+                        if fault == "cancel_after_read":
+                            await asyncio.create_task(run())
+                        else:
+                            await run()
                     if rejected_profile:
                         self.assertEqual(raised.exception.code, rejected_profile)
                         self.assertNotIn("session/prompt", [request.get("method") for request in sent])
@@ -3099,8 +3173,21 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(observer.call_args.args[0], "outcome")
                     if fault == "response_before_reading":
                         self.assertEqual(raised.exception.code, "read_output")
+                    boundary_failures = {
+                        "changed_output": ("read_output", "AGY changed or truncated an approved source frame"),
+                        "foreign_session": ("protocol", "AGY reported an unexpected ACP session"),
+                        "previous_tool_completion": ("read_denied", "AGY updated an unbound or completed read"),
+                        "uncorrelated_prompt": ("protocol", "AGY returned an unrelated ACP response"),
+                        "progress_only": ("response", "AGY did not answer after completing the source reads"),
+                    }
+                    if fault in boundary_failures:
+                        self.assertEqual((raised.exception.code, str(raised.exception)), boundary_failures[fault])
                     stop.assert_awaited_once_with(process)
                     self.assertEqual(invocation.receipts, (), fault)
+                    self.assertFalse(any(
+                        kind in ("raw_response", "source_read") or (kind == "outcome" and body["status"] == "completed")
+                        for kind, body in (call.args for call in observer.call_args_list)
+                    ), fault)
             if configure_defaults:
                 selected = [(request["params"]["configId"], request["params"]["value"]) for request in sent
                             if request.get("method") == "session/set_config_option"]
@@ -3115,7 +3202,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         large_path.write_bytes(large_content)
         unreadable_path.write_bytes(b"z" * 12_000 + b"\n")
         try:
-            for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
+            for fault in ("cancel_after_read", None, "changed_output", "configuration", "profile_drift", "foreign_session",
+                          "previous_tool_completion", "uncorrelated_prompt", "progress_only", "missing_terminal", "duplicate_terminal",
                           "response_before_reading", "timeout", "public_warning", "public_tool", "authentication",
                           "large_optional", "large_whole", "large_truncated", "early_source_failure",
                           "citation_overflow", "stale_before_submit",
