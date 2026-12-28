@@ -137,6 +137,17 @@ def _identifier(value: object) -> str:
     return value
 
 
+def _starts_with_json_object(text: str) -> bool:
+    candidate = text.lstrip()
+    if not candidate.startswith("{"):
+        return False
+    try:
+        json.JSONDecoder(parse_int=str, parse_float=str).raw_decode(candidate)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
 class AntigravityAcpWitness:
     """Qualify only reads whose ACP tool lifecycle leads to this prompt's answer."""
 
@@ -165,6 +176,9 @@ class AntigravityAcpWitness:
         self._reply_read_ids: frozenset[str] = frozenset()
         self._reply_id: str | None = None
         self._earlier_messages: set[str] = set()
+        self._early_advice: dict[str, list[str] | None] = {}
+        self._early_advice_bytes = 0
+        self._early_advice_chunks = 0
         self._reply: list[str] = []
         self._reply_bytes = 0
         self._accepted = False
@@ -233,15 +247,9 @@ class AntigravityAcpWitness:
         })
 
     def _reset_provisional_reply(self) -> None:
-        if self._resolve_read is not None and self._reply:
-            candidate = "".join(self._reply).lstrip()
-            if candidate.startswith("{"):
-                try:
-                    json.JSONDecoder(parse_int=str, parse_float=str).raw_decode(candidate)
-                except (ValueError, RecursionError):
-                    pass
-                else:
-                    raise AntigravityAcpError("response", "AGY continued after a complete Plot response")
+        if self._reply and _starts_with_json_object("".join(self._reply)):
+            kind = "Plot" if self._resolve_read is not None else "advisory"
+            raise AntigravityAcpError("response", f"AGY continued after a complete {kind} response")
         if self._reply_id is not None:
             self._earlier_messages.add(self._reply_id)
         self._reply_id = None
@@ -323,15 +331,38 @@ class AntigravityAcpWitness:
     def _advice_reads_complete(self) -> bool:
         return self._required <= self._completed_reads and self._started_reads == self._completed_reads
 
+    def _observe_early_advice(self, message_id: str, content: object) -> None:
+        self._earlier_messages.add(message_id)
+        fragments = self._early_advice.setdefault(message_id, [])
+        if fragments is None or type(content) is not dict or content.get("type") != "text":
+            return
+        text = content.get("text")
+        if type(text) is not str or not text:
+            return
+        if not fragments:
+            text = text.lstrip()
+            if not text:
+                return
+            if not text.startswith("{"):
+                self._early_advice[message_id] = None
+                return
+        self._early_advice_bytes += len(text.encode("utf-8"))
+        self._early_advice_chunks += 1
+        if self._early_advice_bytes > self._max_reply_bytes or self._early_advice_chunks > self._max_reply_chunks:
+            raise AntigravityAcpError("response", "AGY early advisory response exceeded its limit")
+        fragments.append(text)
+        if "}" in text and _starts_with_json_object("".join(fragments)):
+            raise AntigravityAcpError("response", "AGY sent a complete advisory response before finishing its reads")
+
     def _observe_message(self, update: dict[str, object]) -> None:
         message_id = _identifier(update.get("messageId"))
+        content = update.get("content")
         plot = self._resolve_read is not None
-        if not plot and not self._advice_reads_complete():
-            self._earlier_messages.add(message_id)
+        if not plot and (message_id in self._early_advice or not self._advice_reads_complete()):
+            self._observe_early_advice(message_id, content)
             return
         if plot and self._reply_id not in (None, message_id):
             self._reset_provisional_reply()
-        content = update.get("content")
         if (
             type(content) is not dict or content.get("type") != "text"
             or type(content.get("text")) is not str

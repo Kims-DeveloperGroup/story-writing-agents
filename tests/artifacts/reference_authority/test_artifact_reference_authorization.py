@@ -2170,12 +2170,18 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 "response_text": "Consider pacing.",
                 "cited_read_ids": [reads[0].request.read_id] if citation_ids is None else citation_ids,
             }
+            response_text = json.dumps(response)
             answer = {
                 "sessionUpdate": "agent_message_chunk", "messageId": "step-3",
-                "content": {"type": "text", "text": json.dumps(response)},
+                "content": {"type": "text", "text": response_text},
             }
-            if fault in ("premature", "spanning_response"):
+            if fault is None:
+                witness.consume_update({**answer, "messageId": "progress",
+                                        "content": {"type": "text", "text": "Checking the approved excerpt."}})
+            if fault == "premature":
                 witness.consume_update(answer)
+            elif fault == "spanning_response":
+                witness.consume_update({**answer, "content": {"type": "text", "text": response_text[:12]}})
             for ordinal, read in enumerate(reads):
                 if not read.required:
                     continue
@@ -2200,6 +2206,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertEqual(witness.permission(permission), {
                         "outcome": {"outcome": "selected", "optionId": "once"},
                     })
+                if fault == "response_while_reading":
+                    early = json.dumps({**response, "response_text": "An early assessment."})
+                    for fragment in (early[:12], early[12:]):
+                        witness.consume_update({**answer, "messageId": "early-answer",
+                                                "content": {"type": "text", "text": fragment}})
                 output = "Showing lines 1-1 of 1\n1: " + read.path.read_text().removesuffix("\n")
                 update = {**call, "sessionUpdate": "tool_call_update", "status": "completed",
                           "rawOutput": output}
@@ -2210,6 +2221,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 if fault == "foreign_completion":
                     update["toolCallId"] = "foreign-call"
                 witness.consume_update(update)
+            if fault == "spanning_response":
+                witness.consume_update({**answer, "content": {"type": "text", "text": response_text[12:]}})
+                answer = {**answer, "messageId": "step-4"}
             if fault != "premature":
                 witness.consume_update(answer)
             if fault == "second_response":
@@ -2222,7 +2236,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         for fault in (
             None, "foreign_path", "extra_input", "unbound_permission", "unapproved",
             "truncated", "extra_output", "foreign_completion", "premature", "spanning_response",
-            "second_response", "cancelled",
+            "response_while_reading", "second_response", "cancelled",
         ):
             with TemporaryDirectory() as folder:
                 invocation = NativeReadInvocation.capture(self.repository, (target,), max_output_utf8_bytes=1024)
@@ -2237,8 +2251,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                 evidence="acp_same_turn"),
                     ))
                 else:
-                    with self.assertRaises(AntigravityAcpError, msg=fault), invocation:
+                    with self.assertRaises(AntigravityAcpError, msg=fault) as raised, invocation:
                         exercise(invocation, Path(folder), (target,), fault)
+                    if fault in ("spanning_response", "response_while_reading"):
+                        self.assertEqual(raised.exception.code, "response")
+                    if fault == "spanning_response":
+                        self.assertIn("complete advisory response before finishing its reads", str(raised.exception))
                     self.assertEqual(invocation.receipts, (), fault)
 
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
@@ -2361,6 +2379,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 if fault == "uncorrelated_prompt":
                     yield {"id": 7, "result": {"stopReason": "end_turn"}}
                 frame = cwd / "r01.txt"
+                if fault == "response_before_reading":
+                    early = json.dumps({"response_text": "An early assessment.", "cited_read_ids": [frame.stem]})
+                    for fragment in (early[:12], early[12:]):
+                        yield {"method": "session/update", "params": {
+                            "sessionId": _AGY_CONVERSATION, "update": {
+                                "sessionUpdate": "agent_message_chunk", "messageId": "early-answer",
+                                "content": {"type": "text", "text": fragment},
+                            },
+                        }}
                 tool = {"toolCallId": "call-0", "name": "read_file", "rawInput": {"Path": str(frame)}}
                 yield {"method": "session/update", "params": {
                     "sessionId": _AGY_CONVERSATION,
@@ -2472,12 +2499,14 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if fault == "profile_drift":
                         self.assertEqual(raised.exception.code, "configuration")
                         self.assertFalse(any("result" in message for message in sent))
+                    if fault == "response_before_reading":
+                        self.assertEqual(raised.exception.code, "response")
                     stop.assert_awaited_once_with(process)
                     self.assertEqual(invocation.receipts, (), fault)
             self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
 
-        for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt", "timeout",
-                      "observe-options", "observe-omission", "observe-timeout"):
+        for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
+                      "response_before_reading", "timeout", "observe-options", "observe-omission", "observe-timeout"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 
