@@ -4626,8 +4626,8 @@ class CliTests(unittest.TestCase):
 
                     refused = []
                     for selection_fault, notice in (
-                        ("malformed", "Antigravity could not confirm the selected model and reasoning level."),
-                        ("refused-setting", "Antigravity could not confirm the selected model and reasoning level."),
+                        ("malformed", "AGY가 선택한 모델과 추론 수준을 확인하지 못했습니다."),
+                        ("refused-setting", "AGY가 선택한 모델과 추론 수준을 확인하지 못했습니다."),
                         ("effort", settings_notice),
                     ):
                         configuration_start = len(requested_configurations)
