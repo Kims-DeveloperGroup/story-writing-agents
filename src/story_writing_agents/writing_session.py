@@ -417,7 +417,8 @@ class WritingSession:
                         and _plot_executable(current_profile.provider, explicit_executable, self._profiles, root) == executable
                     )
                 if not unchanged or (view.revision, view.state_revision, view.draft_sha256) != expected or any(
-                    (metadata := outline.reference_source_metadata(source.path)) is None or metadata[0] != source.sha256
+                    (metadata := outline.reference_source_metadata(source.path.removeprefix("saved/"))) is None
+                    or metadata[0] != source.sha256
                     for source in request.references if source.writer_selected
                 ):
                     raise OutlineUnavailable("로그인 중 개요나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.")

@@ -2642,6 +2642,62 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         provider_patch.stop()
         self.assertFalse(responses)
 
+        from unittest.mock import AsyncMock
+        from story_writing_agents import writing_session
+        from story_writing_agents.advisory_provider import AdvisoryProviderAuthenticationRequired
+
+        initial_profiles, languages = session._profiles, session._languages
+        agy_profile = replace(initial_profiles[PLOT_ARCHITECT], provider="antigravity",
+                              model="gemini-4-hydrogen", effort="low")
+        attachment = session.open_outline_help(unsaved)
+        saved_path = worktree / outline_path
+        saved_bytes = saved_path.read_bytes()
+        view = attachment.view()
+        attachment.replace_reference_selections(view.revision, view.state_revision, (saved_reference,))
+        auth = AsyncMock(return_value=True)
+        adapter = SimpleNamespace(browser_login=AsyncMock())
+        needs_auth = AdvisoryProviderAuthenticationRequired("Fixture pre-submit sign-in")
+
+        async def submit_fixture(turn, **options):
+            if plot.await_count == 1:
+                raise needs_auth
+            self.assertEqual((options["provider"], options["model"], options["effort"]),
+                             ("antigravity", "gemini-4-hydrogen", "low"))
+            todo_ids = turn.output_schema["properties"]["todo_dispositions"]["properties"]
+            return plot_fixture_result(turn, guide({
+                "intent": judgment(None), "experience": judgment("미저장 관찰입니다."), "reflection": judgment(None),
+            }, todo_dispositions={item: {"disposition": "continuing", "reason": "Retain work.", "evidence": None}
+                                  for item in todo_ids}))
+
+        try:
+            session.update_advice_settings({PLOT_ARCHITECT: agy_profile}, languages)
+            with (patch.object(writing_session, "_plot_executable", return_value=worktree / "fixture-agy"),
+                  patch.object(writing_session, "resolve_advisory_provider", return_value=adapter),
+                  patch.object(writing_session, "request_browser_authentication", auth),
+                  patch.object(writing_session, "run_plot_outline", side_effect=submit_fixture) as plot):
+                view = attachment.view()
+                await attachment.reevaluate(view.revision, view.state_revision)
+                first, retried = [call.args[0] for call in plot.await_args_list]
+                self.assertIs(first, retried)
+                self.assertEqual([item.path for item in first.references if item.writer_selected],
+                                 ["saved/" + outline_path])
+                auth.assert_awaited_once()
+
+                async def change_saved_reference(*_):
+                    saved_path.write_bytes(saved_bytes + b"\nNew saved reference revision.\n")
+                    return True
+                auth.side_effect = change_saved_reference
+                plot.reset_mock()
+                view = attachment.view()
+                with self.assertRaisesRegex(OutlineUnavailable, "로그인 중 개요나 설정이 변경"):
+                    await attachment.reevaluate(view.revision, view.state_revision)
+                plot.assert_awaited_once()
+                self.assertEqual(attachment.view().text, view.text)
+        finally:
+            saved_path.write_bytes(saved_bytes)
+            attachment.discard(attachment.view().revision)
+            session.update_advice_settings(initial_profiles, languages)
+
     async def _exercise_plot_host_rejection_recovery(self, guide, judgment, session) -> None:
         """A host rejection retires the actual port/native process and delivery ledger."""
         import asyncio
