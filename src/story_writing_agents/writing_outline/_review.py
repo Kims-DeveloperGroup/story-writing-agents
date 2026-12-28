@@ -10,6 +10,7 @@ import re
 import unicodedata
 from uuid import uuid4
 
+from ..writing_response_metadata import ResponseMetadata
 from ._references import text_digest
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS, SECTIONS, guide_rule, section_need
 from ._document import (
@@ -209,6 +210,7 @@ class OutlineItemReviewResult:
     relationship: OutlineItemReviewFinding | None
     basis: tuple[tuple[str, str], ...]
     rule_version: str
+    response_metadata: ResponseMetadata | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

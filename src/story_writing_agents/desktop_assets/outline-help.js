@@ -1010,6 +1010,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         card.append(disclosure);
       }
     }
+    card.append(responseMetadataFooter(result.response_metadata));
     return card;
   }
 

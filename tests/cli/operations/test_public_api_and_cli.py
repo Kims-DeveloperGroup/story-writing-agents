@@ -5265,6 +5265,9 @@ class CliTests(unittest.TestCase):
                     if action.get("proposal_id") and replacement in payload["draft"] and not item_review_failed:
                         item_review_failed = True
                         raise RuntimeError("Fixture interruption after application")
+                    observer("thread_configuration", {"source": "thread/start", "thread_id": "item-review",
+                                                      "model": "item-review-model", "effort": "low"})
+                    observer("turn_started", {"thread_id": "item-review", "turn_id": "item-review-turn"})
                     structure = inspect_outline(payload["draft"])
                     reply.update(question=None, focus=None, suggested_preset=None, switch=None, proposal=None)
                     reply["scope_assessments"] = []
@@ -5502,6 +5505,10 @@ class CliTests(unittest.TestCase):
             edit = settled()
             self.assertEqual(set(item_review_calls[-1]["required_scopes"]), set(pending_scopes))
             result = edit["item_review"]["results"][-1]
+            self.assertEqual(result["response_metadata"]["model"], "item-review-model")
+            self.assertEqual(result["response_metadata"]["effort"], "low")
+            self.assertTrue(result["response_metadata"]["elapsed"].endswith("초")
+                            or result["response_metadata"]["elapsed"] == "0.1초 미만")
             self.assertEqual({row["scope"]: row["coverage"] for row in result["items"]},
                              dict.fromkeys(pending_scopes, "complete"))
             self.assertTrue(all(row["source_current"] is True for row in result["items"]))
