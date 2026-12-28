@@ -59,7 +59,7 @@ complete workflow shares a 75-minute deadline, including setup and shutdown.
 
 - Preserve the existing canonical test IDs or remove them. New IDs are not part
   of routine feature work. A new behavior should be checked in an existing
-  representative test when possible, with focused local evidence in the PR.
+  representative test when possible, with focused Actions evidence in the PR.
 - Do not raise any retained test's completed `subTest` count, including
   passed, failed, and skipped subtests. The
   budget file records a maximum for each canonical ID. Reducing a count or
@@ -390,6 +390,10 @@ FR-02·05·15·25·26·27·28·29의 실제 사례 검증에서 동일한 교차
 ### #1448 항목 검토 계약 검증 소스 배정
 
 [#1448](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1448)의 기존 Collaboration, CLI 및 패키지 경계 사례에서 항목 전체와 부분 결과, 관계 검토, 버전 경쟁, 반영 후 실패와 재시도, 체크포인트 복구 및 기존 WebKit 호환 경계를 확인한다. 통합 기준 6829a432의 174,363행에서 정규 소스 250행이 늘었다. 정규 164,962행, 등록 지원 8,101행, 레거시 1,550행으로 합계 174,613행이다. 포괄 승인은 정확한 `174363 → 174613` 전이에 적용하며 기존 ID, subTest, 시간과 worker 상한을 유지한다.
+
+### #1449 기존 작업 맥락과 검토 결과 버전 검증
+
+[#1449](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1449)의 기존 Collaboration 사례에 항목 검토 후 작업 맥락이 보존되고 수정 전 결과가 이전 결과로 표시되는 검사를 추가했다. 기존 CLI 사례는 방금 검토한 항목이 현재 버전으로 전달되는지 확인한다. 기준 `a464f9ba`의 174,613행에 Collaboration 15행과 CLI 1행을 배정한다. 정규 164,978행, 등록 지원 8,101행, 레거시 1,550행으로 합계 174,629행이다. 포괄 승인은 `174613 → 174629` 전이에 적용하며 기존 ID, subTest, 시간과 worker 상한을 유지한다.
 
 ### #1305 화면과 Advice 대기 상태 검증
 
@@ -899,34 +903,28 @@ time includes scheduling and cleanup; summed method durations may exceed wall
 time. Reconciliation rejects unknown or mixed execution modes and still needs
 five complete reports within the 3,600/18,000-second limits.
 
-Hosted fanout rejects local queue/guest admission and any shared wire-capture
-directory. Local workers continue using the existing four-slot host queue;
-nested local method pools are not enabled by this profile.
+Hosted fanout requires the audited Actions environment and rejects nested method
+execution or a shared wire-capture directory.
 
-## Parallel local validation
+## Automated test execution
 
-Independent task threads share one host-wide queue with four executing top-level
-test processes. The limit covers every checkout and native or Lima executor;
-each campaign schedules exactly five complementary full shards. Waiting jobs do not consume an
-execution slot. Use the host coordinator in `tests.local_ci`; guest workers must
-be admitted by that same host queue before they run.
+Run automated tests in GitHub Actions, including the canonical regression suite, targeted
+regression checks and automated PTY cases. PR validation selects the applicable lanes for the candidate. For a focused check use the manual
+`affected` scope and canonical IDs, then use the required package campaign for delivery.
+The runner's `list` and `plan-shards` commands can inspect scope before dispatch.
 
-If quarantined jobs hold all four slots, shared requests end with a queue error
-before execution. An exclusive reservation requires all four slots and ends with
-the same error if any are quarantined, so later shared requests can use the
-available slots. Use `python -m tests.local_ci status` to inspect the quarantined
-jobs. A queue error does not release them or produce a test report.
+Retain the evidence for the tested checkout, including source identity, scope, reports
+and reconciliation. Record incomplete verification during an Actions outage and resume
+checks when Actions is available. Preserve the existing time ceilings and report setup
+duration separately.
 
-Shared campaigns provide concurrent feedback. Budget-restoration measurements
-use isolated campaigns: drain active jobs, reserve the host, then execute only
-all five complementary shards. Their default concurrency is one for isolated
-campaigns and four for shared campaigns; `--full-concurrency 1`, `2`, `3`, or `4` overrides
-that scheduling choice, which remains explicit in campaign metadata. All five
-complete reports remain required even if the first shard fails. Queue waiting
-time is recorded separately from
-canonical test durations. Shared execution does not waive a failed timing gate,
-and contention is not grounds for automatic wall-time authorization. Preserve
-the accepted 18,000/3,600-second ceilings and record setup separately.
+## Local live and client verification
+
+Run an actual agent call or a selected actual Story client scenario directly in the candidate
+environment. Use the existing live harness or open the actual WebKit or Terminal client.
+Start and stop each run independently of any central queue or execution slot. For real provider calls follow the applicable
+authorization, source, model and usage requirements. Record local observations against the
+actual scenario and environment. Required Actions suite results still come from Actions.
 
 ## Explicit wall-time exception
 
@@ -937,8 +935,7 @@ the budget checker. Full-shard and guardian jobs retain 75-minute native limits;
 other jobs retain 60-minute limits, whether or not the exception applies. The
 checker still reports
 actual durations; only the measured sequential and per-shard time comparisons
-are waived. Local validation may use the same option under the recorded
-authorization. The checked-in ceilings and strict default remain unchanged.
+are waived. The checked-in ceilings and strict default remain unchanged.
 
 Merge-group runs and PRs without the label retain both measured time checks.
 The exception never permits failed or incomplete reports, inventory expansion,

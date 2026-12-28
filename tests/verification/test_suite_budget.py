@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 import json
 import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import patch
 
 from tests import suite_budget, suite_policy
 from tests.id_moves import historical_feedback_caps, load_receipt
@@ -1552,7 +1551,7 @@ class SuiteBudgetTests(unittest.TestCase):
                 ("hosted_deadline_epoch", time.time()+3601), ("hosted_deadline_epoch", float("nan"))):
                 self.assertRaises(runner_contracts.RunnerError, runner_hosted.hosted_options,
                                   SimpleNamespace(**{**vars(args), key: value}))
-            for forbidden in ("STORY_WIRE_TEST_CAPTURE_DIR", "STORY_LOCAL_CI_TOKEN"):
+            for forbidden in ("STORY_WIRE_TEST_CAPTURE_DIR", runner_profile.METHOD_TOKEN_ENV):
                 with patch.dict(os.environ, {forbidden: ""}):
                     self.assertRaises(runner_contracts.RunnerError, runner_hosted.hosted_options, args)
             with patch.dict(os.environ, GITHUB_ACTIONS="false"):
@@ -1846,383 +1845,22 @@ class SuiteBudgetTests(unittest.TestCase):
         unittest.TestSuite([case]).run(result)
         self.assertEqual(result.records([case.id()])[0]["subtest_count"], 2)
 
-
-        from tests import local_ci, local_ci_coordinator as queue, local_ci_worker as worker, local_ci_state as state
-        from tests.local_ci_state import LocalCIError
-        from types import SimpleNamespace
-
-        def invoke(function, error=None, message=""):
-            with self.assertRaisesRegex(error, message) if error else nullcontext(): return function()
-
-        def assert_fields(record, **expected): self.assertEqual({key: record[key] for key in expected}, expected)
-
-        ci_identity_values = {"NAME": "Story Tests", "EMAIL": "story-tests@example.invalid"}
-        caller_identity = { "GIT_AUTHOR_NAME": "Caller Author", "GIT_AUTHOR_EMAIL": "author@example.invalid",
-            "GIT_COMMITTER_NAME": "Caller Committer", "GIT_COMMITTER_EMAIL": "committer@example.invalid", }
-        inherited_config = { "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "Inherited Git Name", }
-        caller_environment = { **caller_identity, **inherited_config, "GITHUB_ACTIONS": "true", "PYTHONDONTWRITEBYTECODE": "0", "PYTHONPATH": "caller-path", }
-        with patch.dict(worker.os.environ, caller_environment, clear=True):
-            for ci_identity in (True, False):
-                environment = worker.test_environment({"ci_identity": ci_identity})
-                expected_identity = {key: ci_identity_values[key.rsplit("_", 1)[1]] for key in caller_identity} if ci_identity else caller_identity
-                expected_config = {**inherited_config, "GIT_CONFIG_COUNT": "3" if ci_identity else "1"}
-                appended_config = { "GIT_CONFIG_KEY_1": "user.name", "GIT_CONFIG_VALUE_1": "Story Tests",
-                    "GIT_CONFIG_KEY_2": "user.email", "GIT_CONFIG_VALUE_2": "story-tests@example.invalid", } if ci_identity else {}
-                self.assertEqual({key: value for key, value in environment.items() if key.startswith("GIT_")},
-                                 {**expected_identity, **expected_config, **appended_config})
-                self.assertEqual(environment["PYTHONDONTWRITEBYTECODE"], "1")
-                self.assertEqual(environment["PYTHONPATH"], "src")
-                self.assertNotIn("GITHUB_ACTIONS", environment)
-                with patch.dict(worker.os.environ, environment, clear=True):
-                    self.assertEqual(worker.test_environment({"ci_identity": ci_identity}), environment)
-                self.assertEqual(dict(worker.os.environ), caller_environment)
-
-        invalid_configurations = [{"GIT_CONFIG_COUNT": count} for count in ("invalid", "-1", "01", "+1", "1.0", "")]
-        invalid_configurations.extend({f"GIT_CONFIG_{field}_{index}": "orphan"} for index in (1, 2) for field in ("KEY", "VALUE"))
-        for invalid_config in invalid_configurations:
-            invalid_environment = {**caller_environment, **invalid_config}
-            with patch.dict(worker.os.environ, invalid_environment, clear=True):
-                with self.assertRaises(LocalCIError): worker.test_environment({"ci_identity": True})
-                unchanged = worker.test_environment({"ci_identity": False})
-                self.assertEqual({key: value for key, value in unchanged.items() if key.startswith("GIT_")},
-                                 {key: value for key, value in invalid_environment.items() if key.startswith("GIT_")})
-                self.assertEqual(dict(worker.os.environ), invalid_environment)
-
-        worker_calls = Mock()
-        worker_arguments = ["snapshot", "harmless-fixture"]
-        worker_calls.parser.return_value.parse_args.return_value = SimpleNamespace(**dict(zip(("command", "checkout"), worker_arguments)))
-        worker_calls.snapshot.return_value = {"safe": True}
-        with patch.object(worker.os, "umask", worker_calls.umask), patch.object( worker.argparse, "ArgumentParser", worker_calls.parser
-        ), patch.object(worker, "snapshot", worker_calls.snapshot), patch.object(worker.sys, "stdout", io.StringIO()) as output:
-            self.assertEqual(worker.main(worker_arguments), 0)
-            self.assertEqual(output.getvalue(), '{"safe": true}\n')
-        startup = {"umask", "parser", "parser().parse_args", "snapshot"}
-        self.assertEqual([row for row in worker_calls.mock_calls if row[0] in startup], [
-            call.umask(0o077), call.parser(*worker_calls.parser.call_args.args, **worker_calls.parser.call_args.kwargs),
-            call.parser().parse_args(worker_arguments), call.snapshot(Path("harmless-fixture")), ])
-
-        collection = runner_contracts.CanonicalCollection((case,), (case.id(),))
-        arguments = ["run", "--id", case.id()]
-        with patch.object(runner_cli, "prepare_selection", return_value=(collection,
-                runner_contracts.PolicySelection(collection, {}))), patch.object(local_ci,
-                "runner_admission", return_value=17) as admission, patch.object(runner_cli, "execute") as execute:
-            self.assertEqual(runner_cli.main(arguments), 17)
-            admission.assert_called_once_with(arguments)
-            execute.assert_not_called()
-        host_exists = Path.exists
-        lima_markers = {"/run/lima-ssh-ready", "/var/run/lima-ssh-ready", "/run/lima-guestagent.pid"}
-        for guest_marker, managed, hosted, expected, error in ( (False, False, "", 17, None),
-            (False, True, "", None, None), (False, False, "true", None, None),
-            (True, False, "", None, LocalCIError), (True, True, "", None, None), ):
-            with patch.object(Path, "exists", new=lambda path: guest_marker and path == Path("/run/lima-ssh-ready") or str(path) not in lima_markers and host_exists(path)), patch.dict(
-                local_ci.os.environ, {"GITHUB_ACTIONS": hosted}
-            ), patch.object(local_ci, "admitted_worker", return_value=managed) as inherited, patch.object( local_ci, "submit", return_value="owned"
-            ) as submit, patch.object(local_ci, "wait_job", return_value={"exit_code": 17}) as wait, patch.object(local_ci, "state_root") as state_root:
-                self.assertEqual(invoke(lambda: local_ci.runner_admission(arguments), error, "submit through the host"), expected)
-                inherited.assert_called_once_with()
-                self.assertEqual(wait.call_args_list, [call("owned")] if expected == 17 else [])
-                self.assertEqual(submit.call_count, int(expected == 17))
-                if expected == 17: self.assertEqual(submit.call_args.args[1], arguments)
-                state_root.assert_not_called()
-
-        launched = []
-        def launch(instance, job):
-            job.update(state="running", pid=10000 + job["sequence"], process_identity="live", started_at=100.0)
-            launched.append(job["id"])
-
-        with tempfile.TemporaryDirectory(prefix="local-ci-contract-") as temporary, patch.object( queue, "snapshot", return_value={"digest": "stable"}
-        ), patch.object(queue, "process_identity", return_value="live"), patch.object( queue, "group_members", return_value=[10000]
-        ), patch.object(queue, "boot_identity", return_value="sysctl:100:2") as boot, patch.object(queue.Coordinator, "launch", new=launch), patch.object(queue.os, "killpg") as kill:
-            root = Path(temporary)
-            coordinator = queue.Coordinator(root)
-            def enqueue(service, index, action="submit"):
-                return service.request({"action": action, "owner": {"pid": 100 + index, "identity": "live"},
-                    "checkout": str(root), "source": {"digest": "stable"}, "args": arguments,
-                    "python": "unused-test-python", "task": f"independent-task-{index}"})
-            claims = [enqueue(coordinator, index) for index in range(8)]
-            for action in ("submit", "reserve"):
-                with self.assertRaisesRegex(LocalCIError, "still owns work"):
-                    coordinator.request({"action": action, "code_identity": "different-revision"})
-            self.assertEqual(len(coordinator.state["jobs"]), 8)
-            coordinator.tick()
-            self.assertEqual(launched, [claim["id"] for claim in claims[:4]])
-            self.assertEqual(coordinator.request({"action": "status", "code_identity": "different-revision"})["executing_or_quarantined"], 4)
-            with self.assertRaisesRegex(LocalCIError, "ownership"):
-                coordinator.request({"action": "cancel", "id": claims[4]["id"], "token": "wrong"})
-            self.assertEqual(coordinator.find(claims[4]["id"])["state"], "queued")
-            cancelled = coordinator.request({"action": "cancel", "code_identity": "different-revision", **claims[4]})
-            self.assertEqual(cancelled["state"], "cancelled")
-            coordinator.find(claims[0]["id"]).update(state="finished", exit_code=0)
-            coordinator.tick()
-            self.assertEqual(launched, [claim["id"] for claim in claims[:4]] + [claims[5]["id"]])
-            self.assertEqual(len(coordinator.active()), 4)
-            starting = coordinator.find(claims[5]["id"])
-            starting.update(state="starting")
-            starting.pop("pid")
-            for job in coordinator.active():
-                job["host_boot_identity"] = "sysctl:{ sec = 100, usec = 2 } Mon Oct 5 12:00:00 KST"
-            coordinator.save()
-            restarted = queue.Coordinator(root)
-            self.assertEqual([job["state"] for job in restarted.active()], ["quarantined"] * 4)
-            later = enqueue(restarted, 8)
-            restarted.tick()
-            status = restarted.request({"action": "status"})
-            self.assertEqual((status["capacity"], status["executing_or_quarantined"], len(launched)), (4, 4, 5))
-            with patch.object(local_ci, "rpc", side_effect=restarted.request):
-                for claim in (*claims[6:], later):
-                    invoke(lambda: local_ci.wait_job(claim["id"], stream=False), LocalCIError, "4 of 4 test slots are quarantined")
-                    result = restarted.find(claim["id"])
-                    assert_fields(result, state="failed", exit_code=2, source_valid=False)
-                    self.assertNotIn("started_at", result)
-            with patch.object(local_ci, "rpc", side_effect=[LocalCIError(state.COORDINATOR_REVISION_BUSY), status]):
-                invoke(lambda: local_ci.claim({"action": "submit"}), LocalCIError, "4 of 4 test slots are quarantined")
-            restarted.request({"action": "cancel", **claims[5]})
-            restarted.tick()
-            self.assertEqual(len(restarted.active()), 4)
-            self.assertEqual(len(launched), 5)
-            uncertain = restarted.find(claims[1]["id"])
-            for code in (None, 130):
-                uncertain.update(state="running", descendant_death_uncertain=False)
-                with patch.object(queue, "group_members", return_value=[]), patch.object(queue, "live_owned", return_value=[]):
-                    restarted.finish(uncertain, code)
-                assert_fields(uncertain, state="quarantined", descendant_death_uncertain=True)
-            uncertain.update(state="running", descendant_death_uncertain=False)
-            with patch.object(queue, "group_members", return_value=[]), patch.object(queue, "live_owned", return_value=[12345]):
-                restarted.finish(uncertain, 0)
-            self.assertEqual(uncertain["state"], "quarantined")
-            self.assertIn("outside the original process group", uncertain["recovery"])
-            self.assertEqual(len(restarted.active()), 4)
-            uncertain["owned_processes"] = {}
-            child = {str(uncertain["pid"] + 1): {"pid": uncertain["pid"] + 1, "identity": "owned-child", "pgid": uncertain["pid"] + 1}}
-            with patch.object(queue, "process_identity", return_value="replacement") as leader, patch.object( queue, "observed_descendants", return_value=child
-            ) as observed, patch.object(queue, "group_members", return_value=[]), patch.object(
-                queue, "live_owned", side_effect=lambda records: [uncertain["pid"] + 1] if records else [] ), patch.object(queue, "signal_owned") as signals:
-                for identity, raced, expected_state, expected_owned in ( ("replacement", False, "quarantined", {}),
-                    (None, False, "quarantined", {}), ("live", True, "quarantined", {}),
-                    ("live", False, "cancelling", child), ):
-                    leader.return_value = identity
-                    leader.side_effect = ("live", "replacement") if raced else None
-                    observed.reset_mock()
-                    signals.reset_mock()
-                    restarted.request({"action": "cancel", **claims[1]})
-                    self.assertEqual(observed.call_args_list, [call(uncertain["pid"])] if identity == "live" else [])
-                    self.assertEqual(signals.call_args_list,
-                                     [call(child, queue.signal.SIGINT, outside_group=uncertain["pid"])] if expected_state == "cancelling" else [])
-                    assert_fields(uncertain, owned_processes=expected_owned, state=expected_state)
-                    persisted = next(job for job in json.loads(restarted.path.read_text())["jobs"] if job["id"] == uncertain["id"])
-                    self.assertEqual(persisted["owned_processes"], expected_owned)
-            for index, (exit_code, replacement, grouped, owned, tracked, uncertain_before, expected) in enumerate(( (0,
-                None, False, False, True, False, "finished"), (None, None, False, False, True, False, "running"), (-9,
-                None, False, False, True, False, "quarantined"), (0, None, True, False, True, False, "quarantined"), (0,
-                None, False, True, True, False, "quarantined"), (0, "replacement", False, False, True, False,
-                "quarantined"), (None, None, False, False, False, False, "quarantined"), (0, None, False, False, True,
-                True, "quarantined"), )):
-                refresh_root = state.owner_directory(root / f"refresh-{index}", create=True)
-                refresh = queue.Coordinator(refresh_root)
-                old_owned = {"21001": {"pid": 21001, "identity": "owned-child", "pgid": 21001}} if owned else {}
-                tracked_job = {"id": f"refresh-{index}", "kind": "runner", "state": "running", "executor": "native",
-                    "pid": 21000, "process_identity": "live", "owner": {"pid": 123, "identity": "live"},
-                    "owner_checked_at": queue.time.time(), "started_at": 100.0, "directory": str(refresh_root),
-                    "checkout": str(refresh_root), "source": {"digest": "stable"}, "owned_processes": old_owned.copy(),
-                    "descendant_death_uncertain": uncertain_before}
-                refresh.state["jobs"].append(tracked_job)
-                if tracked:
-                    refresh.processes[tracked_job["id"]] = SimpleNamespace(poll=lambda: exit_code, returncode=exit_code)
-                temporary_owned = {"21002": {"pid": 21002, "identity": "unverified-child", "pgid": 21002}}
-                with patch.object(queue, "process_identity", side_effect=("live", replacement)), patch.object(
-                    queue, "observed_descendants", return_value=temporary_owned
-                ) as observed, patch.object(queue, "group_members", return_value=[21000] if grouped else []), patch.object(
-                    queue, "live_owned", return_value=[21001] if owned else [] ), patch.object(queue, "signal_owned") as signals:
-                    refresh.tick()
-                observed.assert_called_once_with(21000)
-                signals.assert_not_called()
-                assert_fields(tracked_job, owned_processes=old_owned, state=expected)
-                self.assertEqual(len(refresh.active()), int(expected != "finished"))
-                if expected == "finished":
-                    self.assertEqual((tracked_job["exit_code"], tracked_job["source_valid"]), (0, True))
-                if uncertain_before: self.assertTrue(tracked_job["descendant_death_uncertain"])
-            kill.assert_not_called()
-            boot.return_value = "sysctl:101:2"
-            rebooted = queue.Coordinator(root)
-            self.assertEqual(rebooted.active(), [])
-            failed = [job for job in rebooted.state["jobs"] if job.get("started_at") and job["state"] == "failed"]
-            self.assertEqual(len(failed), 4)
-            self.assertTrue(all(job["exit_code"] == 2 and job["source_valid"] is False for job in failed))
-
-            failed[0]["state"] = "quarantined"
-            reservation, shared = enqueue(rebooted, 9, "reserve"), enqueue(rebooted, 10)
-            rebooted.tick()
-            with patch.object(local_ci, "rpc", side_effect=rebooted.request):
-                invoke(lambda: local_ci.wait_job(reservation["id"], stream=False), LocalCIError, "exclusive test reservation cannot start: 1 of 4")
-            self.assertEqual(launched[-1], shared["id"])
-            self.assertEqual([job["state"] for job in rebooted.active()], ["quarantined", "running"])
-            checkout = state.owner_directory(root / "pinned-checkout", create=True)
-            self.assertFalse((checkout / "tests/local_ci_worker.py").exists())
-            checkout = checkout.resolve(strict=True)
-            static_report = (root / "native-static-report").resolve()
-            static_args = local_ci.argparse.Namespace( checkout=str(checkout), executor="native", guest_checkout=None, report_dir=str(static_report),
-                base_sha="a" * 40, head_sha="b" * 40, label=[], id=[], module=[], timing_mode="shared", task="retained-native-static", )
-            def campaign_arguments(report, **overrides):
-                return local_ci.argparse.Namespace(**{**vars(static_args), "report_dir": str(report), **overrides})
-            cached_sources = {"local_ci_worker.py": b"immutable worker source"}
-            cached_bundle = root / "cached-service"
-            host_state = root / "host-state"
-            target_python = str(checkout / ".venv/bin/python")
-            expected_environment = worker.test_environment({"ci_identity": True})
-            older = campaign_arguments(root / "older-head-report")
-            with patch.object(local_ci, "git", side_effect=("a" * 40, "b" * 40, "c" * 40)), patch.object( local_ci.subprocess, "run"
-            ), patch.object(local_ci, "snapshot") as source:
-                with self.assertRaisesRegex(LocalCIError, "HEAD must equal the pinned head SHA exactly"):
-                    local_ci.campaign(older)
-                source.assert_not_called()
-            with patch.object(local_ci, "git", side_effect=("a" * 40, "b" * 40, "b" * 40)) as git_calls, patch.object(
-                local_ci, "snapshot", return_value={"porcelain": "", "digest": "pinned-source"}
-            ), patch.object(local_ci, "classify", return_value={"runtime": "false", "full": "false", "changed_paths": []}) as classify, patch.object(
-                local_ci, "service_sources", return_value=("cached-code", cached_sources)
-            ), patch.object(local_ci, "state_root", return_value=host_state), patch.object( local_ci, "prepare_service", return_value=cached_bundle
-            ) as prepare, patch.object(local_ci.subprocess, "check_output", return_value="Python 3.11.16\n") as version, patch.object(
-                local_ci.subprocess, "run", return_value=local_ci.subprocess.CompletedProcess([], 0, "static passed", "") ) as execute_static:
-                self.assertEqual(local_ci.campaign(static_args), 0)
-                prepare.assert_called_once_with(host_state, "cached-code", cached_sources)
-                version.assert_called_once_with([target_python, "--version"], text=True)
-                classify.assert_called_once_with(checkout, "a" * 40, "b" * 40, [])
-                self.assertEqual(execute_static.call_args.args, ([ target_python, str(cached_bundle / "entry.py"), "static", "--checkout", str(checkout),
-                    "--report", str(static_report / "static.json"), "--base", "a" * 40, "--head", "b" * 40, ],))
-                self.assertEqual(execute_static.call_args.kwargs, { "cwd": checkout, "env": expected_environment, "capture_output": True, "text": True, })
-                classify.return_value = {"runtime": "false", "full": "true", "changed_paths": []}
-                execute_static.return_value = local_ci.subprocess.CompletedProcess([], 0, "", "")
-                for timing_mode, override, concurrency in (("isolated", None, 1), ("shared", None, 4),
-                                                           ("isolated", 2, 2), ("shared", 1, 1)):
-                    git_calls.side_effect = ("a" * 40, "b" * 40, "b" * 40)
-                    campaign_report = (root / f"campaign-{timing_mode}-{override}").resolve()
-                    campaign_args = campaign_arguments(campaign_report, timing_mode=timing_mode, full_concurrency=override)
-                    events = []
-                    def submit_full(target, arguments, **options):
-                        shard = arguments[2]
-                        self.assertEqual(target, checkout)
-                        self.assertEqual(arguments, ["run", "--shard", shard, "--json",
-                                                     str(campaign_report / f"full-{shard[0]}.json")])
-                        self.assertEqual(options, { "python": target_python, "task": static_args.task + f":full-{shard[0]}",
-                            "executor": "native", "guest_checkout": None, "reservation": None, "ci_identity": True, })
-                        events.append(("submit", shard))
-                        return shard
-                    def wait_full(identifier):
-                        events.append(("wait", identifier))
-                        start = ((int(identifier[0]) - 1) // concurrency) * 2
-                        return {"id": identifier, "exit_code": int(identifier == "1/5"), "state": "finished",
-                                "started_at": start, "finished_at": start + 1, "queue_wait_seconds": 0.25}
-                    with patch.object(local_ci, "submit", side_effect=submit_full), patch.object( local_ci, "wait_job", side_effect=wait_full
-                    ), patch.object( local_ci, "rpc", side_effect=lambda message: {"state": "finished", "worker_exit_code": int(message["id"] == "1/5")},
-                    ), patch.object( local_ci, "control" ) as control_calls:
-                        self.assertEqual(local_ci.campaign(campaign_args), 1)
-                        control_calls.assert_not_called()
-                    batches = {1: ("1", "2", "3", "4", "5"), 2: ("12", "34", "5"),
-                               3: ("123", "45"), 4: ("1234", "5")}[concurrency]
-                    expected_events = [(operation, f"{shard}/5") for batch in batches
-                                       for operation in ("submit", "wait") for shard in batch]
-                    self.assertEqual(events, expected_events)
-                    metadata = json.loads((campaign_report / "campaign.json").read_text())
-                    self.assertEqual({key: metadata[key] for key in ("timing_mode", "full_concurrency", "exit_code", "source_valid")}, {
-                        "timing_mode": timing_mode, "full_concurrency": concurrency, "exit_code": 1, "source_valid": True, })
-                    starts = [2 * index for index, batch in enumerate(batches) for _ in batch]
-                    expected_jobs = [{"id": f"{index}/5", "exit_code": int(index == 1), "state": "finished",
-                                      "started_at": start, "finished_at": start + 1, "queue_wait_seconds": 0.25} for index, start in enumerate(starts, 1)]
-                    self.assertEqual(metadata["jobs"], expected_jobs)
-                    self.assertEqual(json.loads((campaign_report / "full-exit-status.json").read_text()),
-                                     {"full-1": 1, "full-2": 0, "full-3": 0, "full-4": 0, "full-5": 0})
-                classify.return_value = {"runtime": "true", "full": "false", "changed_paths": []}
-                for cleanup_case, primary_failure, body_code, interrupted, exit_code in ( ("original", True, 0, False, 2), ("release", False, 0, False, 2),
-                    ("interrupt", False, 0, True, 130), ("original-interrupt", True, 0, True, 2),
-                    ("status-interrupt", False, 1, True, 1), ):
-                    git_calls.side_effect = ("a" * 40, "b" * 40, "b" * 40)
-                    cleanup_report = (root / f"cleanup-{cleanup_case}").resolve()
-                    cleanup_args = campaign_arguments(cleanup_report, timing_mode="isolated")
-                    original = LocalCIError("original wait failure")
-                    cleanup_error = KeyboardInterrupt() if interrupted else LocalCIError("cleanup RPC failure")
-                    waits = [{"state": "reserved"}, original if primary_failure else {"exit_code": body_code}]
-                    with patch.multiple( local_ci, owner=lambda: {"pid": 123, "identity": "owner"},
-                        claim=lambda *args: "reservation", submit=lambda *args, **kwargs: "fast-job",
-                    ), patch.object(local_ci, "wait_job", side_effect=waits), patch.object( local_ci, "control", side_effect=cleanup_error ) as cleanup:
-                        if primary_failure:
-                            with self.assertRaises(LocalCIError) as caught: local_ci.campaign(cleanup_args)
-                            self.assertIs(caught.exception, original)
-                        else: self.assertEqual(local_ci.campaign(cleanup_args), exit_code)
-                    operations = [("cancel", "fast-job"), ("cancel", "reservation"), ("release", "reservation")] if primary_failure else [("release", "reservation")]
-                    self.assertEqual([(call.args, call.kwargs) for call in cleanup.call_args_list], [(operation, {}) for operation in operations])
-                    metadata = json.loads((cleanup_report / "campaign.json").read_text())
-                    assert_fields(metadata, exit_code=exit_code, error="original wait failure" if primary_failure else
-                                  "interrupted" if exit_code == 130 else "campaign cleanup failed; inspect cleanup_errors")
-                    self.assertEqual(metadata["cleanup_errors"], [{"action": action, "id": identifier,
-                                     "error": "interrupted" if interrupted else "cleanup RPC failure"} for action, identifier in operations])
-            control = {"directory": "/tmp/durable-lima-control", "python": "/usr/bin/python3", "entry": "/tmp/durable-lima-control/control.py"}
-            with self.assertRaisesRegex(LocalCIError, "control metadata missing"):
-                queue.lima_command({"executor": "lima:guest", "guest_checkout": "/removed/checkout"}, "probe", "owned-job")
-            prepared = {**control, "code_identity": "immutable-source"}
-            with patch.object(queue, "service_sources", return_value=("immutable-source", {"local_ci_worker.py": b"sealed source"})), patch.object(
-                queue.subprocess, "run", return_value=local_ci.argparse.Namespace(returncode=0, stdout=json.dumps(prepared), stderr="") ) as bootstrap:
-                self.assertEqual(queue.prepare_lima_control({"executor": "lima:guest", "guest_checkout": "/initial/checkout"}), prepared)
-                self.assertEqual(bootstrap.call_args.args[0], ["limactl", "shell", "--workdir", "/initial/checkout", "guest", "/initial/checkout/.venv/bin/python", "-c", queue.GUEST_BOOTSTRAP])
-                package = json.loads(bootstrap.call_args.kwargs["input"])
-                self.assertEqual((package["identity"], package["checkout"]), ("immutable-source", "/initial/checkout"))
-                self.assertEqual(queue.base64.b64decode(package["sources"]["local_ci_worker.py"]), b"sealed source")
-            for operation in ("probe", "collect", "cancel"):
-                self.assertEqual(queue.lima_command({"executor": "lima:guest", "guest_checkout": "/removed/checkout", "guest_control": control}, operation, "owned-job"), [
-                    "limactl", "shell", "--workdir", control["directory"], "guest", "env",
-                    "PYTHONPATH=" + control["directory"], control["python"], control["entry"], operation, "owned-job", ])
-            guest = state.owner_directory(root / "guest-state", create=True)
-            supervisor = {"pid": 777, "process_identity": "supervisor", "boot_identity": "sysctl:200:3"}
-            quarantined = {"state": "quarantined", "descendant_death_uncertain": True}
-            running = {"state": "running", "descendant_death_uncertain": False}
-            completed = {"state": "finished", "descendant_death_uncertain": False, "exit_code": 0, "source_valid": True}
-            terminated = {"state": "terminated", "descendant_death_uncertain": False, "source_valid": False, "boot_recovery": True}
-            guest_base = {"state": "running", "pid": 99999, "owned_processes": {}, "descendant_death_uncertain": False,
-                          "boot_identity": "sysctl:{ sec = 200, usec = 3 } Wed Oct 7 03:00:00 UTC"}
-            with patch.object(worker, "guest_job", return_value=guest), patch.object(worker, "group_members", return_value=[]), patch.object(
-                worker, "live_owned", return_value=[] ), patch.object(worker, "boot_identity") as guest_boot, patch.object(worker, "process_identity") as birth:
-                for record, identities, extra, reboot, finalize, expected in ( (None, (), {}, False, False,
-                    quarantined), (None, (), quarantined, True, False, terminated), (supervisor, ("supervisor",
-                    "supervisor"), {}, False, False, running), (supervisor, (None, None), {}, False, False,
-                    quarantined), (supervisor, ("replacement", "replacement"), {}, False, False, quarantined),
-                    (supervisor, ("supervisor", None), {}, False, False, quarantined), (supervisor, ("supervisor",
-                    "supervisor"), quarantined, False, False, quarantined), (supervisor, (None, None), completed, False,
-                    False, completed), (supervisor, (), {"descendant_death_uncertain": True}, False, True,
-                    {**quarantined, "exit_code": 0, "source_valid": True}), ):
-                    worker.write_json(guest / "state.json", {**guest_base, **({"supervisor": record} if record else {}), **extra})
-                    birth.side_effect = identities
-                    guest_boot.return_value = "sysctl:201:3" if reboot else "sysctl:200:3"
-                    observed = worker.update_guest(guest / "state.json", completed) if finalize else worker.probe_guest("owned-job")
-                    for record in (observed, worker.read_json(guest / "state.json")):
-                        assert_fields(record, **expected)
-            for replacement in ("replacement", None):
-                guest_state = {"state": "running", "pid": 99999, "process_identity": "owned", "token": "capability", "owned_processes": {}}
-                guest_child = {"100000": {"pid": 100000, "identity": "owned-child", "pgid": 100000}}
-                worker.write_json(guest / "state.json", guest_state)
-                with patch.object(worker, "guest_job", return_value=guest), patch.object(worker, "probe_guest", return_value=guest_state), patch.object(
-                    worker, "process_identity", return_value="owned"
-                ) as leader, patch.object(worker, "observed_descendants", return_value=guest_child) as observed, patch.object(
-                    worker, "group_members", return_value=[99999]
-                ), patch.object(worker, "live_owned", return_value=[100000]), patch.object(worker.os, "killpg") as guest_kill, patch.object(
-                    worker.time, "monotonic", side_effect=iter(range(0, 100, 4))
-                ), patch.object(worker.time, "sleep") as sleep, patch.object(worker, "signal_owned") as signals:
-                    signals.side_effect = lambda *args, **kwargs: setattr(leader, "return_value", replacement)
-                    invoke(lambda: worker.cancel_guest("owned-job", "capability"), LocalCIError if replacement is not None else None, "identity changed")
-                    observed.assert_called_once_with(99999)
-                    guest_kill.assert_called_once_with(99999, worker.signal.SIGINT)
-                    actions = [worker.signal.SIGINT] if replacement is not None else [worker.signal.SIGINT, worker.signal.SIGTERM, worker.signal.SIGKILL]
-                    self.assertEqual([(call.args, call.kwargs) for call in signals.call_args_list], [
-                        ((guest_child, action), {"outside_group": 99999 if index == 0 else None}) for index, action in enumerate(actions)])
-                    sleep.assert_not_called()
-                persisted = worker.read_json(guest / "state.json")
-                assert_fields(persisted, state="quarantined", descendant_death_uncertain=True, owned_processes=guest_child)
-            old_boot = "sysctl:{ sec = 100, usec = 2 } Mon Oct 5 12:00:00 KST"
-            same_boot = "sysctl:{ sec = 100, usec = 2 } Mon Oct 5 03:00:00 UTC"
-            self.assertEqual(state.normalize_boot_identity(old_boot), "sysctl:100:2")
-            self.assertFalse(state.verified_boot_change(old_boot, same_boot))
-            self.assertTrue(state.verified_boot_change(old_boot, "sysctl:101:2"))
-            for unsuitable in (None, "unparseable", "sysctl:100:1000000", "linux:12345678-1234-1234-1234-123456789abc"):
-                self.assertFalse(state.verified_boot_change(old_boot, unsuitable))
-
         import os, signal, subprocess, sys, time
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            report = Path(directory) / "test-report.json"
+            with (patch.object(runner_cli, "prepare_selection") as prepare,
+                  patch.object(runner_cli.sys, "stderr", io.StringIO()) as stderr):
+                self.assertEqual(runner_cli.main(["run", "--id", self.id(), "--json", str(report)]), 2)
+                prepare.assert_not_called()
+                self.assertIn("test execution is available only in GitHub Actions", stderr.getvalue())
+            self.assertFalse(report.exists())
+
+            manifest = Path(directory) / "selection.json"
+            self.assertEqual(runner_cli.main(["list", "--id", self.id(), "--json", str(manifest)]), 0)
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["selection_manifest"],
+                             runner_evidence.manifest((self.id(),)))
+
         events = []
         class Ordered(unittest.TestCase):
             @classmethod

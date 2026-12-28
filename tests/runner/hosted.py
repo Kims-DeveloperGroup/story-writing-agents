@@ -36,8 +36,7 @@ def hosted_options(args) -> dict[str, object] | None:
             or args.id or args.module or args.tier or args.failfast
             or type(args.json) is not str or not args.json):
         raise RunnerError("hosted methods require the audited profile and one full shard")
-    forbidden = ("STORY_WIRE_TEST_CAPTURE_DIR", METHOD_TOKEN_ENV, "STORY_LOCAL_CI_TOKEN",
-                 "STORY_LOCAL_CI_WORKER_STATE", "STORY_LOCAL_CI_GUEST_STATE")
+    forbidden = ("STORY_WIRE_TEST_CAPTURE_DIR", METHOD_TOKEN_ENV)
     if (os.environ.get("GITHUB_ACTIONS") != "true" or sys.platform != "linux"
             or any(name in os.environ for name in forbidden)):
         raise RunnerError("hosted methods require an isolated hosted Linux environment")

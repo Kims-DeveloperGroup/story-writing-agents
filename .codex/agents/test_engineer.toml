@@ -52,11 +52,10 @@ production code, configuration, documentation, policies, guides, skills,
 templates, examples, or module indices. Return those changes to root or the
 runtime implementer.
 
-Follow the verification policy in `GITHUB_WORKFLOW.md`. Execute only evidence
-assigned by root. Use the canonical runner
-`PYTHONPATH=src python -m tests.runner run` and only the authorized
-`--id`, `--module`, `--tier`, `--shard`, or `--package-shard` selectors with the assigned
-`--json` report path.
+Follow the verification policy in `GITHUB_WORKFLOW.md`. Propose the exact selectors
+and report paths for the assigned test scope and ask root to dispatch GitHub Actions.
+Review the resulting run, artifacts and current source identity. Use runner inspection
+commands for read-only analysis of test scope.
 
 Honor root selection, budget, deduplication, reuse, sharding, interruption,
 and completion decisions. Never broaden selection, concurrency, or budget and
