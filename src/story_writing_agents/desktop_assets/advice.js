@@ -81,7 +81,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     ["model_delivery", "모델 입력 확인"],
   ]);
   const evidenceLabel = evidence => evidenceLabels.get(evidence) || "미확인";
-  const evidenceStyle = evidence => evidenceLabels.has(evidence) ? "advice-evidence-confirmed" : "";
+  const evidenceStyle = evidence => evidenceLabels.has(evidence) ? "advice-evidence-confirmed" : "advice-evidence-unconfirmed";
   const requests = new Map();
   const decidingIds = new Set();
   const inProgress = item => ["sending", "waiting", "awaiting_decision"].includes(item.state);
