@@ -16,6 +16,7 @@ from typing import BinaryIO
 from .errors import StoryWritingAgentsError
 from .git.session_contracts import GIT_SESSION_WORKTREE_SIBLING_SUFFIX
 from .interactive_terminal import MenuTheme
+from .provider_catalog import ProviderCatalog
 from .workspace.schema import validate_workspace_identifier
 from .workspace.writing_workspace import require_writing_workspace
 from .writing_advice_catalog import WritingAdviceCatalog
@@ -404,15 +405,45 @@ class _DesktopLobby:
                            if recheck and not self._refresh_advice(root) else None)
         discovery = self._catalog.snapshot()
         catalog = discovery.catalog if discovery is not None else None
-        result: dict[str, object] = {
-            "agents": self._advice.for_catalog(discovery).agent_choices(root),
-            "timeoutSeconds": self._advice.timeout_seconds,
-            "catalogState": discovery.state.value if discovery is not None else "loading",
-            "models": [{
+        agents = self._advice.agent_choices(root)
+        observations = {
+            str(agent["agent"]): self._catalog.antigravity_snapshot(
+                root, agent["model"], retry_failed=recheck, refresh=recheck,
+            )
+            for agent in agents if agent["provider"] == "antigravity"
+        }
+        _, availability, qualified = self._advice.execution_with_qualified_catalogs(
+            root, tuple(observations.values()),
+        )
+        observations = dict(zip(observations, qualified, strict=True))
+
+        def catalog_models(value: ProviderCatalog | None) -> list[dict[str, object]]:
+            models = value.models if value is not None else ()
+            return [{
                 "identity": model.identity, "label": model.label, "defaultEffort": model.default_effort,
                 "efforts": [{"identity": effort.identity, "label": effort.label} for effort in model.efforts],
-            } for model in catalog.models] if catalog is not None else [],
+            } for model in models]
+
+        result: dict[str, object] = {
+            "agents": agents,
+            "timeoutSeconds": self._advice.timeout_seconds,
+            "catalogState": discovery.state.value if discovery is not None else "loading",
+            "models": catalog_models(catalog),
         }
+        if observations:
+            result["catalogsByAgent"] = {
+                str(agent["agent"]): {
+                    "provider": agent["provider"],
+                    "availability": availability[str(agent["agent"])].state.value,
+                    "state": (observations[str(agent["agent"])].state.value
+                              if observations[str(agent["agent"])] is not None else "loading"),
+                    "effortModel": (observations[str(agent["agent"])].effort_model
+                                    if observations[str(agent["agent"])] is not None else None),
+                    "models": catalog_models(observations[str(agent["agent"])].catalog
+                                             if observations[str(agent["agent"])] is not None else None),
+                }
+                for agent in agents if agent["provider"] == "antigravity"
+            }
         if refresh_warning is not None:
             result["refreshWarning"] = refresh_warning
         if self._retired_sessions or (self._session is not None and self._session.advice_cleanup_pending):
@@ -468,9 +499,15 @@ class _DesktopLobby:
             case "advice-setting":
                 root = location.writing_root()
                 value = data["value"]
+                agent = _short_text(data["agent"])
+                field = _short_text(data["field"])
+                discovery = self._catalog.snapshot()
+                if field in ("model", "effort"):
+                    profile = self._advice.profiles(root).get(agent)
+                    if profile is not None and profile.provider == "antigravity":
+                        discovery = self._catalog.antigravity_snapshot(root, profile.model)
                 self._apply_advice(self._advice.update_agent(
-                    root, _short_text(data["agent"]), _short_text(data["field"]),
-                    None if value is None else _short_text(value), self._catalog.snapshot(),
+                    root, agent, field, None if value is None else _short_text(value), discovery,
                 ), persist=True)
             case "progress":
                 value = data["value"]
