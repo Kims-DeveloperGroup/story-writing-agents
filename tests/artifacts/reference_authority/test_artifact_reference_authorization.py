@@ -2384,7 +2384,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     with self.assertRaises(AntigravityAcpError, msg=fault) as raised, invocation:
                         exercise(invocation, Path(folder), (target,), fault)
                     if fault in ("spanning_response", "response_while_reading", "abandoned_prefix"):
-                        self.assertEqual(raised.exception.code, "response")
+                        self.assertEqual(raised.exception.code, "read_output")
                     if fault == "spanning_response":
                         self.assertIn("complete advisory response before finishing its reads", str(raised.exception))
                     if fault == "abandoned_prefix":
@@ -2501,7 +2501,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             auth = fault == "authentication"
             unreadable = fault in ("repeated_denied_page", "unclosed_denied_page")
             optional_large = fault in ("large_optional", "citation_overflow")
-            lazy = unreadable or optional_large or fault in ("large_whole", "large_truncated")
+            early_source_failure = fault == "early_source_failure"
+            lazy = unreadable or optional_large or early_source_failure or fault in ("large_whole", "large_truncated")
             stale = fault == "stale_before_submit"
             invocation = None if public or auth or lazy or stale or observing or checking_suffix else NativeReadInvocation.capture(
                 self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
@@ -2626,6 +2627,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     large_entry = next(entry for entry in manifest if entry["path"] == source.path)
                     self.assertEqual(large_entry["page_count"], 1 if unreadable else 5)
                     self.assertIs(large_entry["has_unreadable_pages"], unreadable)
+                    if early_source_failure:
+                        self.assertEqual(citations["minItems"], 0)
+                        yield answer({"response_text": "Required source unavailable.", "cited_read_ids": []})
+                        yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
+                        return
                     if unreadable:
                         template = large_entry["read_path_template"]
                         read_id = next(read_ids)
@@ -2874,9 +2880,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             self.assertEqual(result.cited_sources, ())
                         else:
                             review = ReviewDocument(EXECUTION_SPECIALIST, large_source, large_sha256)
-                            if fault == "large_truncated":
-                                with self.assertRaises(AdviceSourceFailure):
+                            if early_source_failure or fault == "large_truncated":
+                                with self.assertRaises(AdviceSourceFailure) as failure:
                                     await service.advise(review, observer=observer)
+                                self.assertFalse(failure.exception.denied)
                                 self.assertNotIn("source_read", [event.args[0] for event in observer.call_args_list])
                                 stop.assert_awaited_once_with(process)
                                 return
@@ -3011,7 +3018,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(raised.exception.code, "configuration")
                         self.assertFalse(any("result" in message for message in sent))
                     if fault == "response_before_reading":
-                        self.assertEqual(raised.exception.code, "response")
+                        self.assertEqual(raised.exception.code, "read_output")
                     stop.assert_awaited_once_with(process)
                     self.assertEqual(invocation.receipts, (), fault)
             if configure_defaults:
@@ -3030,7 +3037,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         try:
             for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
                           "response_before_reading", "timeout", "public_warning", "public_tool", "authentication",
-                          "large_optional", "large_whole", "large_truncated", "citation_overflow", "stale_before_submit",
+                          "large_optional", "large_whole", "large_truncated", "early_source_failure",
+                          "citation_overflow", "stale_before_submit",
                           "repeated_denied_page", "unclosed_denied_page", "default-profile", "default-effort",
                           "configuration-effort", "observe-options", "observe-no-effort", "observe-duplicate-effort",
                           "observe-invalid-effort", "observe-omission", "observe-timeout", "model-suffix",

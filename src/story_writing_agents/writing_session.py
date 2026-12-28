@@ -450,6 +450,8 @@ class WritingSession:
             try:
                 response = await run()
             except AdvisoryProviderAuthenticationRequired as error:
+                if not error.before_submit:
+                    raise OutlineUnavailable(str(error)) from None
                 adapter = resolve_advisory_provider(call.profile.provider)
                 executable = call.executable
                 outline = self._outline_help

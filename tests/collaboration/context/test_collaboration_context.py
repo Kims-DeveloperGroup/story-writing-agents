@@ -3463,11 +3463,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         attachment.replace_reference_selections(view.revision, view.state_revision, (auth_reference,))
         auth = AsyncMock()
         adapter = SimpleNamespace(browser_login=AsyncMock())
-        needs_auth = AdvisoryProviderAuthenticationRequired("Fixture pre-submit sign-in")
+        before_submit = False
 
         async def submit_fixture(turn, **options):
             if plot.await_count == 1:
-                raise needs_auth
+                raise AdvisoryProviderAuthenticationRequired("Fixture sign-in needed", before_submit=before_submit)
             self.assertEqual((options["provider"], options["model"], options["effort"]),
                              ("antigravity", "gemini-4-hydrogen", "low"))
             todo_ids = turn.output_schema["properties"]["todo_dispositions"]["properties"]
@@ -3508,6 +3508,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                   patch.object(writing_session, "resolve_advisory_provider", return_value=adapter),
                   patch.object(writing_session, "request_browser_authentication", auth),
                   patch.object(writing_session, "run_plot_outline", side_effect=submit_fixture) as plot):
+                view = set_auth_change(change_unrelated_role)
+                with self.assertRaisesRegex(OutlineUnavailable, "Fixture sign-in needed"):
+                    await attachment.reevaluate(view.revision, view.state_revision)
+                auth.assert_not_awaited()
+                plot.assert_awaited_once()
+                self.assertEqual(attachment.view().text, view.text)
+
+                before_submit = True
                 view = set_auth_change(change_unrelated_role)
                 await attachment.reevaluate(view.revision, view.state_revision)
                 first, retried = [call.args[0] for call in plot.await_args_list]

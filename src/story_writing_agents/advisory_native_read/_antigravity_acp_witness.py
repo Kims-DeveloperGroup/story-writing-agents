@@ -427,9 +427,9 @@ class AntigravityAcpWitness:
             return
         answer = "".join(fragments)
         if "}" in text and _starts_with_json_object(answer):
-            raise AntigravityAcpError("response", "AGY sent a complete advisory response before finishing its reads")
+            raise AntigravityAcpError("read_output", "AGY sent a complete advisory response before finishing its reads")
         if _ADVICE_ANSWER_PREFIX.match(answer) is not None:
-            raise AntigravityAcpError("response", "AGY began its advisory response before finishing its reads")
+            raise AntigravityAcpError("read_output", "AGY began its advisory response before finishing its reads")
 
     def _observe_message(self, update: dict[str, object]) -> None:
         message_id = _identifier(update.get("messageId"))
