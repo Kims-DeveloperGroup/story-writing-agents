@@ -697,11 +697,12 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const back = context.thread ? conversations : ready;
     const submitButton = page({ view: "advice-conversation", title: context.thread?.conversation.title || context.expert.label,
       items: [transcript], back, skipFocus, primary: ["질문 보내기", send, true] });
+    const backButton = actions.firstElementChild;
     // Keep the composer outside the scrolling transcript and footer controls.
     composer.hidden = false;
     composer.replaceChildren(pending, field("내 메시지", input));
     laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, authentication,
-      authKey: "", submitButton, signature: "" };
+      authKey: "", backButton, submitButton, signature: "" };
     input.addEventListener("input", () => { submitButton.disabled = Boolean(activeRequest(context.key)) || !input.value.trim(); });
     function send() {
       if (activeRequest(context.key) || !input.value.trim()) return;
@@ -831,6 +832,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     view.authKey = key;
     const box = view.authentication;
     box.replaceChildren();
+    view.backButton.setAttribute("aria-keyshortcuts", "Escape");
     if (!item || !["required", "signing_in", "code_required", "authenticated"].includes(state)) return;
     if (state === "authenticated") {
       box.append(note("원래 요청을 다시 확인하고 있습니다."));
@@ -852,9 +854,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         code.value = "";
         if (value) requestAuthentication(item, "editor-advice-sign-in-code", value);
       }, undefined, "primary");
+      code.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
+        event.preventDefault();
+        submit.click();
+      });
       box.append(note("Google에서 발급한 인증 코드를 입력하세요."), code, submit);
+      if (visible() && !document.querySelector("dialog:modal")) focusControl(code);
     }
-    box.append(control("취소", () => requestAuthentication(item, "editor-advice-cancel")));
+    view.backButton.removeAttribute("aria-keyshortcuts");
+    box.append(control("취소", () => requestAuthentication(item, "editor-advice-cancel"), "Escape"));
   }
 
   async function requestAuthentication(item, action, code) {
