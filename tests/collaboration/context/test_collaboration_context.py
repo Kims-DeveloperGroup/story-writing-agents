@@ -965,6 +965,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             def abort(self):
                 self.is_open = False
 
+            async def aclose(self):
+                self.abort()
+
             async def run(inner, invocation, *, user_request, on_submit, model, timeout_seconds, effort=None, observer=None, **_):
                 self.assertFalse(inner._virtual_sources_only)
                 inner.is_open = True
