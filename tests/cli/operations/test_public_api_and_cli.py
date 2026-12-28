@@ -3770,6 +3770,7 @@ class CliTests(unittest.TestCase):
                 for label in ("요청한 제공자(Story)", "요청한 모델", "요청한 추론 수준", "응답 제한 시간", "로컬 소요 시간(호출)"):
                     self.assertEqual(metadata[label], "미확인")
                 self._assert_graphical_file_authentication(lobby._session, worktree, request, exchange, frame, history)
+                self._assert_graphical_advice_authentication(lobby._session, document, path, exchange, frame, history)
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
             self._assert_writing_advice_catalog(root, worktree)
 
@@ -3890,6 +3891,105 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), body.encode())
                     self.assertNotIn(code, json.dumps(replies))
                 finally:
+                    session.update_advice_settings(profiles, languages)
+
+    def _assert_graphical_advice_authentication(self, session, document, path, exchange, frame, history):
+        import asyncio
+        from threading import Event
+        from time import monotonic, sleep
+
+        from story_writing_agents import writing_advisory_host, writing_session
+        from story_writing_agents.advisory_native_read import antigravity
+        from story_writing_agents.advisory_provider import AdvisoryProviderAuthenticationRequired
+        from story_writing_agents.writing_codex_path import LocalPathIdentity
+
+        approval_received, finish_login = Event(), Event()
+        attempts, writes, replies = [], [], []
+        code = "synthetic-advice-login-code"
+        held_question, uncertain_question = "Advice held during sign-in", "Advice with uncertain delivery"
+        saved = document.read_bytes()
+
+        async def advise(_invocation, *, user_request, on_submit, **options):
+            question = json.loads(user_request)["question"]
+            attempts.append((question, options["model"], options["effort"]))
+            if question == uncertain_question:
+                on_submit()
+                writes.append(question)
+            raise AdvisoryProviderAuthenticationRequired("Synthetic sign-in request", before_submit=True)
+
+        async def google_login(_executable, *, open_browser, request_code):
+            self.assertEqual(await request_code(), code)
+            approval_received.set()
+            while not finish_login.is_set():
+                await asyncio.sleep(0.01)
+
+        def dispatch(action, /, *, ok=True, **data):
+            reply, = exchange(frame(action, action, **data))
+            replies.append(reply)
+            self.assertIs(reply["ok"], ok, reply)
+            return reply.get("result")
+
+        def start(question):
+            return dispatch("editor-advice-start", action="editor-ask", document_path=path, arguments={
+                "agent_id": PLOT_ARCHITECT, "question": question, "sources": [], "mode": None,
+            })["request_id"]
+
+        def poll(request_id, *, state="sending", authentication=None):
+            deadline = monotonic() + 5
+            while monotonic() < deadline:
+                result = dispatch("editor-advice-poll", request_id=request_id)
+                if result["state"] == state and (
+                    result.get("authentication", {}).get("status") == authentication
+                ):
+                    return result
+                if result["state"] in {"completed", "failed", "cancelled"}:
+                    break
+                sleep(0.01)
+            self.fail(f"Advice did not reach {state}/{authentication}: {result}")
+
+        profiles, languages = session._profiles, session._languages
+        model = "gemini-4-hydrogen"
+        plot = replace(profiles[PLOT_ARCHITECT], provider="antigravity", model=model, effort="low")
+        with tempfile.NamedTemporaryFile() as executable:
+            location = LocalPathIdentity.capture(Path(executable.name), directory=False)
+            with (
+                mock.patch.object(writing_session, "find_story_antigravity", return_value=location),
+                mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=location),
+                mock.patch.object(antigravity, "run_antigravity_acp_advice", side_effect=advise),
+                mock.patch.object(antigravity, "run_antigravity_browser_login", side_effect=google_login) as login,
+            ):
+                session.update_advice_settings({**profiles, PLOT_ARCHITECT: plot}, languages)
+                try:
+                    held = start(held_question)
+                    self.assertFalse(poll(held, authentication="required")["accepted"])
+                    dispatch("editor-advice-sign-in", request_id=held)
+                    poll(held, authentication="code_required")
+                    dispatch("editor-advice-sign-in-code", request_id=held, code=code)
+                    self.assertTrue(approval_received.wait(5))
+                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: replace(plot, effort="high")}, languages)
+                    finish_login.set()
+                    stale = poll(held, state="failed", authentication="authenticated")
+                    self.assertEqual((stale["outcome"]["status"], stale["outcome"]["advice"]), ("stale", None))
+                    self.assertEqual((attempts, writes), ([(held_question, model, "low")], []))
+                    self.assertEqual(document.read_bytes(), saved)
+
+                    uncertain = start(uncertain_question)
+                    failed = poll(uncertain, state="failed")
+                    self.assertFalse(failed["accepted"])
+                    self.assertIsNone(failed["outcome"]["advice"])
+                    self.assertIn("자동 재개하지 않았습니다", failed["outcome"]["message"])
+                    dispatch("editor-advice-sign-in", ok=False, request_id=uncertain)
+                    self.assertEqual(poll(uncertain, state="failed")["outcome"], failed["outcome"])
+                    self.assertEqual(attempts, [(held_question, model, "low"), (uncertain_question, model, "high")])
+                    self.assertEqual(writes, [uncertain_question])
+                    login.assert_awaited_once()
+                    self.assertEqual(document.read_bytes(), saved)
+                    entries = history(activity="ask", limit=2)["entries"]
+                    self.assertEqual({entry["display_title"] for entry in entries}, {held_question, uncertain_question})
+                    details = [dispatch("editor-history-read", record_id=entry["record_id"]) for entry in entries]
+                    self.assertNotIn(code, json.dumps((replies, details, attempts)))
+                finally:
+                    finish_login.set()
                     session.update_advice_settings(profiles, languages)
 
     def _assert_graphical_session_history(self, session, request, exchange, frame, history, conversation, path, digest):
