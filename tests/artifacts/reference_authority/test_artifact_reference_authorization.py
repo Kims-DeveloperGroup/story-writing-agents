@@ -2657,6 +2657,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     citations = schema["properties"]["cited_read_ids"]
                     addresses = citations["items"]["enum"]
                     self.assertEqual((len(addresses), citations["maxItems"]), (64, 16))
+                    self.assertEqual(citations["minItems"], 0 if unreadable or optional_large else 1)
                     read_ids = iter(addresses)
                     source = unreadable_source if unreadable else large_source
                     self.assertEqual({entry["path"]: entry["required"] for entry in manifest},
@@ -2665,7 +2666,6 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertEqual(large_entry["page_count"], 1 if unreadable else 5)
                     self.assertIs(large_entry["has_unreadable_pages"], unreadable)
                     if early_source_failure:
-                        self.assertEqual(citations["minItems"], 0)
                         yield answer({"response_text": "Required source unavailable.", "cited_read_ids": []})
                         yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
                         return
@@ -3104,6 +3104,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(json.loads(published[0][1]["text"]), result.response)
                         source = published[1][1]
                         prompt = next(request for request in sent if request.get("method") == "session/prompt")
+                        recorded, = (call.args[1] for call in observer.call_args_list if call.args[0] == "prompt")
+                        self.assertEqual(set(prompt["params"]), {"sessionId", "prompt"})
+                        supplied = json.loads(prompt["params"]["prompt"][0]["text"].rsplit("Expected response schema: ", 1)[1])
+                        self.assertEqual((recorded["schema_mode"], recorded["schema"], supplied), ("host_validated", schema, schema))
                         self.assertEqual((source["session_id"], source["prompt_rpc_id"], source["message_id"],
                                           source["execution_id"], source["call_id"]),
                                          (_AGY_CONVERSATION, prompt["id"], "step-3", "call-0", invocation.call_id))
