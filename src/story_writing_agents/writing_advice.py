@@ -501,7 +501,7 @@ def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[
         properties["cited_read_ids"] = {
             "type": "array",
             "items": {"type": "string", "enum": list(read_ids)},
-            "minItems": 1 if purpose is AdvicePurpose.SPECIALIST_REVIEW else 0,
+            "minItems": 0,
             "maxItems": min(len(read_ids), MAX_REFERENCE_COUNT),
         }
     return {

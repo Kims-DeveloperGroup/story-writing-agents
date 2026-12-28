@@ -2657,7 +2657,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     citations = schema["properties"]["cited_read_ids"]
                     addresses = citations["items"]["enum"]
                     self.assertEqual((len(addresses), citations["maxItems"]), (64, 16))
-                    self.assertEqual(citations["minItems"], 0 if unreadable or optional_large else 1)
+                    self.assertEqual(citations["minItems"], 0)
+                    self.assertIn("A review must cite at least one delivered read.", text)
+                    self.assertIn("report the source problem with an empty cited_read_ids array.", text)
                     read_ids = iter(addresses)
                     source = unreadable_source if unreadable else large_source
                     self.assertEqual({entry["path"]: entry["required"] for entry in manifest},
