@@ -2875,6 +2875,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         listener = mock.MagicMock()
         listener.__aenter__.return_value = ("http://fixture", "fixture-token")
         with (
+            mock.patch("story_writing_agents.advisory_native_read.codex.CodexNativeAdviceThread", native.CodexNativeAdviceThread),
             mock.patch.object(native, "_validate_launch", return_value=Path(sys.executable)),
             mock.patch.object(native, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
             mock.patch.object(native, "_launch_thread_process", side_effect=launch),
