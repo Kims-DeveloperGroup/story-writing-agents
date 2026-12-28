@@ -1606,11 +1606,19 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                      (receipt.source_sha256, receipt.selected_sha256, receipt.selected_utf8_bytes))
         asyncio.run(indexed_wrapper_delivery())
 
+        originator_override = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
+        inherited_environment = {originator_override: "fixture-originator", "CODEX_HOME": "/fixture/codex-home"}
+
+        def assert_launch_environment(launch, parent_environment):
+            expected = parent_environment.copy()
+            del expected[originator_override]
+            self.assertTrue(launch.await_args.kwargs["env"] == expected, "Unexpected Codex child environment")
+            self.assertTrue(os.environ == parent_environment, "Codex launch changed the parent environment")
+
         async def virtual_thread_scope():
             from tempfile import TemporaryDirectory
             from story_writing_agents.advisory_native_read import _codex_app_server as native_server
-            process = mock.Mock(returncode=None, wait=mock.AsyncMock(return_value=0))
-            transport = mock.Mock()
+            transport = mock.Mock(get_returncode=mock.Mock(return_value=None), _wait=mock.AsyncMock(return_value=0))
             connection = mock.Mock(
                 open=mock.AsyncMock(return_value=_CODEX_THREAD), rebind=mock.AsyncMock(),
                 turn=mock.AsyncMock(return_value={"message": "Consider a motivation."}),
@@ -1622,12 +1630,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     "instructions": "Use authorized sources.", "output_schema": {"type": "object"},
                     "timeout_seconds": 30}
             with (
+                mock.patch.dict(os.environ, inherited_environment),
                 mock.patch.object(native_server, "_validate_launch", return_value=args["executable"]),
                 mock.patch.object(native_server, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
-                mock.patch.object(native_server, "_launch_thread_process", new=mock.AsyncMock(return_value=(process, transport))) as launch,
+                mock.patch.object(asyncio.get_running_loop(), "subprocess_exec",
+                                  new=mock.AsyncMock(return_value=(transport, mock.Mock()))) as launch,
                 mock.patch.object(native_server, "_AppServer", return_value=connection),
                 mock.patch.object(CodexReadExecutor, "listen", return_value=listener),
             ):
+                parent_environment = os.environ.copy()
                 try:
                     for content in (old_draft, new_draft):
                         current = NativeReadInvocation.capture_virtual(
@@ -1639,6 +1650,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertNotIn("motivation.", prompt)
                         self.assertIn(hashlib.sha256(content).hexdigest(), prompt)
                     launch.assert_awaited_once()
+                    assert_launch_environment(launch, parent_environment)
                     connection.open.assert_awaited_once()
                     connection.rebind.assert_awaited_once()
                     self.assertEqual([call.kwargs["reused_thread"] for call in connection.turn.await_args_list], [False, True])
@@ -1994,10 +2006,12 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 listener.__aenter__.return_value = ("http://fixture", "fixture-token")
                 listener.__aexit__.side_effect = close_listener
                 with (
+                    mock.patch.dict(os.environ, inherited_environment),
                     mock.patch.object(native, "_validate_launch", return_value=Path("/fixture/codex")),
                     mock.patch.object(native, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
                     mock.patch.object(CodexReadExecutor, "listen", return_value=listener),
-                    mock.patch.object(native, "_launch", new=mock.AsyncMock(return_value=process)),
+                    mock.patch.object(asyncio, "create_subprocess_exec",
+                                      new=mock.AsyncMock(return_value=process)) as launch,
                     mock.patch.object(native, "_AppServer", return_value=connection),
                     mock.patch.object(thread, "_open_turn", return_value=(connection, _CODEX_THREAD)),
                     mock.patch.object(thread, "_require_open"),
@@ -2005,6 +2019,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         side_effect=TimeoutError("Fixture cleanup timeout") if failure in ("cleanup", "deadline cleanup", "cancel cleanup") else None)) as stop,
                     mock.patch.object(asyncio, "timeout", side_effect=deadline),
                 ):
+                    parent_environment = os.environ.copy()
                     entry = retained.run if continued else adapter.run_once
                     try:
                         return await entry(invocation, executable=Path("/fixture/codex"), model=None,
@@ -2013,6 +2028,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     finally:
                         listener.__aexit__.assert_awaited_once()
                         if not continued:
+                            launch.assert_awaited_once()
+                            assert_launch_environment(launch, parent_environment)
                             stop.assert_awaited_once_with(process)
 
             for continued in (False, True):
