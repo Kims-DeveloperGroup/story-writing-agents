@@ -2650,10 +2650,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         agy_profile = replace(initial_profiles[PLOT_ARCHITECT], provider="antigravity",
                               model="gemini-4-hydrogen", effort="low")
         attachment = session.open_outline_help(unsaved)
-        saved_path = worktree / outline_path
+        auth_reference = ArtifactReference(commands.AuthoringTarget.NARRATIVE_RULES.value)
+        saved_path = worktree / auth_reference.path
         saved_bytes = saved_path.read_bytes()
         view = attachment.view()
-        attachment.replace_reference_selections(view.revision, view.state_revision, (saved_reference,))
+        attachment.replace_reference_selections(view.revision, view.state_revision, (auth_reference,))
         auth = AsyncMock(return_value=True)
         adapter = SimpleNamespace(browser_login=AsyncMock())
         needs_auth = AdvisoryProviderAuthenticationRequired("Fixture pre-submit sign-in")
@@ -2680,7 +2681,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 first, retried = [call.args[0] for call in plot.await_args_list]
                 self.assertIs(first, retried)
                 self.assertEqual([item.path for item in first.references if item.writer_selected],
-                                 ["saved/" + outline_path])
+                                 ["saved/" + auth_reference.path])
                 auth.assert_awaited_once()
 
                 async def change_saved_reference(*_):
