@@ -145,18 +145,20 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             path = "manuscript/part-01/manual.md"
             saved_path = session.root / path
             result = editor.submit(writing.CreateManuscript(path))
-            if result.status is writing.CommandStatus.AWAITING_DECISION:
-                _, result = ignored(result)
+            _, result = ignored(result)
             self.assertIs(result.status, writing.CommandStatus.COMPLETED)
             readiness_warnings = result.warnings
             self.assertFalse(saved_path.exists())
             self.assertIsNone(load_session_writing_document(binding, path).sha256)
 
+            def complete_manuscript_command(command):
+                pending = editor.submit(command)
+                self.assertEqual(pending.warnings, readiness_warnings)
+                _, completed = ignored(pending)
+                self.assertIs(completed.status, writing.CommandStatus.COMPLETED)
+
             buffer = "First line\r\n둘째 줄\rLast line"
-            self.assertIs(
-                editor.submit(writing.SaveDocument(path, None, buffer)).status,
-                writing.CommandStatus.COMPLETED,
-            )
+            complete_manuscript_command(writing.SaveDocument(path, None, buffer))
             self.assertEqual(saved_path.read_bytes(), buffer.encode("utf-8"))
             opened = load_session_writing_document(binding, path)
             self.assertEqual(opened.text, buffer)
@@ -178,7 +180,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             self.assertIn(path, tuple(source.path for source in connected_editor.session.available_sources))
 
             occupied = "manuscript/part-01/occupied.md"
-            self.assertIs(editor.submit(writing.CreateManuscript(occupied)).status, writing.CommandStatus.COMPLETED)
+            complete_manuscript_command(writing.CreateManuscript(occupied))
             self.assertFalse((session.root / occupied).exists())
             (session.root / occupied).write_bytes(b"external first save")
             saved_path.write_bytes(b"external revision")
@@ -191,10 +193,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
 
             unrelated_document = "manuscript/part-01/unrelated-link.md"
             escaping_link = "[Existing link](../../../outside.md)"
-            self.assertIs(
-                editor.submit(writing.SaveDocument(unrelated_document, None, escaping_link)).status,
-                writing.CommandStatus.COMPLETED,
-            )
+            complete_manuscript_command(writing.SaveDocument(unrelated_document, None, escaping_link))
             current = load_session_writing_document(binding, path)
             assert current.sha256 is not None
             destination = "manuscript/part-02/renamed.md"
@@ -222,10 +221,7 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             self.assertFalse(saved_path.exists())
             self.assertEqual((session.root / destination).read_bytes(), b"external revision")
             self.assertEqual((session.root / link).read_bytes(), updated_link)
-            self.assertIs(
-                editor.submit(writing.DeleteManuscript(destination, current.sha256, confirmed=True)).status,
-                writing.CommandStatus.COMPLETED,
-            )
+            complete_manuscript_command(writing.DeleteManuscript(destination, current.sha256, confirmed=True))
             self.assertFalse((session.root / destination).exists())
             self.assertEqual((session.root / unrelated_document).read_bytes(), escaping_link.encode("utf-8"))
             self.assertEqual(self.run_git(session.root, "ls-files", "--stage", "-z").stdout, index_before)
@@ -329,20 +325,51 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
             premature = writing.CommandDecision(preview.preview_id, writing.DecisionChoice.IGNORE)
             self.assertIs(commit.decide(premature).status, status.STALE)
 
-            pending = commit.confirm(preview.preview_id)
-            self.assertIs(pending.status, status.AWAITING_DECISION, pending)
-            assert pending.pending_id is not None
-            self.assertEqual(
-                tuple((warning.path, warning.line, warning.related_path) for warning in pending.warnings
-                      if warning.code is writing.WarningCode.BROKEN_REFERENCE),
-                ((link, 1, original),),
-            )
+            def final_confirmation(preview):
+                pending = commit.confirm(preview.preview_id)
+                self.assertIs(pending.status, status.AWAITING_DECISION, pending)
+                assert pending.pending_id is not None
+                self.assertEqual(
+                    tuple((warning.path, warning.line, warning.related_path) for warning in pending.warnings
+                          if warning.code is writing.WarningCode.BROKEN_REFERENCE),
+                    ((link, 1, original),),
+                )
+                ignore = writing.CommandDecision(pending.pending_id, writing.DecisionChoice.IGNORE)
+                approval = commit.decide(ignore)
+                self.assertIs(approval.status, status.AWAITING_COMMIT_CONFIRMATION)
+                self.assertEqual(approval.request_id, pending.request_id)
+                self.assertNotIn(approval.pending_id, (None, pending.pending_id, preview.preview_id))
+                self.assertIs(commit.decide(ignore).status, status.STALE)
+                self.assertIs(commit.confirm(preview.preview_id).status, status.STALE)
+                return approval.pending_id
+
+            selected_before = (worktree / final).read_bytes()
+            cancelled_id = final_confirmation(preview)
             self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
-            ignore = writing.CommandDecision(pending.pending_id, writing.DecisionChoice.IGNORE)
-            committed = commit.decide(ignore)
+            self.assertIs(commit.finish_confirmation(cancelled_id, approved=False).status, status.CANCELLED)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            self.assertEqual((worktree / final).read_bytes(), selected_before)
+            self.assertFalse((worktree / original).exists())
+            self.assertEqual((worktree / link).read_bytes(), after_link.encode("utf-8"))
+            self.assertEqual((worktree / raw).read_bytes(), b"External unselected bytes\r\n")
+
+            changed_id = final_confirmation(commit.prepare(selected, message))
+            changed_text = final_text + "\r\nSaved after the confirmation opened."
+            file_action(writing.SaveDocument(final, saved_revision(final), changed_text))
+            self.assertIs(commit.finish_confirmation(changed_id, approved=True).status, status.STALE)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            self.assertEqual((worktree / final).read_bytes(), changed_text.encode("utf-8"))
+            file_action(writing.SaveDocument(final, saved_revision(final), final_text))
+
+            preview = commit.prepare(selected, message)
+            final_id = final_confirmation(preview)
+            self.assertNotEqual(final_id, cancelled_id)
+            self.assertIs(commit.finish_confirmation(cancelled_id, approved=True).status, status.STALE)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            committed = commit.finish_confirmation(final_id, approved=True)
             self.assertIs(committed.status, status.COMPLETED, committed)
             self.assertIs(commit.confirm(preview.preview_id).status, status.STALE)
-            self.assertIs(commit.decide(ignore).status, status.STALE)
+            self.assertIs(commit.finish_confirmation(final_id, approved=True).status, status.STALE)
             self.assertEqual(git("rev-parse", "HEAD^"), head)
             self.assertEqual(git("rev-parse", "HEAD^{tree}").strip().decode("ascii"), preview.predicted_tree)
             self.assertEqual(git("write-tree"), git("rev-parse", "HEAD^{tree}"))
@@ -425,7 +452,9 @@ class WorkspaceSessionResourceCompositionTests(GitSessionResourceGitTestCase):
                 result = session.confirm_commit(preview.preview_id)
                 if result.status is status.AWAITING_DECISION:
                     assert result.pending_id is not None
-                    result = session.decide_commit(writing.CommandDecision(result.pending_id, writing.DecisionChoice.IGNORE))
+                    final = session.decide_commit(writing.CommandDecision(result.pending_id, writing.DecisionChoice.IGNORE))
+                    self.assertIs(final.status, status.AWAITING_COMMIT_CONFIRMATION)
+                    result = session.finish_commit_confirmation(final.pending_id, approved=True)
                 self.assertIs(result.status, status.COMPLETED, result)
                 self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD^").stdout, before)
                 self.assertEqual(self.run_git(worktree, "rev-parse", "HEAD^{tree}").stdout.strip().decode(), preview.predicted_tree)

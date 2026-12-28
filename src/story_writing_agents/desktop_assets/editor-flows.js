@@ -275,6 +275,9 @@ function createEditorFlows({
     rememberHistoryWarning(result, context);
     if (result.status === "completed") return onComplete(result);
     if (result.status === "awaiting_decision") return warning(result, onComplete, decision, onCancel, context);
+    if (result.status === "awaiting_commit_confirmation" && context?.confirmCommit) {
+      return context.confirmCommit(result.pending_id);
+    }
     if (result.status === "cancelled") return onCancel();
     const abandoned = context?.onFailure?.();
     if (result.status === "stale") {
@@ -375,7 +378,7 @@ function createEditorFlows({
         list.setAttribute("role", "region");
         list.setAttribute("aria-label", "커밋 경고");
         list.append(...cards);
-        const guidance = node("p", "한 번 무시를 선택하면 확인한 커밋을 계속합니다. 취소하면 저장된 변경 사항으로 돌아갑니다.", "commit-warning-guidance");
+        const guidance = node("p", "한 번 무시를 선택하면 최종 커밋 미리보기가 열립니다. 취소하면 저장된 변경 사항으로 돌아갑니다.", "commit-warning-guidance");
         fields = [list, guidance];
       }
       if (rename) {
@@ -856,7 +859,7 @@ function createEditorFlows({
     if (draft.inspected) invoke(() => inspect(draft.inspected));
   }
 
-  function commitPreview(prepared, draft) {
+  function commitPreview(prepared, draft, finalId = null) {
     const message = node("input");
     message.value = prepared.message;
     message.readOnly = true;
@@ -876,36 +879,44 @@ function createEditorFlows({
     const retained = draft.paths.filter(item => !selection.has(item.path));
     const details = [node("h3", "커밋할 변경 내용"), node("p", [...selection].join(" · "), "path"), diffView(prepared.diff), messageField];
     if (retained.length === 1) details.push(node("p", retained[0].path + " 파일은 작업 트리에 남습니다."));
-    const actions = commitScreen("로컬 커밋 확인", "선택한 경로와 메시지, 커밋할 변경 내용을 확인하세요.",
+    const title = finalId ? "최종 커밋 확인" : "로컬 커밋 확인";
+    const description = finalId ? "경고를 한 번 무시했습니다. 이 변경 내용을 커밋하려면 확인을 선택하세요." :
+      "선택한 경로와 메시지, 커밋할 변경 내용을 확인하세요.";
+    const actions = commitScreen(title, description,
       [node("h3", "선택한 파일"), node("p", prepared.paths.length + "개 선택됨 · " + retained.length + "개는 작업 트리에 남음"), rows, commitMeta(prepared)],
       details,
-      [["뒤로", back], ["로컬 커밋 확인", async () => {
-        if (busy) return;
-        busy = true;
-        actions[0].disabled = actions[1].disabled = true;
-        const complete = async () => {
-          const { outcome } = await request("commit-status");
-          show({
-            title: "로컬 커밋 생성됨",
-            view: "commit-done",
-            description: getState().session + " 세션의 선택한 변경 사항을 커밋했습니다.",
-            fields: [
-              outcomeCard((outcome?.commit_id || outcome?.commit) ? "커밋 " + (outcome.commit_id || outcome.commit).slice(0, 7) : "저장된 변경 사항 커밋 완료", prepared.message),
-              node("p", "세션에 남은 저장된 변경 사항을 확인하세요.", "editor-dialog-description")
-            ],
-            controls: [["집필로 돌아가기", close], ["커밋 상태", commitStatus, "primary"]]
-          });
-        };
-        try {
-          const result = await request("commit-confirm", { preview_id: prepared.preview_id });
-          setCommitOpen(false);
-          const cancel = () => { close(); return back(); };
-          await present(result, complete, "commit-decide", cancel);
-        } finally {
-          busy = false;
-          actions[0].disabled = actions[1].disabled = false;
-        }
-      }, "primary"]]);
+      [[finalId ? "취소" : "뒤로", () => finalId ? finish(false) : back()], [title, () => finish(true), "primary"]]);
+
+    async function finish(approved) {
+      if (busy) return;
+      busy = true;
+      actions[0].disabled = actions[1].disabled = true;
+      const complete = async () => {
+        const { outcome } = await request("commit-status");
+        show({
+          title: "로컬 커밋 생성됨",
+          view: "commit-done",
+          description: getState().session + " 세션의 선택한 변경 사항을 커밋했습니다.",
+          fields: [
+            outcomeCard((outcome?.commit_id || outcome?.commit) ? "커밋 " + (outcome.commit_id || outcome.commit).slice(0, 7) : "저장된 변경 사항 커밋 완료", prepared.message),
+            node("p", "세션에 남은 저장된 변경 사항을 확인하세요.", "editor-dialog-description")
+          ],
+          controls: [["집필로 돌아가기", close], ["커밋 상태", commitStatus, "primary"]]
+        });
+      };
+      try {
+        const result = finalId ?
+          await request("commit-finish-confirmation", { pending_id: finalId, approved }) :
+          await request("commit-confirm", { preview_id: prepared.preview_id });
+        setCommitOpen(false);
+        const cancel = () => { close(); return back(); };
+        const context = { confirmCommit: id => commitPreview(prepared, draft, id) };
+        await present(result, complete, "commit-decide", cancel, context);
+      } finally {
+        busy = false;
+        actions[0].disabled = actions[1].disabled = false;
+      }
+    }
   }
 
   function outcomeCard(label, detail, danger = false) {

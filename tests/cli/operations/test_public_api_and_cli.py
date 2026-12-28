@@ -3735,8 +3735,20 @@ class CliTests(unittest.TestCase):
             confirmed = request("commit-confirm", preview_id=preview["preview_id"])
             self.assertEqual(confirmed["status"], "awaiting_decision", confirmed)
             self.assertTrue(confirmed["warnings"])
-            cancelled = request("commit-decide", pending_id=confirmed["pending_id"], choice="cancel")
+            final = request("commit-decide", pending_id=confirmed["pending_id"], choice="ignore")
+            self.assertEqual((final["status"], final["request_id"]),
+                             ("awaiting_commit_confirmation", confirmed["request_id"]), final)
+            self.assertNotEqual(final["pending_id"], confirmed["pending_id"])
+            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
+            for old_action, arguments in (
+                ("commit-confirm", {"preview_id": preview["preview_id"]}),
+                ("commit-decide", {"pending_id": confirmed["pending_id"], "choice": "ignore"}),
+            ):
+                self.assertEqual(request(old_action, **arguments)["status"], "stale")
+            cancelled = request("commit-finish-confirmation", pending_id=final["pending_id"], approved=False)
             self.assertEqual(cancelled["status"], "cancelled", cancelled)
+            replay = request("commit-finish-confirmation", pending_id=final["pending_id"], approved=True)
+            self.assertEqual(replay["status"], "stale", replay)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
             waiting_ids = self._assert_graphical_advice_waiting(request, exchange, frame, path)
             detached, = exchange(frame("detach", "back"))

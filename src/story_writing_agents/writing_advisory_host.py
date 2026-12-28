@@ -10,6 +10,10 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from .advisory_provider import (
+    AdvisoryProviderAuthenticationRequired, AdvisorySourceBinding, BrowserAuthenticationProvider,
+)
+from .advisory_provider_selection import resolve_advisory_provider
 from .agents import LEAD_ORCHESTRATOR
 from .errors import AdvisoryResponseTimeout
 from .provider_adapter import AgentExecutionProfile
@@ -32,6 +36,9 @@ from .writing_document_host import open_session_writing_documents
 from .writing_history import HistoryDisposition, HistoryRecording, HistoryWarning, WritingHistoryStore
 from .writing_response_metadata import ResponseMetadata
 from .writing_request_progress import without_request_acceptance
+from .writing_request_auth import (
+    open_login_browser, request_authentication_cancelled, request_browser_authentication, request_browser_code,
+)
 from .writing_commands import (
     AdvisoryClaim,
     AdvisoryJob,
@@ -49,6 +56,12 @@ from .writing_commands import (
 
 
 RunWritingAdvice = Callable[[Awaitable[AdviceMessage], str], Awaitable[AdviceMessage]]
+ResumeAdviceGuard = Callable[[str, AdviceProviderBinding], None]
+_DISCOVER_ANTIGRAVITY = object()
+
+
+class _AdviceResumeStale(AdviceStale):
+    """The original authorization changed while a login was pending."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +108,7 @@ class WritingAdvisoryHost:
         history: AdvisoryConversationStore | None = None,
         trace_history: WritingHistoryStore | None = None,
         trace_profiles: Mapping[str, AdviceProviderBinding] | None = None,
+        resume_guard: ResumeAdviceGuard | None = None,
     ) -> None:
         self._commands = commands
         self._service = service
@@ -102,6 +116,7 @@ class WritingAdvisoryHost:
         self._history = history
         self._trace_history = trace_history
         self._trace_profiles = trace_profiles or {}
+        self._resume_guard = resume_guard
         self._connection = WritingAdvisoryContinuation()
         self._conversation_id: str | None = None
         self._pending_conversation: tuple[str, AdvisoryConversationRequest] | None = None
@@ -121,14 +136,21 @@ class WritingAdvisoryHost:
         history: AdvisoryConversationStore | None = None,
         trace_history: WritingHistoryStore | None = None,
         acknowledgements: WritingWarningAcknowledgements | None = None,
+        antigravity_executable: Path | None | object = _DISCOVER_ANTIGRAVITY,
+        resume_guard: ResumeAdviceGuard | None = None,
     ) -> WritingAdvisoryHost:
         """Use the workspace's resolved provider choices for explicit advice."""
-        agy = (
-            find_story_antigravity(binding.resources.identity.main_root)
-            if any(profile.provider == "antigravity" for profile in profiles.values())
-            else None
-        )
-        executables = {"codex": codex_executable, "antigravity": agy.path if agy and agy.current() else None}
+        if antigravity_executable is _DISCOVER_ANTIGRAVITY:
+            agy = (
+                find_story_antigravity(binding.resources.identity.main_root)
+                if any(profile.provider == "antigravity" for profile in profiles.values()) else None
+            )
+            antigravity_executable = agy.path if agy and agy.current() else None
+        if antigravity_executable is not None and not isinstance(antigravity_executable, Path):
+            raise ValueError("The Antigravity executable must be an absolute path.")
+        if isinstance(antigravity_executable, Path) and not antigravity_executable.is_absolute():
+            raise ValueError("The Antigravity executable must be an absolute path.")
+        executables = {"codex": codex_executable, "antigravity": antigravity_executable}
         bindings = {
             agent_id: AdviceProviderBinding(
                 provider=profile.provider,
@@ -147,6 +169,7 @@ class WritingAdvisoryHost:
         return cls(
             commands, WritingAdviceService(_SessionAdviceSources(binding), bindings=bindings),
             binding=binding, history=history, trace_history=trace_history, trace_profiles=bindings,
+            resume_guard=resume_guard,
         )
 
     def adopt_execution(self, prepared: WritingAdvisoryHost) -> None:
@@ -157,6 +180,7 @@ class WritingAdvisoryHost:
         """
         self._service = prepared._service
         self._trace_profiles = prepared._trace_profiles
+        self._resume_guard = prepared._resume_guard
         previous = self._connection
         self._connection = WritingAdvisoryContinuation()
         self._conversation_id = None
@@ -313,6 +337,20 @@ class WritingAdvisoryHost:
                     else "The selected provider cannot verify delivery of the required sources."
                 )
                 outcome = self._fail(job, message)
+                if outcome.result.status is CommandStatus.AWAITING_DECISION:
+                    outcome = replace(outcome, result=replace(
+                        outcome.result, message=f"{outcome.result.message} {message}",
+                    ))
+            except _AdviceResumeStale as error:
+                record_error = type(error).__name__
+                if job.pending_id is not None:
+                    result = self._commands.cancel_advisory(job)
+                else:
+                    result = self._commands.finish_advisory(job, stale=True)
+                outcome = AdvisoryCommandOutcome(replace(
+                    result, status=CommandStatus.STALE,
+                    message="로그인 중 요청이나 저장 상태가 변경되었습니다. 현재 상태에서 다시 요청하세요.",
+                ))
             except AdviceStale as error:
                 record_error = type(error).__name__
                 outcome = AdvisoryCommandOutcome(self._commands.finish_advisory(job, stale=True))
@@ -340,6 +378,89 @@ class WritingAdvisoryHost:
             )
         return self._with_history_warnings(outcome, job.command.request_id)
 
+    async def _invoke_with_authentication(
+        self, job: AdvisoryJob, agent: str,
+        invoke: Callable[[tuple[AdvisorySourceBinding, ...] | None, Callable[[], None] | None], Awaitable[AdviceMessage]],
+        submitted: Callable[[], bool], attempted: Callable[[], bool],
+    ) -> AdviceMessage:
+        """Resume only this claimed request after an explicit pre-submit login."""
+        binding = self._trace_profiles.get(agent)
+        resuming = False
+        initial_submit_checked = False
+
+        def require_current() -> None:
+            if request_authentication_cancelled():
+                raise CancelledError
+            if binding is None or self._resume_guard is None:
+                raise _AdviceResumeStale("현재 요청의 로그인 상태를 확인할 수 없습니다.")
+            if attempted() or not self._commands.claimed_advisory_current(job):
+                raise _AdviceResumeStale("로그인 중 요청이나 저장 상태가 변경되었습니다. 다시 요청하세요.")
+            try:
+                self._resume_guard(agent, binding)
+            except AdviceStale as failure:
+                raise _AdviceResumeStale(str(failure)) from None
+            if request_authentication_cancelled():
+                raise CancelledError
+
+        def before_submit() -> None:
+            nonlocal initial_submit_checked
+            if request_authentication_cancelled():
+                raise CancelledError
+            if not self._commands.has_claimed_advisory(job):
+                raise AdviceStale("The writing session is no longer attached.")
+            if resuming:
+                require_current()
+            else:
+                # Even a failed write after this callback has uncertain delivery.
+                initial_submit_checked = True
+
+        guarded_submit = (before_submit if binding is not None and binding.provider == "antigravity"
+                          and self._resume_guard is not None else None)
+        try:
+            return await invoke(None, guarded_submit)
+        except AdvisoryProviderAuthenticationRequired as error:
+            proof = error.approved_sources
+            if binding is None or binding.provider != "antigravity":
+                raise
+            if (error.before_submit is not True or proof is None or submitted() or initial_submit_checked
+                    or (job.pending_id is not None and proof)):
+                raise AdviceUnavailable("요청 전송 상태를 확인할 수 없어 자동 재개하지 않았습니다. 이력을 확인하세요.",
+                                        provider="antigravity") from None
+            if binding.executable is None or self._resume_guard is None:
+                raise AdviceUnavailable("AGY 로그인이 필요합니다. 현재 요청을 다시 확인하세요.",
+                                        provider="antigravity") from None
+            adapter = resolve_advisory_provider(binding.provider)
+            if not isinstance(adapter, BrowserAuthenticationProvider):
+                raise AdviceUnavailable("AGY Google 로그인을 사용할 수 없습니다.", provider="antigravity") from None
+
+            require_current()
+
+            async def start_login() -> None:
+                require_current()
+                await adapter.browser_login(
+                    binding.executable, open_browser=open_login_browser, request_code=request_browser_code,
+                )
+
+            try:
+                resumed = await request_browser_authentication(binding.provider, start_login)
+            except AdviceStale:
+                raise
+            except (OSError, RuntimeError, ValueError):
+                raise AdviceUnavailable("Google 로그인을 완료하지 못했습니다. 다시 요청하세요.",
+                                        provider="antigravity") from None
+            if not resumed:
+                raise AdviceUnavailable("AGY 로그인이 필요합니다. 현재 요청을 다시 확인하세요.",
+                                        provider="antigravity") from None
+            require_current()
+            resuming = True
+            try:
+                return await invoke(proof, guarded_submit)
+            except AdvisoryProviderAuthenticationRequired:
+                raise AdviceUnavailable("AGY 로그인 상태를 확인하지 못했습니다. 다시 요청하세요.",
+                                        provider="antigravity") from None
+            except AdviceStale as failure:
+                raise _AdviceResumeStale(str(failure)) from None
+
     async def _run_admitted(
         self, job: AdvisoryJob, conversation: AdvisoryConversationRequest | None,
         run_advice: RunWritingAdvice | None, start_recording: Callable[[str | None], HistoryRecording | None],
@@ -357,12 +478,28 @@ class WritingAdvisoryHost:
             if not self._commands.has_claimed_advisory(job):
                 raise AdviceStale("The writing session is no longer attached.")
             recording = start_recording(None)
-            options = _observer_options(recording)
+            tracked_agent = LEAD_ORCHESTRATOR if job.pending_id is not None else arguments.agent_id
+            profile = self._trace_profiles.get(tracked_agent)
+            options, submitted = _tracked_observer_options(
+                recording, enabled=self._resume_guard is not None and profile is not None
+                and profile.provider == "antigravity",
+            )
             if job.pending_id is not None:
                 with without_request_acceptance():
-                    return await self._service.explain(job.warnings, **options)
+                    return await self._invoke_with_authentication(
+                        job, LEAD_ORCHESTRATOR,
+                        lambda _, guard: self._service.explain(
+                            job.warnings, **options, **({"before_submit": guard} if guard is not None else {}),
+                        ), submitted, submitted,
+                    )
             assert isinstance(arguments, (AskSpecialist, ReviewDocument))
-            return await self._service.advise(arguments, **options)
+            return await self._invoke_with_authentication(
+                job, arguments.agent_id,
+                lambda proof, guard: self._service.advise(
+                    arguments, **options, **({"expected_sources": proof} if proof is not None else {}),
+                    **({"before_submit": guard} if guard is not None else {}),
+                ), submitted, submitted,
+            )
 
         agent = LEAD_ORCHESTRATOR if job.pending_id is not None else arguments.agent_id
         operation = execute()
@@ -480,7 +617,19 @@ class WritingAdvisoryHost:
                         nonlocal recording
                         require_active()
                         recording = start_recording(history[-1].request_id if history else None)
-                        return await self._service.advise(arguments, turn=turn, **_observer_options(recording))
+                        options, observed_submission = _tracked_observer_options(
+                            recording, enabled=self._resume_guard is not None and acp,
+                        )
+                        return await self._invoke_with_authentication(
+                            job, arguments.agent_id,
+                            lambda proof, guard: self._service.advise(
+                                arguments, turn=turn, **options,
+                                **({"expected_sources": proof} if proof is not None else {}),
+                                **({"before_submit": guard} if guard is not None else {}),
+                            ),
+                            lambda: submitted or observed_submission(),
+                            observed_submission,
+                        )
 
                     operation = execute()
                     try:
@@ -540,6 +689,23 @@ class WritingAdvisoryHost:
 
 def _observer_options(recording: HistoryRecording | None) -> dict[str, object]:
     return {"observer": recording.observe} if recording is not None else {}
+
+
+def _tracked_observer_options(
+    recording: HistoryRecording | None, *, enabled: bool,
+) -> tuple[dict[str, object], Callable[[], bool]]:
+    if not enabled:
+        return _observer_options(recording), lambda: False
+    attempted = False
+
+    def observe(kind: str, content: dict[str, object]) -> None:
+        nonlocal attempted
+        if kind == "turn_submit_attempt":
+            attempted = True
+        if recording is not None:
+            recording.observe(kind, content)
+
+    return {"observer": observe}, lambda: attempted
 
 
 def _finish_recording(recording: HistoryRecording | None, result: CommandResult, advice: AdviceMessage) -> None:

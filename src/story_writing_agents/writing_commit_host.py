@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 import re
 from threading import RLock
+from uuid import uuid4
 
 from .git.repository_lock import lock_git_repository
 from .git.selected_story_commits import (
@@ -35,6 +37,7 @@ from .writing_commands import (
     CommandResult,
     CommandStatus,
     CommitDocuments,
+    DecisionChoice,
     DocumentRevision,
     WarningCode,
     WritingCommand,
@@ -48,6 +51,12 @@ _NEWLINE = re.compile(rb"\r\n|\r|\n")
 _STALE = "This Commit preview changed. Review a new preview before committing."
 
 
+@dataclass(frozen=True, slots=True)
+class _FinalCommitConfirmation:
+    approval_id: str
+    warning_id: str
+
+
 class WritingCommitHost:
     """Keep user confirmation and the command warning decision independent."""
 
@@ -57,6 +66,7 @@ class WritingCommitHost:
         self._warnings: tuple[WritingWarning, ...] = ()
         self._confirmed: str | None = None
         self._pending: str | None = None
+        self._final_confirmation: _FinalCommitConfirmation | None = None
         self._recovery_required = False
         self._closed = False
         self._bind(binding)
@@ -72,7 +82,7 @@ class WritingCommitHost:
     def prepare(self, selected_paths: tuple[str, ...], message: str) -> SelectedCommitPreview:
         """Preview this tree and message without granting permission to commit."""
         with self._lock:
-            if self._closed or self._pending is not None or self._recovery_required:
+            if self._closed or self._pending is not None or self._final_confirmation is not None or self._recovery_required:
                 raise ValueError("Resolve the current Commit before creating a preview.")
             self._clear_preview()
             with self._binding.open_ready_resources() as access:
@@ -98,11 +108,34 @@ class WritingCommitHost:
             return self._settle(self._commands.submit(CommitDocuments(preview_id)))
 
     def decide(self, decision: CommandDecision) -> CommandResult:
-        """Accept Ignore or Cancel only for the already confirmed current preview."""
+        """Consume the warning decision before offering a new final approval."""
         with self._lock:
-            if self._pending is None or self._pending != decision.pending_id:
+            if self._pending != decision.pending_id:
                 return CommandResult(CommandStatus.STALE, message=_STALE)
-            return self._settle(self._commands.decide(decision))
+            if decision.choice is DecisionChoice.CANCEL:
+                return self._settle(self._commands.decide(decision))
+            request_id = self._commands.pending_request_id(decision.pending_id)
+            if request_id is None:
+                self._commands.decide(CommandDecision(decision.pending_id, DecisionChoice.CANCEL))
+                return self._settle(CommandResult(CommandStatus.STALE, message=_STALE))
+            final_id = uuid4().hex
+            self._final_confirmation = _FinalCommitConfirmation(final_id, decision.pending_id)
+            self._pending = None
+            return CommandResult(
+                CommandStatus.AWAITING_COMMIT_CONFIRMATION, request_id, pending_id=final_id,
+            )
+
+    def finish_confirmation(self, final_id: str, *, approved: bool) -> CommandResult:
+        """Consume only the post-warning confirmation for this exact preview."""
+        if type(approved) is not bool:
+            raise ValueError("Final Commit confirmation requires an explicit decision.")
+        with self._lock:
+            current = self._final_confirmation
+            if current is None or current.approval_id != final_id:
+                return CommandResult(CommandStatus.STALE, message=_STALE)
+            self._final_confirmation = None
+            choice = DecisionChoice.IGNORE if approved else DecisionChoice.CANCEL
+            return self._settle(self._commands.decide(CommandDecision(current.warning_id, choice)))
 
     def inspect_recovery(self) -> SelectedCommitResult | None:
         """Read recorded facts and leave an uncertain outcome untouched."""
@@ -200,6 +233,7 @@ class WritingCommitHost:
         self._warnings = ()
         self._confirmed = None
         self._pending = None
+        self._final_confirmation = None
 
     def _approved(self, command: WritingCommand) -> SelectedCommitPreview | None:
         active = self._preview

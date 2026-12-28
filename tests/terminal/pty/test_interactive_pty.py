@@ -3111,20 +3111,31 @@ raise SystemExit(main())
         self.assertEqual(document.read_bytes(), content.encode("utf-8"))
         process.resize(112)
         dismiss_inline("저장된 버전이 변경됨", editor_context)
-        select(b"\x1b[21~", "변경 사항 검토")
-        click("변경 사항 검토", selected)
-        self.assertIn("[선택 해제] <Space>", click("[선택] <Space>", "[계속] <1>"))
-        select(b"1", "커밋 메시지")
-        preview = select(b"Record the selected revision\r", "[커밋] <C>")
-        for expected in ("커밋 미리보기", selected, "+" + content):
-            self.assertIn(expected, preview)
-        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
-        warnings = click("[커밋] <C>", "[한 번 무시] <I>")
-        self.assertIn("커밋 경고", warnings)
-        self.assertIn("근거 누락", warnings)
-        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+        def show_final_commit():
+            select(b"\x1b[21~", "변경 사항 검토")
+            click("변경 사항 검토", selected)
+            self.assertIn("[선택 해제] <Space>", click("[선택] <Space>", "[계속] <1>"))
+            select(b"1", "커밋 메시지")
+            preview = select(b"Record the selected revision\r", "[커밋] <C>")
+            for expected in ("커밋 미리보기", selected, "+" + content):
+                self.assertIn(expected, preview)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            warnings = click("[커밋] <C>", "[한 번 무시] <I>")
+            self.assertIn("커밋 경고", warnings)
+            self.assertIn("근거 누락", warnings)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            final = click("[한 번 무시] <I>", "[커밋] <C>")
+            for expected in ("최종 커밋 확인", selected, "+" + content):
+                self.assertIn(expected, final)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+
+        show_final_commit()
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z"), document.read_bytes()),
+                         (head, index, content.encode("utf-8")))
+        show_final_commit()
         self.assertIn("커밋 완료 ", self._resume_writing_editor(
-            process, lambda: click("[한 번 무시] <I>"), wait,
+            process, lambda: click("[커밋] <C>"), wait,
         ))
         self.assertEqual(git("rev-parse", "HEAD^"), head)
         self.assertEqual(git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").decode().splitlines(), [selected])

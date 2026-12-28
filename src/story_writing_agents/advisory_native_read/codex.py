@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from ..advisory_provider import AdvisoryObserver
+from ..advisory_provider import AdvisoryObserver, AdvisoryProviderUnavailable
 from ._codex_app_server import CodexNativeAdviceResult, CodexNativeAdviceThread, run_codex_native_advice
 from ._invocation import NativeReadInvocation
 
@@ -98,7 +98,11 @@ class CodexAdvisoryProvider:
         whole_review: bool = False,
         review_response_budget: bool = False,
         required_source_ids: tuple[str, ...] = (),
+        public_no_tools: bool = False,
+        require_citations: bool = True,
     ) -> CodexNativeAdviceResult:
+        if public_no_tools:
+            raise AdvisoryProviderUnavailable("Codex does not expose this public no-tool admission.")
         return await run_codex_native_advice(
             invocation, executable=executable, user_request=user_request,
             instructions=_instructions(invocation, instructions), output_schema=output_schema,

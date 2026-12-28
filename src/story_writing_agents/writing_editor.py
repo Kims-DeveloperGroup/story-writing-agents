@@ -132,6 +132,15 @@ class WritingEditorRequests(Protocol):
 
 
 @runtime_checkable
+class WritingEditorAuthentication(Protocol):
+    """Optional request-scoped provider sign-in for the terminal editor."""
+
+    def begin_advice_authentication(self, request_id: str) -> AdviceRequestSnapshot: ...
+
+    def provide_advice_authentication_code(self, request_id: str, code: str) -> AdviceRequestSnapshot: ...
+
+
+@runtime_checkable
 class WritingEditorOutline(Protocol):
     def open_outline_help(self, buffer: str, *, path: str) -> OutlineHelp: ...
 
@@ -608,7 +617,8 @@ class WritingEditor:
             self._notice("전체 개요 평가 중입니다. 편집이 잠겼습니다.")
             return
         match action:
-            case EditorAction.REQUEST_OPEN | EditorAction.REQUEST_RESPONSE | EditorAction.REQUEST_INTERRUPT | EditorAction.REQUEST_DECISION:
+            case (EditorAction.REQUEST_OPEN | EditorAction.REQUEST_RESPONSE | EditorAction.REQUEST_INTERRUPT
+                  | EditorAction.REQUEST_DECISION | EditorAction.REQUEST_SIGN_IN | EditorAction.REQUEST_CODE):
                 self._request_action(view, action.value)
             case EditorAction.DOCUMENT:
                 self._choose_document(view)
@@ -926,6 +936,17 @@ class WritingEditor:
             try:
                 if action == "request interrupt" and request_active(current):
                     requests.cancel_advice_request(current.request_id)
+                elif action == "request sign in" and isinstance(requests, WritingEditorAuthentication):
+                    requests.begin_advice_authentication(current.request_id)
+                elif action == "request code" and isinstance(requests, WritingEditorAuthentication):
+                    code = view.prompt("Google 인증 코드", field="인증 코드", submit="확인", secret=True)
+                    if code is None:
+                        requests.cancel_advice_request(current.request_id)
+                    else:
+                        try:
+                            requests.provide_advice_authentication_code(current.request_id, code.strip())
+                        finally:
+                            del code
                 elif action == "request decision" and current.state == "awaiting_decision" and current.outcome is not None:
                     outcome = current.outcome
                     result = outcome.result

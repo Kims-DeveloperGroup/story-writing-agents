@@ -32,6 +32,20 @@ tools: [view_file]
 Use the file read tool only on the exact approved snapshot paths and line ranges in the request.
 Answer in the requested JSON shape.
 """
+_PUBLIC_AGENT_DEFINITION = """---
+name: story-approved-line-review
+description: Explain the supplied Story workflow warning without tools.
+mainAgent: true
+subagent: false
+excludeDefaultComponents: true
+inheritMcp: false
+inheritCustomizations: false
+commandExecutionPolicy: off
+tools: []
+---
+Explain only the supplied warning. Do not request or use any tools.
+Answer in the requested JSON shape.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,8 +162,10 @@ def prepare_browser_login(executable: Path) -> Iterator[BrowserLoginLaunch]:
 
 
 @contextmanager
-def prepare_acp_launch(executable: Path) -> Iterator[_AcpLaunch]:
+def prepare_acp_launch(executable: Path, *, public_no_tools: bool = False) -> Iterator[_AcpLaunch]:
     """Stage the native file token, approved workspace and logs in a disposable home."""
+    if type(public_no_tools) is not bool:
+        raise TypeError("AGY public no-tool mode must be Boolean")
     executable = _native_executable(executable)
     with credential_lease() as credentials:
         with TemporaryDirectory(prefix="request-", dir=credentials.directory) as folder:
@@ -164,7 +180,8 @@ def prepare_acp_launch(executable: Path) -> Iterator[_AcpLaunch]:
             agents = launch.cwd / ".agents" / "agents"
             _mkdir_private(agents.parent)
             _mkdir_private(agents)
-            (agents / f"{_AGENT}.md").write_text(_AGENT_DEFINITION, encoding="utf-8")
+            definition = _PUBLIC_AGENT_DEFINITION if public_no_tools else _AGENT_DEFINITION
+            (agents / f"{_AGENT}.md").write_text(definition, encoding="utf-8")
             _mkdir_private(state)
             settings = state / "antigravity-cli"
             _mkdir_private(settings)

@@ -1269,7 +1269,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         self._exercise_acp_same_turn(
             ArtifactReference(_MANUSCRIPT_PATH, selected_range), expected_agy_receipt,
         )
-        asyncio.run(self._exercise_acp_transport(ArtifactReference(_MANUSCRIPT_PATH, selected_range)))
+        asyncio.run(self._exercise_acp_transport(ArtifactReference(_MANUSCRIPT_PATH, ArtifactLineRange(3, 3))))
 
         # The Plot bridge uses a host-provided revision of the unsaved draft,
         # with a logical path and range rather than repository file authority.
@@ -2180,6 +2180,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                         "content": {"type": "text", "text": "Checking the approved excerpt."}})
             if fault == "premature":
                 witness.consume_update(answer)
+            elif fault == "abandoned_prefix":
+                witness.consume_update({**answer, "messageId": "abandoned",
+                                        "content": {"type": "text", "text": '{"response_text":'}})
             elif fault == "spanning_response":
                 witness.consume_update({**answer, "content": {"type": "text", "text": response_text[:12]}})
             for ordinal, read in enumerate(reads):
@@ -2236,7 +2239,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         for fault in (
             None, "foreign_path", "extra_input", "unbound_permission", "unapproved",
             "truncated", "extra_output", "foreign_completion", "premature", "spanning_response",
-            "response_while_reading", "second_response", "cancelled",
+            "response_while_reading", "abandoned_prefix", "second_response", "cancelled",
         ):
             with TemporaryDirectory() as folder:
                 invocation = NativeReadInvocation.capture(self.repository, (target,), max_output_utf8_bytes=1024)
@@ -2253,17 +2256,19 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 else:
                     with self.assertRaises(AntigravityAcpError, msg=fault) as raised, invocation:
                         exercise(invocation, Path(folder), (target,), fault)
-                    if fault in ("spanning_response", "response_while_reading"):
+                    if fault in ("spanning_response", "response_while_reading", "abandoned_prefix"):
                         self.assertEqual(raised.exception.code, "response")
                     if fault == "spanning_response":
                         self.assertIn("complete advisory response before finishing its reads", str(raised.exception))
+                    if fault == "abandoned_prefix":
+                        self.assertIn("began its advisory response before finishing its reads", str(raised.exception))
                     self.assertEqual(invocation.receipts, (), fault)
 
         from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
         from story_writing_agents.writing_advice import (
-            AdviceProviderBinding, AdviceSourceFailure, AdviceUnavailable, WritingAdviceService,
+            AdviceProviderBinding, AdviceSourceFailure, WritingAdviceService,
         )
-        from story_writing_agents.writing_commands import ReviewDocument
+        from story_writing_agents.writing_commands import AskSpecialist, ReviewDocument
 
         required_role_source = ArtifactReference("core_documents/narrative_rules.md")
         optional_source = ArtifactReference(_CORE_PATH)
@@ -2276,12 +2281,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         review = ReviewDocument(
             EXECUTION_SPECIALIST, target, expected_receipt.source_sha256, (optional_source,),
         )
+        required = (target, required_role_source)
+        require_citations = True
 
         async def deliver(invocation, *, user_request, required_sources, **options):
             self.assertNotIn("Private pacing fixture", user_request)
             self.assertNotIn("gamma", user_request)
             self.assertEqual((options["model"], options["effort"]), ("gemini-4-hydrogen", "low"))
-            self.assertEqual(required_sources, (target, required_role_source))
+            self.assertEqual(required_sources, required)
+            self.assertIs(options.get("require_citations", True), require_citations)
             self.assertFalse(options["output_schema"]["additionalProperties"])
             self.assertEqual(options["output_schema"]["properties"]["response_text"]["maxLength"], 2000)
             with TemporaryDirectory() as folder, invocation:
@@ -2300,11 +2308,33 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             for cited_indexes in ((), (2,)):
                 with self.assertRaises(AdviceSourceFailure):
                     asyncio.run(service.advise(review))
-            with self.assertRaises(AdviceUnavailable):
-                asyncio.run(service.advise(ReviewDocument(
-                    EXECUTION_SPECIALIST, ArtifactReference(target.path), expected_receipt.source_sha256,
-                )))
-            self.assertEqual(api.await_count, 3)
+            whole = ArtifactReference(target.path)
+            required = (whole, required_role_source)
+            cited_indexes = (0, 1)
+            with mock.patch(
+                "story_writing_agents.advisory_native_read._antigravity_acp_witness._PAGE_BODY_BYTES", 24,
+            ):
+                result = asyncio.run(service.advise(replace(review, target=whole, sources=())))
+            pages = tuple(read for read in result.read_sources if read.path == whole.path)
+            self.assertEqual(result.cited_sources, pages)
+            self.assertEqual(
+                tuple((read.line_range, read.selected_sha256, read.source_sha256, read.evidence) for read in pages),
+                tuple(
+                    (span, hashlib.sha256(content).hexdigest(), expected_receipt.source_sha256, "acp_same_turn")
+                    for span, content in (
+                        (ArtifactLineRange(1, 3), b"alpha\r\nbeta\ngamma\r"),
+                        (ArtifactLineRange(4, 4), "four\u2028five".encode()),
+                    )
+                ),
+            )
+            required = (required_role_source,)
+            require_citations = False
+            cited_indexes = ()
+            asked = asyncio.run(service.advise(AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.")))
+            self.assertEqual((asked.response_text, asked.cited_sources), ("Consider pacing.", ()))
+            self.assertEqual(tuple((read.path, read.evidence) for read in asked.read_sources),
+                             ((required_role_source.path, "acp_same_turn"),))
+            self.assertEqual(api.await_count, 5)
 
     async def _exercise_acp_transport(self, target: ArtifactReference) -> None:
         from contextlib import nullcontext
@@ -2313,14 +2343,33 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         from story_writing_agents.advisory_native_read import run_antigravity_acp_advice
         from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpError
+        from story_writing_agents.advisory_provider import (
+            AdvisoryProviderAuthenticationRequired, AdvisorySourceBinding,
+        )
+        from story_writing_agents.agents import LEAD_ORCHESTRATOR
         from story_writing_agents.errors import AdvisoryResponseTimeout
-        from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
+        from story_writing_agents.writing_advice import (
+            AdviceProviderBinding, AdvicePurpose, AdviceSourceFailure, AdviceStale, WritingAdviceService,
+            _response_schema,
+        )
+        from story_writing_agents.writing_commands import AskSpecialist, ReviewDocument, WarningCode, WritingWarning
+
+        large_source = ArtifactReference("manuscript/part-01/native-large.md")
+        large_lines = tuple(f"Private page line {line}: {'x' * 4500}\r\n".encode() for line in range(1, 11))
+        large_content = b"".join(large_lines)
+        large_sha256 = hashlib.sha256(large_content).hexdigest()
+        unreadable_source = ArtifactReference("manuscript/part-01/native-unreadable.md")
+        role_path = "core_documents/narrative_rules.md"
 
         async def exercise(cwd, fault):
-            invocation = NativeReadInvocation.capture(
+            public = fault in ("public_warning", "public_tool")
+            auth = fault == "authentication"
+            unreadable = fault in ("repeated_denied_page", "unclosed_denied_page")
+            lazy = unreadable or fault in ("large_optional", "large_whole", "large_truncated")
+            stale = fault == "stale_before_submit"
+            invocation = None if public or auth or lazy or stale else NativeReadInvocation.capture(
                 self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
             )
-            schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
             process = mock.Mock(returncode=None)
             process.stdin.is_closing.return_value = False
             process.stdin.drain = mock.AsyncMock()
@@ -2335,13 +2384,116 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
             if fault == "configuration":
                 options[1]["options"] = [{"value": "gemini-4-neon"}]
+
+            def read_events(tool, raw_output, *, reject=False):
+                permission_id = tool["toolCallId"] + "-permission"
+                decision = "reject_once" if reject else "allow_once"
+                yield {"method": "session/update", "params": {
+                    "sessionId": _AGY_CONVERSATION,
+                    "update": {**tool, "sessionUpdate": "tool_call", "status": "in_progress"},
+                }}
+                yield {"method": "session/request_permission", "id": permission_id, "params": {
+                    "sessionId": _AGY_CONVERSATION, "toolCall": {**tool, "status": "pending"},
+                    "options": [{"kind": decision, "optionId": "once"}],
+                }}
+                self.assertEqual(sent[-1], {
+                    "jsonrpc": "2.0", "id": permission_id,
+                    "result": {"outcome": {"outcome": "selected", "optionId": "once"}},
+                })
+                if raw_output is not None:
+                    yield {"method": "session/update", "params": {
+                        "sessionId": _AGY_CONVERSATION,
+                        "update": {**tool, "sessionUpdate": "tool_call_update",
+                                   "status": "failed" if reject else "completed", "rawOutput": raw_output()},
+                    }}
+
+            def answer(response):
+                return {"method": "session/update", "params": {
+                    "sessionId": _AGY_CONVERSATION, "update": {
+                        "sessionUpdate": "agent_message_chunk", "messageId": "step-3",
+                        "content": {"type": "text", "text": json.dumps(response)},
+                    },
+                }}
+
             async def replies():
                 yield {"id": 1, "result": {"protocolVersion": 1}}
+                if auth:
+                    yield {"id": 2, "error": {"code": -32000, "message": "sign in required"}}
+                    return
                 yield {"id": 2, "result": opened}
                 prompt = sent[-1]
                 self.assertEqual(prompt["method"], "session/prompt")
                 self.assertEqual(prompt["params"]["sessionId"], _AGY_CONVERSATION)
-                self.assertEqual(submissions, [True])
+                self.assertEqual(submissions, [] if public or lazy else [True])
+                if lazy:
+                    text = prompt["params"]["prompt"][0]["text"]
+                    self.assertNotIn("Private page line", text)
+                    manifest = json.loads(text.split("Approved source manifest: ", 1)[1].split("\n\n", 1)[0])
+                    schema = json.loads(text.rsplit("Expected response schema: ", 1)[1])
+                    read_ids = iter(schema["properties"]["cited_read_ids"]["items"]["enum"])
+                    source = unreadable_source if unreadable else large_source
+                    self.assertEqual({entry["path"]: entry["required"] for entry in manifest},
+                                     {source.path: not unreadable and fault != "large_optional", role_path: True})
+                    large_entry = next(entry for entry in manifest if entry["path"] == source.path)
+                    self.assertEqual(large_entry["page_count"], 1 if unreadable else 5)
+                    self.assertIs(large_entry["has_unreadable_pages"], unreadable)
+                    if unreadable:
+                        template = large_entry["read_path_template"]
+                        read_id = next(read_ids)
+                        tool = {"toolCallId": "call-" + read_id, "name": "read_file", "rawInput": {
+                            "Path": template.replace("{read_id}", read_id), "StartLine": 1, "EndLine": 1,
+                        }}
+                        repeated = fault == "repeated_denied_page"
+                        for event in read_events(tool, (lambda: None) if repeated else None, reject=True):
+                            yield event
+                        if repeated:
+                            fresh_id = next(read_ids)
+                            retry = {**tool, "toolCallId": "call-" + fresh_id, "rawInput": {
+                                **tool["rawInput"], "Path": template.replace("{read_id}", fresh_id),
+                            }}
+                            yield {"method": "session/update", "params": {
+                                "sessionId": _AGY_CONVERSATION,
+                                "update": {**retry, "sessionUpdate": "tool_call", "status": "in_progress"},
+                            }}
+                    cited = []
+                    for entry in manifest:
+                        if not entry["required"]:
+                            continue
+                        for page in range(1, entry["page_count"] + 1):
+                            read_id = next(read_ids)
+                            frame = Path(entry["read_path_template"].replace("{read_id}", read_id))
+                            self.assertEqual(frame.parent, cwd)
+                            page_line = frame.read_text(encoding="utf-8").splitlines()[page - 1]
+                            if entry is large_entry:
+                                self.assertEqual(json.loads(page_line), {
+                                    "start_line": 2 * page - 1, "end_line": 2 * page,
+                                    "content": b"".join(large_lines[2 * page - 2:2 * page]).decode(),
+                                })
+                                cited.append(read_id)
+                                if fault == "large_truncated" and page == 2:
+                                    page_line = page_line[:-1]
+                            tool = {"toolCallId": "call-" + read_id, "name": "read_file", "rawInput": {
+                                "Path": str(frame), "StartLine": page, "EndLine": page,
+                            }}
+                            for event in read_events(
+                                tool, lambda: f"Showing lines {page}-{page} of {entry['page_count']}\n{page}: " + page_line,
+                            ):
+                                yield event
+                    if not unreadable:
+                        yield answer({"response_text": "Consider pacing.", "cited_read_ids": cited})
+                    yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
+                    return
+                if public:
+                    text = prompt["params"]["prompt"][0]["text"]
+                    self.assertIn("Approved source manifest: []", text)
+                    self.assertIn("No files, source tools, or citations are authorized.", text)
+                    self.assertNotIn("Private pacing fixture", text)
+                    self.assertNotIn("cited_read_ids", text)
+                    self.assertEqual(tuple(cwd.iterdir()), ())
+                    if fault == "public_warning":
+                        yield answer({"response_text": "Consider pacing."})
+                        yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
+                        return
                 self.assertNotIn("gamma", prompt["params"]["prompt"][0]["text"])
                 if fault == "timeout":
                     await asyncio.Event().wait()
@@ -2371,31 +2523,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             },
                         }}
                 tool = {"toolCallId": "call-0", "name": "read_file", "rawInput": {"Path": str(frame)}}
-                yield {"method": "session/update", "params": {
-                    "sessionId": _AGY_CONVERSATION,
-                    "update": {**tool, "sessionUpdate": "tool_call", "status": "in_progress"},
-                }}
-                yield {"method": "session/request_permission", "id": "approve-once", "params": {
-                    "sessionId": _AGY_CONVERSATION, "toolCall": {**tool, "status": "pending"},
-                    "options": [{"kind": "allow_once", "optionId": "once"}],
-                }}
-                self.assertEqual(sent[-1], {
-                    "jsonrpc": "2.0", "id": "approve-once",
-                    "result": {"outcome": {"outcome": "selected", "optionId": "once"}},
-                })
-                yield {"method": "session/update", "params": {
-                    "sessionId": _AGY_CONVERSATION,
-                    "update": {**tool, "sessionUpdate": "tool_call_update", "status": "completed",
-                               "rawOutput": "Showing lines 1-1 of 1\n1: " + frame.read_text().removesuffix("\n")},
-                }}
-                yield {"method": "session/update", "params": {
-                    "sessionId": _AGY_CONVERSATION, "update": {
-                        "sessionUpdate": "agent_message_chunk", "messageId": "step-3",
-                        "content": {"type": "text", "text": json.dumps({
-                            "response_text": "Consider pacing.", "cited_read_ids": [frame.stem, frame.stem],
-                        })},
-                    },
-                }}
+                for event in read_events(
+                    tool, lambda: "Showing lines 1-1 of 1\n1: " + frame.read_text().removesuffix("\n"),
+                ):
+                    yield event
+                yield answer({"response_text": "Consider pacing.", "cited_read_ids": [frame.stem, frame.stem]})
                 yield {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
 
             events = replies()
@@ -2418,9 +2550,105 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={})
             owner = "story_writing_agents.advisory_native_read._antigravity_acp"
             expected = AdvisoryResponseTimeout if fault == "timeout" else AntigravityAcpError
-            with mock.patch(owner + ".prepare_acp_launch", return_value=nullcontext(launch)), mock.patch(
+            with mock.patch(owner + ".prepare_acp_launch", return_value=nullcontext(launch)) as prepare, mock.patch(
                 owner + ".asyncio.create_subprocess_exec", new=mock.AsyncMock(return_value=process),
             ), mock.patch(owner + ".stop_process", new_callable=mock.AsyncMock) as stop:
+                if lazy or public or auth or stale:
+                    binding = AdviceProviderBinding(
+                        "antigravity", executable, model=choices["model"], effort=choices["thought_level"],
+                    )
+                    service = WritingAdviceService(self.repository, bindings={
+                        LEAD_ORCHESTRATOR if public else EXECUTION_SPECIALIST: binding,
+                    })
+                    if stale:
+                        observer = mock.Mock()
+                        guard = mock.Mock(side_effect=AdviceStale("Advice was retired before submission."))
+                        with self.assertRaises(AdviceStale):
+                            await service.advise(
+                                AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing."),
+                                observer=observer, before_submit=guard,
+                            )
+                        guard.assert_called_once_with()
+                        self.assertEqual([message["method"] for message in sent], ["initialize", "session/new"])
+                        observed = {event.args[0] for event in observer.call_args_list}
+                        self.assertIn("thread_configuration", observed)
+                        self.assertFalse({"turn_submit_attempt", "prompt", "turn_started", "source_read"} & observed)
+                        stop.assert_awaited_once_with(process)
+                    elif lazy:
+                        observer = mock.Mock()
+                        if unreadable:
+                            ask = AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.", (unreadable_source,))
+                            with self.assertRaises(AdviceSourceFailure) as failed:
+                                await service.advise(ask, observer=observer)
+                            self.assertIs(failed.exception.denied, fault == "repeated_denied_page")
+                            self.assertNotIn("source_read", [event.args[0] for event in observer.call_args_list])
+                            stop.assert_awaited_once_with(process)
+                            return
+                        if fault == "large_optional":
+                            ask = AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.", (large_source,))
+                            result = await service.advise(ask, observer=observer)
+                            self.assertEqual(tuple(read.path for read in result.read_sources), (role_path,))
+                            self.assertEqual(result.cited_sources, ())
+                        else:
+                            review = ReviewDocument(EXECUTION_SPECIALIST, large_source, large_sha256)
+                            if fault == "large_truncated":
+                                with self.assertRaises(AdviceSourceFailure):
+                                    await service.advise(review, observer=observer)
+                                self.assertNotIn("source_read", [event.args[0] for event in observer.call_args_list])
+                                stop.assert_awaited_once_with(process)
+                                return
+                            result = await service.advise(review, observer=observer)
+                            pages = tuple(read for read in result.read_sources if read.path == large_source.path)
+                            self.assertEqual(result.cited_sources, pages)
+                            self.assertEqual(
+                                tuple((read.line_range, read.selected_sha256, read.source_sha256, read.evidence)
+                                      for read in pages),
+                                tuple((ArtifactLineRange(first + 1, first + 2),
+                                       hashlib.sha256(b"".join(large_lines[first:first + 2])).hexdigest(),
+                                       large_sha256, "acp_same_turn") for first in range(0, len(large_lines), 2)),
+                            )
+                        self.assertEqual(result.response_text, "Consider pacing.")
+                        prepare.assert_called_once_with(executable)
+                        stop.assert_not_awaited()
+                    elif public:
+                        warning = WritingWarning(WarningCode.MISSING_SECTION, _CORE_PATH, None, "Ending")
+                        if fault == "public_tool":
+                            with self.assertRaises(AdviceSourceFailure) as denied:
+                                await service.explain((warning,))
+                            self.assertTrue(denied.exception.denied)
+                            stop.assert_awaited_once_with(process)
+                        else:
+                            result = await service.explain((warning,))
+                            self.assertEqual((result.agent_id, result.purpose, result.response_text),
+                                             (LEAD_ORCHESTRATOR, AdvicePurpose.WORKFLOW_ADVICE, "Consider pacing."))
+                            self.assertEqual((result.read_sources, result.cited_sources), ((), ()))
+                            stop.assert_not_awaited()
+                        prepare.assert_called_once_with(executable, public_no_tools=True)
+                    else:
+                        ask = AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.")
+                        with self.assertRaises(AdvisoryProviderAuthenticationRequired) as needed:
+                            await service.advise(ask)
+                        sources = needed.exception.approved_sources
+                        self.assertTrue(needed.exception.before_submit)
+                        original = (self.root / role_path).read_bytes()
+                        self.assertEqual(sources, (AdvisorySourceBinding(
+                            role_path, None, None, hashlib.sha256(original).hexdigest(),
+                        ),))
+                        self.assertEqual([message["method"] for message in sent], ["initialize", "session/new"])
+                        self.assertEqual(tuple(cwd.iterdir()), ())
+                        try:
+                            (self.root / role_path).write_bytes(original + b"Changed after sign-in request.\n")
+                            with self.assertRaises(AdviceStale):
+                                await service.advise(ask, expected_sources=sources)
+                        finally:
+                            (self.root / role_path).write_bytes(original)
+                        prepare.assert_called_once_with(executable)
+                        stop.assert_awaited_once_with(process)
+                    return
+
+                assert invocation is not None
+                schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
+
                 def run():
                     return run_antigravity_acp_advice(
                         invocation, executable=executable, model=choices["model"], effort=choices["thought_level"],
@@ -2447,10 +2675,20 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertEqual(invocation.receipts, (), fault)
             self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
 
-        for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
-                      "response_before_reading", "timeout"):
-            with TemporaryDirectory() as folder:
-                await exercise(Path(folder), fault)
+        large_path = self.root / large_source.path
+        unreadable_path = self.root / unreadable_source.path
+        large_path.write_bytes(large_content)
+        unreadable_path.write_bytes(b"z" * 12_000 + b"\n")
+        try:
+            for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
+                          "response_before_reading", "timeout", "public_warning", "public_tool", "authentication",
+                          "large_optional", "large_whole", "large_truncated", "stale_before_submit",
+                          "repeated_denied_page", "unclosed_denied_page"):
+                with TemporaryDirectory() as folder:
+                    await exercise(Path(folder), fault)
+        finally:
+            large_path.unlink()
+            unreadable_path.unlink()
 
     def _exercise_virtual_paging(self) -> None:
         from story_writing_agents.advisory_native_read import NativeVirtualSnapshot

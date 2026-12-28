@@ -101,6 +101,8 @@ class EditorAction(StrEnum):
     REQUEST_RESPONSE = "request response"
     REQUEST_INTERRUPT = "request interrupt"
     REQUEST_DECISION = "request decision"
+    REQUEST_SIGN_IN = "request sign in"
+    REQUEST_CODE = "request code"
     REQUEST_EARLIER = "request earlier"
     REQUEST_LATER = "request later"
     ADVICE_POSITION = "advice position"
@@ -169,6 +171,7 @@ _ADVICE_ACTIONS = frozenset({
     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW, EditorAction.REFERENCES,
     EditorAction.ADVICE_TOOLS, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.CONVERSATIONS,
     EditorAction.REQUEST_OPEN, EditorAction.REQUEST_RESPONSE, EditorAction.REQUEST_INTERRUPT, EditorAction.REQUEST_DECISION,
+    EditorAction.REQUEST_SIGN_IN, EditorAction.REQUEST_CODE,
 })
 _SUSPENDED_EDITS = frozenset({
     "left", "right", "up", "down", "home", "end", "page_up", "page_down", "backspace", "delete",
@@ -205,6 +208,8 @@ _LABELS = {
     EditorAction.REQUEST_RESPONSE: "응답 읽기",
     EditorAction.REQUEST_INTERRUPT: "중단",
     EditorAction.REQUEST_DECISION: "경고 검토",
+    EditorAction.REQUEST_SIGN_IN: "로그인",
+    EditorAction.REQUEST_CODE: "코드 입력",
     EditorAction.REQUEST_EARLIER: "이전 요청",
     EditorAction.REQUEST_LATER: "다음 요청",
     EditorAction.ADVICE_POSITION: "에이전트 위치",
@@ -1791,10 +1796,13 @@ class WritingEditorView:
 
     def prompt(
         self, label: str, *, default: str | None = None, field: str | None = None,
-        submit: str = "계속", references: bool = False,
+        submit: str = "계속", references: bool = False, secret: bool = False,
     ) -> str | None:
         if self._inline is not None:
-            return self._inline.prompt(label, default=default, field=field, submit=submit, references=references)
+            return self._inline.prompt(label, default=default, field=field, submit=submit, references=references,
+                                       **({"secret": True} if secret else {}))
+        if secret:
+            return None
         outcome = self._prompt.read_prompt(Prompt(label, default=default))
         return outcome.text if outcome.kind is ControlOutcomeKind.COMMIT else None
 

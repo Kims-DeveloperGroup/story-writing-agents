@@ -175,7 +175,8 @@ class InlineAdvice:
                 scroll += 4
             elif target == "request later" or event == "key\tpage_down":
                 scroll = max(0, scroll - 4)
-            elif target in {"request decision", "request interrupt", "request response"}:
+            elif target in {"request decision", "request interrupt", "request response",
+                            "request sign in", "request code"}:
                 return target
 
     def choose(
@@ -380,9 +381,10 @@ class InlineAdvice:
 
     def prompt(
         self, title: str, *, default: str | None, field: str | None, submit: str, references: bool,
+        secret: bool = False,
     ) -> str | None:
         action = _PromptAction("참고 자료 선택", "F6", self._summary, self._references) if references else None
-        return self._form(title, default=default, field=field, submit=submit, action=action)
+        return self._form(title, default=default, field=field, submit=submit, action=action, secret=secret)
 
     def new_conversation(
         self, specialists: tuple[tuple[str, str], ...], selected: str | None,
@@ -403,7 +405,7 @@ class InlineAdvice:
 
     def _form(
         self, title: str, *, default: str | None, field: str | None, submit: str, action: _PromptAction | None,
-        ready: Callable[[], bool] = lambda: True,
+        ready: Callable[[], bool] = lambda: True, secret: bool = False,
     ) -> str | None:
         initial = (default or "").replace("\r", " ").replace("\n", " ")
         value = TextInput(initial, len(initial), multiline=False)
@@ -426,7 +428,8 @@ class InlineAdvice:
                 panel.line(field_y + i, " " * (bounds.width - left), col=left, role="paper")
                 panel.controls.append((field_y + i, left, bounds.width - left, "field"))
             visible = value.render(width * field_h, 1, native_caret=True)
-            lines = split_cells(visible.rows[0], width)
+            displayed = "".join(" " if character == " " else "•" for character in visible.rows[0]) if secret else visible.rows[0]
+            lines = split_cells(displayed, width)
             for i, line in enumerate(lines[:field_h]):
                 panel.line(field_y + i, line, col=left + inset, role="paper", width=width)
             if focus == "field" and visible.cursor is not None:

@@ -16,7 +16,7 @@ from .antigravity_auth import run_antigravity_browser_login
 
 
 class AntigravityAcpAdvisoryProvider:
-    """Run an admitted Plot or first saved line-range review in fresh ACP."""
+    """Run one admitted Plot or advice operation in a fresh ACP session."""
 
     provider_id = "antigravity"
     display_name = "Antigravity"
@@ -40,10 +40,14 @@ class AntigravityAcpAdvisoryProvider:
         whole_review: bool = False,
         review_response_budget: bool = False,
         required_source_ids: tuple[str, ...] = (),
+        public_no_tools: bool = False,
+        require_citations: bool = True,
     ) -> AntigravityAcpAdviceResult:
         try:
+            if type(public_no_tools) is not bool or type(require_citations) is not bool:
+                raise AdvisoryProviderUnavailable("Antigravity received an invalid advice policy.")
             if invocation.is_virtual:
-                if required_source_ids:
+                if required_source_ids or public_no_tools:
                     raise AdvisoryProviderSourceFailure("AGY Plot does not accept a separate mandatory source list.")
                 return await run_antigravity_acp_plot(
                     invocation, executable=executable, model=model, effort=effort,
@@ -58,9 +62,11 @@ class AntigravityAcpAdvisoryProvider:
                 for proof in invocation.source_proofs
                 if isinstance(proof.source.reference, ArtifactReference)
             }
-            if not required_source_ids or any(
+            if public_no_tools and (approved or required_source_ids or require_citations):
+                raise AdvisoryProviderSourceFailure("Public warning explanations cannot access sources or citations.")
+            if not public_no_tools and (not required_source_ids or any(
                 type(source_id) is not str or source_id not in approved for source_id in required_source_ids
-            ):
+            )):
                 raise AdvisoryProviderSourceFailure("Antigravity could not confirm the required source reads.")
             return await run_antigravity_acp_advice(
                 invocation, executable=executable, model=model, effort=effort,
@@ -68,6 +74,8 @@ class AntigravityAcpAdvisoryProvider:
                 output_schema=output_schema,
                 required_sources=tuple(approved[source_id] for source_id in required_source_ids),
                 observer=observer, on_submit=on_submit,
+                **({"public_no_tools": True} if public_no_tools else {}),
+                **({"require_citations": False} if not require_citations else {}),
             )
         except AntigravityAcpError as error:
             if error.code == "configuration":

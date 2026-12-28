@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from logging import getLogger
@@ -15,6 +16,7 @@ from .writing_advice import AdvicePurpose
 from .writing_advisory_host import AdvisoryCommandOutcome, AdvisoryConversationRequest, WritingAdvisoryHost
 from .writing_commands import AskSpecialist, CommandDecision, CommandResult, CommandStatus, DecisionChoice, ReviewDocument
 from .writing_request_progress import RequestProgress
+from .writing_request_auth import RequestAuthentication
 from .writing_response_metadata import ResponseMetadata
 
 
@@ -30,6 +32,14 @@ class LeadExplanation:
 
     response_text: str = field(repr=False)
     response_metadata: ResponseMetadata | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AdviceAuthenticationSnapshot:
+    """The public, credential-free status of one request's login."""
+
+    provider: str
+    status: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +60,7 @@ class AdviceRequestSnapshot:
     activity: str | None = None
     reasoning_summary: str = ""
     lead_explanation: LeadExplanation | None = None
+    authentication: AdviceAuthenticationSnapshot | None = None
 
 
 @dataclass(slots=True)
@@ -62,6 +73,7 @@ class _Request:
     configuration: object
     factory: _HostFactory | None
     progress: RequestProgress = field(default_factory=RequestProgress)
+    authentication: RequestAuthentication = field(default_factory=RequestAuthentication)
     state: AdviceRequestState = "sending"
     outcome: AdvisoryCommandOutcome | None = None
     error: str | None = None
@@ -71,6 +83,7 @@ class _Request:
 
     def snapshot(self) -> AdviceRequestSnapshot:
         progress = self.progress.snapshot()
+        authentication = self.authentication.snapshot()
         accepted = self.progress.accepted or bool(
             self.outcome is not None and self.outcome.result.status is CommandStatus.COMPLETED
             and (self.outcome.advice is not None or self.outcome.recorded_advice is not None)
@@ -81,6 +94,8 @@ class _Request:
             self.conversation.conversation_id if self.conversation is not None else None,
             self.arguments, state, progress["elapsed_seconds"], progress["reasoning_observed"], accepted,
             self.outcome, self.error, progress["activity"], progress["reasoning_summary"], self.lead_explanation,
+            (AdviceAuthenticationSnapshot(authentication["provider"], authentication["status"])
+             if authentication is not None else None),
         )
 
 
@@ -139,8 +154,39 @@ class WritingAdviceRequests:
                 self._begin_decision(request, CommandDecision(request.outcome.result.pending_id, DecisionChoice.CANCEL))
             elif request.state == "sending":
                 request.cancellation_requested = True
+                request.authentication.cancel()
                 assert self._loop is not None
                 self._loop.call_soon_threadsafe(self._cancel_active, request)
+            return request.snapshot()
+
+    def begin_authentication(self, request_id: str) -> AdviceRequestSnapshot:
+        """Start Google login only for the current, unsubmitted request."""
+        with self._guard:
+            request = self._get(request_id)
+            if self._retiring or request.state != "sending" or request.cancellation_requested:
+                raise ValueError("이 요청의 로그인 안내가 변경되었습니다.")
+            try:
+                started = request.authentication.begin()
+            except RuntimeError:
+                raise ValueError("이 요청의 로그인 안내가 변경되었습니다.") from None
+            if not started:
+                raise ValueError("이 요청의 로그인 안내가 변경되었습니다.")
+            return request.snapshot()
+
+    def provide_authentication_code(self, request_id: str, code: str) -> AdviceRequestSnapshot:
+        """Forward one validated authorization code without recording it."""
+        if type(code) is not str or re.fullmatch(r"[A-Za-z0-9_./=+~-]{1,2048}", code) is None:
+            raise ValueError("Google에서 발급한 인증 코드를 확인하세요.")
+        with self._guard:
+            request = self._get(request_id)
+            if self._retiring or request.state != "sending" or request.cancellation_requested:
+                raise ValueError("이 요청의 로그인 안내가 변경되었습니다.")
+            try:
+                accepted = request.authentication.provide_code(code)
+            except RuntimeError:
+                raise ValueError("이 요청의 로그인 안내가 변경되었습니다.") from None
+            if not accepted:
+                raise ValueError("이 요청의 로그인 안내가 변경되었습니다.")
             return request.snapshot()
 
     def retire(self) -> None:
@@ -154,6 +200,7 @@ class WritingAdviceRequests:
             for request in self._requests.values():
                 if request.state == "sending":
                     request.cancellation_requested = True
+                    request.authentication.cancel()
                     loop.call_soon_threadsafe(self._cancel_active, request)
             settlement = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
         try:
@@ -230,7 +277,7 @@ class WritingAdviceRequests:
             request.task = asyncio.current_task()
             cancelled = request.cancellation_requested
         try:
-            with request.progress.observe():
+            with request.progress.observe(), request.authentication.observe():
                 if cancelled:
                     raise asyncio.CancelledError
                 host = self._host(request)

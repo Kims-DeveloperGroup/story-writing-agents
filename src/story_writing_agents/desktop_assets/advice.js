@@ -634,6 +634,10 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   function pendingLabel(item) {
+    if (item.authentication?.status === "required") return "Google 로그인 필요";
+    if (item.authentication?.status === "signing_in") return "Google 로그인 진행 중";
+    if (item.authentication?.status === "code_required") return "Google 인증 코드 필요";
+    if (item.authentication?.status === "authenticated") return "Google 로그인 완료 · 요청 준비 중";
     if (item.state === "awaiting_decision") return "워크플로 경고 확인";
     if (item.state === "sending") return "요청 전송 중";
     return item.review ? "저장 원고 검토 중" : "응답 준비 중";
@@ -688,14 +692,16 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const reason = note("");
     const summary = node("div", undefined, "waiting-summary");
     summary.hidden = true;
-    pending.append(head, track, reason, summary);
+    const authentication = node("div");
+    pending.append(head, track, reason, summary, authentication);
     const back = context.thread ? conversations : ready;
     const submitButton = page({ view: "advice-conversation", title: context.thread?.conversation.title || context.expert.label,
       items: [transcript], back, skipFocus, primary: ["질문 보내기", send, true] });
     // Keep the composer outside the scrolling transcript and footer controls.
     composer.hidden = false;
     composer.replaceChildren(pending, field("내 메시지", input));
-    laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, submitButton, signature: "" };
+    laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, authentication,
+      authKey: "", submitButton, signature: "" };
     input.addEventListener("input", () => { submitButton.disabled = Boolean(activeRequest(context.key)) || !input.value.trim(); });
     function send() {
       if (activeRequest(context.key) || !input.value.trim()) return;
@@ -713,7 +719,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const records = laneRequests(context.key);
     const active = activeRequest(context.key);
     const signature = JSON.stringify([records.map(item =>
-      [item.request_id, item.state, item.accepted, item.outcome, item.lead_explanation, item.error]),
+      [item.request_id, item.state, item.accepted, item.outcome, item.lead_explanation, item.error, item.authentication]),
       context.thread?.turns, context.thread?.pending, [...decidingIds]]);
 
     if (signature !== view.signature || initial) {
@@ -749,6 +755,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           }));
         }
         transcript.append(card);
+        if (item.authentication?.status === "authenticated") transcript.append(note("Google 로그인을 완료했습니다."));
         if (item.error) transcript.append(node("p", item.error, "error"));
         if (item.outcome?.history_warning) transcript.append(node("p", item.outcome.history_warning, "history-recording-warning"));
         if (item.state === "awaiting_decision") {
@@ -814,6 +821,57 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
     }
     renderWaitingSummary(summary, active?.state === "waiting" ? active.reasoning_summary : "");
+    renderRequestAuthentication(view, active);
+  }
+
+  function renderRequestAuthentication(view, item) {
+    const state = item?.authentication?.status;
+    const key = item ? item.request_id + ":" + (state || "") : "";
+    if (view.authKey === key) return;
+    view.authKey = key;
+    const box = view.authentication;
+    box.replaceChildren();
+    if (!item || !["required", "signing_in", "code_required", "authenticated"].includes(state)) return;
+    if (state === "authenticated") {
+      box.append(note("원래 요청을 다시 확인하고 있습니다."));
+      return;
+    }
+    if (state === "required") {
+      box.append(note("이 요청을 계속하려면 Google 로그인이 필요합니다."),
+        control("Google로 로그인", () => requestAuthentication(item, "editor-advice-sign-in"), undefined, "primary"));
+    } else if (state === "signing_in") {
+      box.append(note("브라우저에서 Google 로그인을 진행하세요."));
+    } else {
+      const code = node("input");
+      code.type = "password";
+      code.autocomplete = "off";
+      code.maxLength = 2048;
+      code.setAttribute("aria-label", "Google 인증 코드");
+      const submit = control("코드 확인", () => {
+        const value = code.value.trim();
+        code.value = "";
+        if (value) requestAuthentication(item, "editor-advice-sign-in-code", value);
+      }, undefined, "primary");
+      box.append(note("Google에서 발급한 인증 코드를 입력하세요."), code, submit);
+    }
+    box.append(control("취소", () => requestAuthentication(item, "editor-advice-cancel")));
+  }
+
+  async function requestAuthentication(item, action, code) {
+    if (decidingIds.has(item.request_id)) return;
+    decidingIds.add(item.request_id);
+    const owner = attachment;
+    try {
+      const data = { request_id: item.request_id };
+      if (code !== undefined) data.code = code;
+      const result = await request(action, data);
+      if (owner === attachment) requests.set(result.request_id, result);
+    } catch (problem) {
+      if (owner === attachment) message(problem.message);
+    } finally {
+      decidingIds.delete(item.request_id);
+      if (owner === attachment) { if (laneView) laneView.authKey = ""; drawLane(); schedulePoll(); }
+    }
   }
 
   async function decideRequest(item, choice) {

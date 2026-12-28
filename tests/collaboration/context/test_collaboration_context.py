@@ -790,8 +790,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         host.execute.assert_called_once_with(exact_command, inspection)
 
         banner = session.submit_payload("open_document", {"mode": "part_outlines"})
-        self.assertEqual((banner.status, banner.warnings), (commands.CommandStatus.COMPLETED, (warning,)))
-        unavailable.assert_called_once()
+        self.assertEqual((banner.status, banner.warnings), (commands.CommandStatus.AWAITING_DECISION, (warning,)))
+        self.assertNotEqual(banner.pending_id, pending.pending_id)
+        self.assertEqual(unavailable.call_count, 2)
+        self.assertIs(session.decide(decision).status, commands.CommandStatus.STALE)
+        host.execute.assert_called_once_with(exact_command, inspection)
+        fresh_decision = commands.CommandDecision(banner.pending_id, commands.DecisionChoice.IGNORE)
+        self.assertIs(session.decide(fresh_decision).status, commands.CommandStatus.COMPLETED)
         completed_outline = commands.DocumentRevision(outline_path, missing_ending + "# Ending\nThey reconcile.\n")
         host.inspect.return_value = replace(inspection, documents=(completed_outline, part_revision))
         self.assertEqual(session.submit(open_part).warnings, ())
@@ -1417,7 +1422,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 preview = first.prepare_commit((outline_path,), "Save history fixture outline")
                 committed = first.confirm_commit(preview.preview_id)
                 if committed.status is status.AWAITING_DECISION:
-                    committed = first.decide_commit(commands.CommandDecision(committed.pending_id, commands.DecisionChoice.IGNORE))
+                    final = first.decide_commit(commands.CommandDecision(committed.pending_id, commands.DecisionChoice.IGNORE))
+                    self.assertIs(final.status, status.AWAITING_COMMIT_CONFIRMATION)
+                    committed = first.finish_commit_confirmation(final.pending_id, approved=True)
                 self.assertIs(committed.status, status.COMPLETED)
                 committed_paths = check_output(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], cwd=worktree)
                 self.assertEqual(committed_paths.decode().splitlines(), [outline_path])
@@ -1896,8 +1903,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 resumed = await observe(guarded, "completed")
                 self.assertTrue(resumed.accepted)
                 self.assertEqual(resumed.outcome.advice.response_text, "Warning accepted")
-                same_revision = start("Acknowledged warning", path=part_path, agent=CHARACTER_CUSTODIAN,
-                                      mode=commands.AuthoringTarget.PART_OUTLINES)
+                prior_asks = session.list_history(activity="ask").entries
+                same_revision = start("Warning accepted", path=part_path, mode=commands.AuthoringTarget.PART_OUTLINES)
+                fresh_warning = await observe(same_revision, "awaiting_decision")
+                self.assertFalse(fresh_warning.accepted)
+                self.assertEqual(fresh_warning.outcome.result.warnings, warning.outcome.result.warnings)
+                self.assertEqual(fresh_warning.outcome.advice.response_text, "Workflow warning.")
+                self.assertNotEqual(fresh_warning.outcome.history_record_id, warning.outcome.history_record_id)
+                fresh_pending_id = fresh_warning.outcome.result.pending_id
+                self.assertNotEqual(fresh_pending_id, pending_id)
+                with self.assertRaises(ValueError):
+                    session.decide_advice_request(same_revision.request_id, commands.CommandDecision(
+                        pending_id, commands.DecisionChoice.IGNORE,
+                    ))
+                self.assertEqual(session.list_history(activity="ask").entries, prior_asks)
+                session.decide_advice_request(same_revision.request_id, commands.CommandDecision(
+                    fresh_pending_id, commands.DecisionChoice.IGNORE,
+                ))
                 self.assertTrue((await observe(same_revision, "completed")).accepted)
                 (worktree / outline_path).write_text(missing_ending + "\nNew revision.\n", encoding="utf-8")
                 guarded = start("Warning on new revision", path=part_path, mode=commands.AuthoringTarget.PART_OUTLINES)

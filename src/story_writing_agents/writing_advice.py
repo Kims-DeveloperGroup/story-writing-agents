@@ -17,7 +17,10 @@ from .advisory_native_read import (
     NativeReadSourceProof,
     NativeReadSourceReader,
 )
-from .advisory_provider import AdvisoryProvider, AdvisoryProviderSourceFailure, AdvisoryProviderUnavailable
+from .advisory_provider import (
+    AdvisoryProvider, AdvisoryProviderAuthenticationRequired, AdvisoryProviderSourceFailure, AdvisorySourceBinding,
+    AdvisoryProviderUnavailable,
+)
 from .advisory_provider_selection import resolve_advisory_provider
 from .agents import (
     AGENT_SPECS,
@@ -29,7 +32,7 @@ from .agents import (
 from .errors import AdvisoryResponseTimeout, WorkspaceFormatError, WorkspaceSecurityError
 from .provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from .structured_output_validation import diagnose_value
-from .writing_advisory_continuation import WritingAdvisoryTurn
+from .writing_advisory_continuation import WritingAdvisoryTurn, project_fresh_advisory_input
 from .writing_advisory_history import AdvisoryHistoryError
 from .writing_artifacts.authorization import ReferenceAuthorizationError
 from .writing_artifacts.references import (
@@ -179,6 +182,7 @@ class WritingAdviceService:
 
     async def explain(
         self, warnings: tuple[WritingWarning, ...], *, observer: Callable[[str, dict[str, object]], None] | None = None,
+        before_submit: Callable[[], None] | None = None,
     ) -> AdviceMessage:
         """Explain existing host warnings without reading any documents."""
         if type(warnings) is not tuple or not warnings or any(
@@ -186,20 +190,17 @@ class WritingAdviceService:
         ):
             raise ValueError("advice requires exact writing warnings")
         binding, provider = self._binding(LEAD_ORCHESTRATOR)
-        if binding.provider == "antigravity":
-            raise AdviceUnavailable(
-                "Antigravity can review a selected saved line range in its first turn.",
-                provider=binding.provider,
-            )
         return await self._run(
             LEAD_ORCHESTRATOR, binding, provider, AdvicePurpose.WORKFLOW_ADVICE,
             {"warnings": [_warning_metadata(warning) for warning in warnings]},
-            _LEAD_INSTRUCTIONS, observer=observer,
+            _LEAD_INSTRUCTIONS, observer=observer, before_submit=before_submit,
         )
 
     async def advise(
         self, arguments: AskSpecialist | ReviewDocument, *, turn: WritingAdvisoryTurn | None = None,
         observer: Callable[[str, dict[str, object]], None] | None = None,
+        expected_sources: tuple[AdvisorySourceBinding, ...] | None = None,
+        before_submit: Callable[[], None] | None = None,
     ) -> AdviceMessage:
         """Ask or review with one explicitly selected specialist and exact saved sources."""
         request: dict[str, object]
@@ -220,15 +221,6 @@ class WritingAdviceService:
 
         agent_id = arguments.agent_id
         binding, provider = self._binding(agent_id)
-        if binding.provider == "antigravity" and (
-            type(arguments) is not ReviewDocument
-            or arguments.target.line_range is None
-            or (turn is not None and (turn.history or turn.previous_review is not None))
-        ):
-            raise AdviceUnavailable(
-                "Antigravity can review a selected saved line range in its first turn.",
-                provider=binding.provider,
-            )
         required, approved, required_ordinals = _select_sources(arguments)
         request["required_sources"] = [_reference_metadata(reference) for reference in required]
         role = AGENT_SPECS[agent_id].display_name
@@ -254,7 +246,8 @@ class WritingAdviceService:
         return await self._run(
             agent_id, binding, provider, purpose, request, instructions,
             approved=approved, required=required, required_ordinals=required_ordinals,
-            expected_sha256=expected, turn=turn, observer=observer,
+            expected_sha256=expected, expected_sources=expected_sources, turn=turn, observer=observer,
+            before_submit=before_submit,
         )
 
     def _binding(self, agent_id: str) -> tuple[AdviceProviderBinding, AdvisoryProvider]:
@@ -283,23 +276,33 @@ class WritingAdviceService:
         required: tuple[ArtifactReference, ...] = (),
         required_ordinals: tuple[int, ...] = (),
         expected_sha256: Mapping[str, str] | None = None,
+        expected_sources: tuple[AdvisorySourceBinding, ...] | None = None,
         turn: WritingAdvisoryTurn | None = None,
         observer: Callable[[str, dict[str, object]], None] | None = None,
+        before_submit: Callable[[], None] | None = None,
     ) -> AdviceMessage:
         assert binding.executable is not None
+        on_submit = turn.on_submit if turn is not None else None
+        if before_submit is not None:
+            original_submit = on_submit
+
+            def guarded_submit() -> None:
+                before_submit()
+                if original_submit is not None:
+                    original_submit()
+                    before_submit()
+
+            on_submit = guarded_submit
         acp = binding.provider == "antigravity"
-        if acp and purpose is not AdvicePurpose.SPECIALIST_REVIEW:
-            raise AdviceUnavailable(
-                "Antigravity can review a selected saved line range in its first turn.",
-                provider=binding.provider,
-            )
         expected_evidence = "acp_same_turn" if acp else "model_delivery"
+        expected_sha256 = _resume_source_hashes(approved, expected_sources, expected_sha256)
         try:
             invocation = NativeReadInvocation.capture(
                 self._repository, approved,
                 max_output_utf8_bytes=MAX_REFERENCE_UTF8_BYTES,
                 expected_sha256=expected_sha256,
                 **({"unique_ids": True} if turn is not None else {}),
+                **({"paged_reads": True} if acp else {}),
                 **({"observer": observer} if observer is not None else {}),
             )
         except NativeReadRevisionMismatch:
@@ -313,6 +316,17 @@ class WritingAdviceService:
         source_scope = None
         request = {"purpose": purpose.value, **request}
         try:
+            if turn is not None:
+                instructions += (
+                    " Cite only IDs offered and read in the current turn. "
+                    "Historical context is earlier discussion. When reassess_prior_review is present, "
+                    "evaluate its observations against the current saved review target and explain what changed."
+                )
+                if acp:
+                    request, source_scope = project_fresh_advisory_input(
+                        invocation, request, turn.history, turn.previous_review,
+                    )
+                    turn.connection.close()
             if turn is None or acp:
                 result = await provider.run_once(
                     invocation, executable=binding.executable, model=binding.model,
@@ -322,25 +336,28 @@ class WritingAdviceService:
                     required_source_ids=tuple(
                         invocation.source_proofs[index].source.source_id for index in required_ordinals
                     ),
-                    **({"on_submit": turn.on_submit} if turn is not None else {}),
+                    **({"public_no_tools": purpose is AdvicePurpose.WORKFLOW_ADVICE,
+                        "require_citations": purpose is AdvicePurpose.SPECIALIST_REVIEW} if acp else {}),
+                    **({"on_submit": on_submit} if turn is not None or before_submit is not None else {}),
                     **({"observer": observer} if observer is not None else {}),
                 )
             else:
-                instructions += (
-                    " Cite only IDs offered and read in the current turn. "
-                    "Historical context is earlier discussion. When reassess_prior_review is present, "
-                    "evaluate its observations against the current saved review target and explain what changed."
-                )
                 result, source_scope = await turn.connection.run(
                     invocation, executable=binding.executable, model=binding.model,
                     provider=provider,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     output_schema=schema, request=request, history=turn.history,
-                    previous_review=turn.previous_review, on_submit=turn.on_submit, effort=binding.effort,
+                    previous_review=turn.previous_review, on_submit=on_submit, effort=binding.effort,
                     **({"observer": observer} if observer is not None else {}),
                 )
         except (AdvisoryResponseTimeout, AdviceStale, AdvisoryHistoryError):
             raise
+        except AdvisoryProviderAuthenticationRequired as error:
+            if not error.before_submit:
+                raise
+            raise AdvisoryProviderAuthenticationRequired(
+                str(error), before_submit=True, approved_sources=_source_bindings(invocation),
+            ) from None
         except AdvisoryProviderUnavailable as error:
             raise AdviceUnavailable(str(error), provider=binding.provider) from None
         except AdvisoryProviderSourceFailure as error:
@@ -384,6 +401,40 @@ class WritingAdviceService:
         except _SOURCE_ERRORS:
             return True
         return {item.path: item.source.source_sha256 for item in observed} != expected
+
+
+def _source_bindings(invocation: NativeReadInvocation) -> tuple[AdvisorySourceBinding, ...]:
+    result = []
+    for proof in invocation.source_proofs:
+        reference = proof.source.reference
+        span = reference.line_range
+        result.append(AdvisorySourceBinding(
+            reference.path, span.start if span is not None else None,
+            span.end if span is not None else None, proof.source_sha256,
+        ))
+    return tuple(result)
+
+
+def _resume_source_hashes(
+    approved: tuple[ArtifactReference, ...], expected: tuple[AdvisorySourceBinding, ...] | None,
+    pinned: Mapping[str, str] | None,
+) -> Mapping[str, str] | None:
+    if expected is None:
+        return pinned
+    if type(expected) is not tuple or len(expected) != len(approved):
+        raise AdviceStale("The approved sources changed before advice resumed.")
+    hashes = dict(pinned or {})
+    for reference, saved in zip(approved, expected, strict=True):
+        span = reference.line_range
+        if (
+            type(saved) is not AdvisorySourceBinding or saved.path != reference.path
+            or saved.start_line != (span.start if span is not None else None)
+            or saved.end_line != (span.end if span is not None else None)
+            or (saved.path in hashes and hashes[saved.path] != saved.source_sha256)
+        ):
+            raise AdviceStale("The approved sources changed before advice resumed.")
+        hashes[saved.path] = saved.source_sha256
+    return hashes
 
 
 def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[str, object]:

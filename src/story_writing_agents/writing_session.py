@@ -45,6 +45,7 @@ from .writing_advisory_host import (
     RunWritingAdvice,
     WritingAdvisoryHost,
 )
+from .writing_advice import AdviceProviderBinding, AdviceStale
 from .writing_advice_requests import AdviceRequestSnapshot, WritingAdviceRequests
 from .writing_artifacts import (ArtifactContentSnapshot, ArtifactReference, ArtifactSelectionAccess, canonical_artifact_kind)
 from .writing_artifacts.outline_review import SavedOutlineReviewSnapshot
@@ -118,6 +119,7 @@ class WritingSession:
         self._warning_acknowledgements = WritingWarningAcknowledgements()
         self._commands = self._open_commands()
         self._advice_guard = RLock()
+        self._advice_generation = 0
         self._advice_requests = WritingAdviceRequests()
         self._command_users: dict[WritingAdvisoryHost, int] = {}
         self._active_command_calls = 0
@@ -594,16 +596,65 @@ class WritingSession:
             profiles, languages = dict(self._profiles), dict(self._languages)
             timeout = self._timeout_seconds
             executable = _codex_path(self._explicit_codex_executable, profiles, self.root)
+            agy_active = any(profile.provider == "antigravity" for profile in profiles.values())
+            agy = find_story_antigravity(self.root) if agy_active else None
+
+            def executable_stamp() -> tuple[int, int, int, int] | None:
+                if agy is None or not agy.current():
+                    return None
+                try:
+                    status = agy.path.lstat()
+                    if (status.st_dev, status.st_ino) != (agy.device, agy.inode):
+                        return None
+                    return status.st_mode, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+                except OSError:
+                    return None
+
+            agy_stamp = executable_stamp()
+            agy_executable = agy.path if agy is not None and agy_stamp is not None else None
+            generation = self._advice_generation
+
+            def require_resume_current(agent: str, selected: AdviceProviderBinding) -> None:
+                # Commit/detach can wait for this worker while holding the
+                # session guard. Never make cleanup wait on this callback.
+                if not self._advice_guard.acquire(blocking=False):
+                    raise AdviceStale("세션 상태를 확인한 뒤 다시 요청하세요.")
+                try:
+                    if (self._closed or self._rebind_after_commit or self._binding is not binding
+                            or self._advice_generation != generation or self._profiles != profiles
+                            or self._languages != languages or self._timeout_seconds != timeout
+                            or agent not in profiles or profiles[agent].provider != selected.provider
+                            or profiles[agent].model != selected.model or profiles[agent].effort != selected.effort
+                            or selected.language != languages.get(agent) or selected.timeout_seconds != timeout
+                            or agy is None or agy_stamp is None or selected.executable != agy_executable
+                            or find_story_antigravity(self.root) != agy or executable_stamp() != agy_stamp):
+                        raise AdviceStale("로그인 중 요청이나 설정이 변경되었습니다. 다시 요청하세요.")
+                    try:
+                        current = binding.transfer_to_current_thread()
+                        pin = current.acquire_generation_pin()
+                        try:
+                            current.require_generation_pin(pin)
+                        finally:
+                            pin.close()
+                    except (SessionArtifactBindingError, OSError, ValueError):
+                        raise AdviceStale("로그인 중 세션이 변경되었습니다. 다시 요청하세요.") from None
+                finally:
+                    self._advice_guard.release()
 
             def open_host() -> WritingAdvisoryHost:
                 return WritingAdvisoryHost.open_session(
                     binding.transfer_to_current_thread(), profiles, codex_executable=executable,
                     language_by_agent=languages, timeout_seconds=timeout, history=history, trace_history=trace,
                     acknowledgements=acknowledgements,
+                    **({"antigravity_executable": agy_executable, "resume_guard": require_resume_current}
+                       if agy_active else {}),
                 )
 
+            configuration = (profiles, languages, timeout, executable)
+            if agy_active:
+                configuration = (*configuration, agy, agy_stamp, generation)
             return self._advice_requests.start(
-                arguments, document_path, conversation, (profiles, languages, timeout, executable), open_host,
+                arguments, document_path, conversation, configuration, open_host,
             )
 
     def poll_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
@@ -625,6 +676,16 @@ class WritingSession:
         """Request interruption and retain the operation until the owning task settles."""
         self._require_open()
         return self._advice_requests.cancel(request_id)
+
+    def begin_advice_authentication(self, request_id: str) -> AdviceRequestSnapshot:
+        """Start the provider login bound to this still-current Advice request."""
+        self._require_open()
+        return self._advice_requests.begin_authentication(request_id)
+
+    def provide_advice_authentication_code(self, request_id: str, code: str) -> AdviceRequestSnapshot:
+        """Forward the one-time login code only to its originating request."""
+        self._require_open()
+        return self._advice_requests.provide_authentication_code(request_id, code)
 
     def load_document(self, path: str) -> DocumentRevision:
         """Inspect one guarded saved revision without initiating an advisory call."""
@@ -745,6 +806,12 @@ class WritingSession:
         self._after_commit(result)
         return result
 
+    def finish_commit_confirmation(self, final_id: str, *, approved: bool) -> CommandResult:
+        """Approve or cancel the one-use Commit confirmation after warnings."""
+        result = self._commits().finish_confirmation(final_id, approved=approved)
+        self._after_commit(result)
+        return result
+
     def _commits(self) -> WritingCommitHost:
         self._ensure_binding()
         if self._commit_host is None:
@@ -816,6 +883,7 @@ class WritingSession:
                 raise
             previous = self._commands
             self._profiles, self._languages, self._timeout_seconds = resolved, languages, timeout
+            self._advice_generation += 1
             self._refresh_profiles = refresh_profiles
             if previous in self._command_users:
                 self._commands = replacement
@@ -1029,6 +1097,12 @@ class _EditorCommands:
 
     def cancel_advice_request(self, request_id: str) -> AdviceRequestSnapshot:
         return self._session.cancel_advice_request(request_id)
+
+    def begin_advice_authentication(self, request_id: str) -> AdviceRequestSnapshot:
+        return self._session.begin_advice_authentication(request_id)
+
+    def provide_advice_authentication_code(self, request_id: str, code: str) -> AdviceRequestSnapshot:
+        return self._session.provide_advice_authentication_code(request_id, code)
 
     def list_history(
         self, *, conversation_id: str | None = None, agent_id: str | None = None,

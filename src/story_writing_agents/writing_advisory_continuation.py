@@ -101,16 +101,7 @@ class WritingAdvisoryContinuation:
             self._idle.cancel()
             self._idle = None
         if self._thread is None or not self._thread.is_open:
-            prior = _comparison_input(previous_review, sources)
-            remaining = _MAX_HISTORY_UTF8_BYTES
-            if prior is not None:
-                remaining -= len(_encode(prior).encode("utf-8"))
-                if remaining < 0:
-                    raise AdvisoryHistoryError("The selected earlier review exceeds the comparison limit.")
-                request = {**request, "reassess_prior_review": prior}
-            context = _recovery_input(history, source_digest, previous_review, remaining)
-            if context:
-                request = {**request, "historical_context": context}
+            request = _fresh_input(request, history, previous_review, sources, source_digest)
             self._thread = provider.open_thread()
             self._scope = scope
             self._loop = loop
@@ -136,6 +127,38 @@ class WritingAdvisoryContinuation:
         self._finished_at = monotonic()
         self._idle = loop.call_later(_IDLE_SECONDS, self.close)
         return result, source_digest
+
+
+def project_fresh_advisory_input(
+    invocation: NativeReadInvocation,
+    request: dict[str, object],
+    history: tuple[AdvisoryHistoryTurn, ...],
+    previous_review: AdvisoryHistoryTurn | None,
+) -> tuple[dict[str, object], str]:
+    """Prepare allowed durable context for a new, non-retained provider turn."""
+    sources = [
+        [proof.source.reference.path, _span(proof.source.reference.line_range), proof.source_sha256]
+        for proof in invocation.source_proofs
+    ]
+    source_digest = sha256(_encode(sources).encode("utf-8")).hexdigest()
+    return _fresh_input(request, history, previous_review, sources, source_digest), source_digest
+
+
+def _fresh_input(
+    request: dict[str, object], history: tuple[AdvisoryHistoryTurn, ...],
+    previous_review: AdvisoryHistoryTurn | None, sources: list[list[object]], source_digest: str,
+) -> dict[str, object]:
+    prior = _comparison_input(previous_review, sources)
+    remaining = _MAX_HISTORY_UTF8_BYTES
+    if prior is not None:
+        remaining -= len(_encode(prior).encode("utf-8"))
+        if remaining < 0:
+            raise AdvisoryHistoryError("The selected earlier review exceeds the comparison limit.")
+        request = {**request, "reassess_prior_review": prior}
+    context = _recovery_input(history, source_digest, previous_review, remaining)
+    if context:
+        request = {**request, "historical_context": context}
+    return request
 
 
 def _span(span: ArtifactLineRange | None) -> list[int] | None:

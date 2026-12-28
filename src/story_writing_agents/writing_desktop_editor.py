@@ -58,7 +58,7 @@ HISTORY_ACTIONS = frozenset({"editor-history-list", "editor-history-read", "edit
 RETRY_ACTIONS = frozenset({"editor-conversation-ask", "editor-conversation-review"})
 BACKGROUND_ADVICE_ACTIONS = frozenset({
     "editor-advice-start", "editor-advice-list", "editor-advice-poll",
-    "editor-advice-decide", "editor-advice-cancel",
+    "editor-advice-decide", "editor-advice-cancel", "editor-advice-sign-in", "editor-advice-sign-in-code",
 })
 OUTLINE_DIALOGUE_ACTION = "editor-outline-dialogue"
 _ADVICE_ACTIONS = frozenset({"editor-ask", "editor-review"}) | RETRY_ACTIONS
@@ -90,10 +90,13 @@ EDITOR_ACTION_FIELDS = {
     "editor-advice-poll": {"request_id"},
     "editor-advice-decide": {"request_id", "pending_id", "choice"},
     "editor-advice-cancel": {"request_id"},
+    "editor-advice-sign-in": {"request_id"},
+    "editor-advice-sign-in-code": {"request_id", "code"},
     "commit-candidates": set(),
     "commit-preview": {"paths", "message"},
     "commit-confirm": {"preview_id"},
     "commit-decide": {"pending_id", "choice"},
+    "commit-finish-confirmation": {"pending_id", "approved"},
     "commit-status": set(),
     "commit-session-status": {"session_id"},
 }
@@ -148,6 +151,12 @@ class DesktopEditor:
                 ))
             case "editor-advice-cancel":
                 return self._advice_snapshot(self._session.cancel_advice_request(_text(data["request_id"])))
+            case "editor-advice-sign-in":
+                return self._advice_snapshot(self._session.begin_advice_authentication(_text(data["request_id"])))
+            case "editor-advice-sign-in-code":
+                return self._advice_snapshot(self._session.provide_advice_authentication_code(
+                    _text(data["request_id"]), _text(data["code"]),
+                ))
             case "editor-open":
                 return self._submit(OpenDocument(_mode(data["mode"]), _optional_text(data["path"])))
             case "editor-save":
@@ -259,6 +268,13 @@ class DesktopEditor:
                 return _command(self._session.confirm_commit(_text(data["preview_id"])))
             case "commit-decide":
                 return _command(self._session.decide_commit(_decision(data)))
+            case "commit-finish-confirmation":
+                approved = data["approved"]
+                if type(approved) is not bool:
+                    raise ValueError("최종 커밋 승인 또는 취소를 선택하세요.")
+                return _command(self._session.finish_commit_confirmation(
+                    _text(data["pending_id"]), approved=approved,
+                ))
             case "commit-status":
                 return self._commit_status(self._session.session_id)
             case "commit-session-status":
@@ -314,7 +330,7 @@ class DesktopEditor:
                 "line_range": None if span is None else {"start": span.start, "end": span.end},
                 "expected_sha256": arguments.expected_sha256,
             }
-        return {
+        result: dict[str, object] = {
             "request_id": snapshot.request_id, "document_path": snapshot.document_path,
             "agent_id": snapshot.agent_id, "conversation_id": snapshot.conversation_id,
             "question": arguments.question if isinstance(arguments, AskSpecialist) else None,
@@ -329,6 +345,11 @@ class DesktopEditor:
                 "response_metadata": response_metadata_payload(snapshot.lead_explanation.response_metadata),
             },
         }
+        if snapshot.authentication is not None:
+            result["authentication"] = {
+                "provider": snapshot.authentication.provider, "status": snapshot.authentication.status,
+            }
+        return result
 
     def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
         page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
