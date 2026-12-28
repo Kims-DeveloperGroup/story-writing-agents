@@ -2307,37 +2307,88 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertEqual(api.await_count, 3)
 
     async def _exercise_acp_transport(self, target: ArtifactReference) -> None:
-        from contextlib import nullcontext
+        from contextlib import asynccontextmanager, nullcontext
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
 
         from story_writing_agents.advisory_native_read import run_antigravity_acp_advice
+        from story_writing_agents.advisory_native_read._antigravity_acp import _AcpClient
+        from story_writing_agents.advisory_native_read.antigravity_capabilities import observe_antigravity_capabilities
         from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpError
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
 
         async def exercise(cwd, fault):
-            invocation = NativeReadInvocation.capture(
-                self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
-            )
-            schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
+            observing = fault is not None and fault.startswith("observe-")
+            selecting_observed_model = observing and fault not in ("observe-omission", "observe-timeout")
+            checking_suffix = fault in ("model-suffix", "model-suffix-conflict")
+            missing_effort_rejected = fault in ("no-effort-explicit", "no-effort-suffix")
+            without_effort = missing_effort_rejected or fault in ("observe-no-effort", "no-effort")
+            if not observing and not checking_suffix:
+                invocation = NativeReadInvocation.capture(
+                    self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
+                )
+                schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
             process = mock.Mock(returncode=None)
             process.stdin.is_closing.return_value = False
             process.stdin.drain = mock.AsyncMock()
             process.wait = mock.AsyncMock()
             sent = []
             submissions = []
+            observer = mock.Mock()
             choices = {"mode": "plan", "model": "gemini-4-hydrogen", "thought_level": "low"}
             options = [
                 {"id": key, "currentValue": value, "options": [{"value": value}]}
                 for key, value in choices.items()
             ]
             opened = {"sessionId": _AGY_CONVERSATION, "configOptions": options}
+            configure_defaults = checking_suffix or without_effort or fault in (
+                "default-profile", "default-effort", "configuration-effort",
+            )
+            rejected_profile = missing_effort_rejected or fault in ("configuration", "configuration-effort")
             if fault == "configuration":
-                options[1]["options"] = [{"value": "gemini-4-neon"}]
+                options[1].update(currentValue="gemini-4-neon", options=[{"value": "gemini-4-neon"}])
             async def replies():
                 yield {"id": 1, "result": {"protocolVersion": 1}}
-                yield {"id": 2, "result": opened}
+                if fault == "observe-timeout":
+                    await asyncio.Event().wait()
+                if observing:
+                    plan, model, effort = options
+                    neon = {"value": "gemini-4-neon", "name": "Neon"}
+                    models = [neon] if fault == "observe-omission" else [neon, {"value": choices["model"], "name": "Hydrogen"}]
+                    selected = {**model, "currentValue": neon["value"], "options": models}
+                    unselected_effort = {**effort, "currentValue": "medium", "options": [{"value": "medium"}]}
+                    initial_mode = {**plan, "currentValue": "fast", "options": [*plan["options"], {"value": "fast"}]}
+                    yield {"id": 2, "result": {**opened, "configOptions": [initial_mode, selected, unselected_effort]}}
+                    yield {"id": 3, "result": {"configOptions": [plan, selected, unselected_effort]}}
+                    if selecting_observed_model:
+                        levels = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
+                        selected_options = [plan, {**selected, "currentValue": choices["model"]}]
+                        if not without_effort:
+                            selected_options.append(levels)
+                        if fault == "observe-duplicate-effort":
+                            selected_options.append(levels)
+                        if fault == "observe-invalid-effort":
+                            levels["currentValue"] = "unoffered"
+                        yield {"id": 4, "result": {"configOptions": selected_options}}
+                    return
+                if configure_defaults:
+                    plan, model, effort = options
+                    fast = {**plan, "currentValue": "fast", "options": [*plan["options"], {"value": "fast"}]}
+                    neon = {**model, "currentValue": "gemini-4-neon",
+                            "options": [*model["options"], {"value": "gemini-4-neon"}]}
+                    medium = {**effort, "currentValue": "medium", "options": [{"value": "medium"}]}
+                    yield {"id": 2, "result": {**opened, "configOptions": [fast, model, effort]}}
+                    yield {"id": 3, "result": {"configOptions": [plan, neon, medium]}}
+                    if fault != "default-profile":
+                        chosen = {**neon, "currentValue": choices["model"]}
+                        high = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
+                        chosen_options = [plan, chosen] if without_effort else [plan, chosen, high]
+                        yield {"id": 4, "result": {"configOptions": chosen_options}}
+                        if fault == "model-suffix":
+                            yield {"id": 5, "result": {"configOptions": [plan, chosen, {**high, "currentValue": "low"}]}}
+                else:
+                    yield {"id": 2, "result": opened}
                 prompt = sent[-1]
                 self.assertEqual(prompt["method"], "session/prompt")
                 self.assertEqual(prompt["params"]["sessionId"], _AGY_CONVERSATION)
@@ -2414,30 +2465,131 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process.wait.side_effect = wait
             process.stdin.write.side_effect = on_write
             process.stdout.readline = mock.AsyncMock(side_effect=readline)
+            if checking_suffix:
+                client = _AcpClient(process)
+                model = choices["model"] + "-low"
+                expected = [("mode", "plan")]
+                if fault == "model-suffix-conflict":
+                    with self.assertRaisesRegex(AntigravityAcpError, "model and effort settings disagree") as raised:
+                        await client.configure(cwd, model, "high")
+                    self.assertEqual(raised.exception.code, "configuration")
+                else:
+                    self.assertEqual(await client.configure(cwd, model, None), (choices["model"], "low"))
+                    expected += [("model", choices["model"]), ("thought_level", "low")]
+                self.assertEqual([request["method"] for request in sent],
+                                 ["initialize", "session/new", *(["session/set_config_option"] * len(expected))])
+                self.assertEqual([(item["params"]["configId"], item["params"]["value"]) for item in sent[2:]], expected)
+                return
             executable = Path("/fixture/agy")
-            launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={})
+            launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={},
+                                     authorization_generation="a" * 64)
             owner = "story_writing_agents.advisory_native_read._antigravity_acp"
             expected = AdvisoryResponseTimeout if fault == "timeout" else AntigravityAcpError
-            with mock.patch(owner + ".prepare_acp_launch", return_value=nullcontext(launch)), mock.patch(
+            @contextmanager
+            def prepare(_executable, *, on_authorization_generation=None):
+                yield launch
+                if on_authorization_generation is not None:
+                    on_authorization_generation(launch.authorization_generation)
+
+            @asynccontextmanager
+            async def prepare_request(_executable):
+                yield launch
+
+            with mock.patch(owner + ".prepare_acp_launch", side_effect=prepare), mock.patch(
+                owner + ".prepare_requested_acp_launch", side_effect=prepare_request,
+            ), mock.patch(
+                owner + ".catalog_probe", return_value=nullcontext(SimpleNamespace(request_waiting=lambda: False)),
+            ), mock.patch(
                 owner + ".asyncio.create_subprocess_exec", new=mock.AsyncMock(return_value=process),
             ), mock.patch(owner + ".stop_process", new_callable=mock.AsyncMock) as stop:
+                if observing:
+                    stop.side_effect = lambda process: setattr(process, "returncode", 0)
+                    timeout = 0.01 if fault == "observe-timeout" else 5
+                    call = observe_antigravity_capabilities(executable, selected_model=choices["model"], timeout_seconds=timeout)
+                    with mock.patch.object(NativeReadInvocation, "capture") as capture, mock.patch.object(
+                        NativeReadInvocation, "capture_virtual",
+                    ) as capture_virtual:
+                        if fault == "observe-timeout":
+                            with self.assertRaises(TimeoutError):
+                                await call
+                        elif fault in ("observe-duplicate-effort", "observe-invalid-effort"):
+                            with self.assertRaises(AntigravityAcpError) as raised:
+                                await call
+                            self.assertEqual(raised.exception.code, "configuration")
+                        else:
+                            observation = await call
+                            self.assertEqual(observation.authorization_generation, launch.authorization_generation)
+                            self.assertEqual(observation.catalog.provider, "antigravity")
+                            self.assertEqual(observation.catalog.models[0].efforts, ())
+                            if selecting_observed_model:
+                                model = observation.catalog.model_for(choices["model"])
+                                self.assertIsNotNone(model)
+                                self.assertEqual(observation.effort_model, choices["model"])
+                                if without_effort:
+                                    self.assertEqual((model.default_effort, model.efforts), (None, ()))
+                                else:
+                                    self.assertEqual(model.default_effort, "high")
+                                    self.assertEqual(tuple(level.identity for level in model.efforts), ("low", "high"))
+                            else:
+                                self.assertIsNone(observation.effort_model)
+                                self.assertIsNone(observation.catalog.model_for(choices["model"]))
+                    capture.assert_not_called()
+                    capture_virtual.assert_not_called()
+                    methods = ["initialize", "session/new"]
+                    self.assertEqual(sent[0]["params"]["clientCapabilities"], {})
+                    self.assertEqual(sent[1]["params"], {"cwd": str(cwd), "mcpServers": []})
+                    if fault != "observe-timeout":
+                        methods.append("session/set_config_option")
+                        self.assertEqual(sent[2]["params"], {"sessionId": _AGY_CONVERSATION, "configId": "mode", "value": "plan"})
+                    if selecting_observed_model:
+                        methods.append("session/set_config_option")
+                        self.assertEqual(sent[3]["params"], {"sessionId": _AGY_CONVERSATION,
+                                                             "configId": "model", "value": choices["model"]})
+                    self.assertEqual([request["method"] for request in sent], methods)
+                    self.assertEqual(tuple(cwd.iterdir()), ())
+                    stop.assert_awaited_once_with(process)
+                    return
+
                 def run():
+                    model = None if fault == "default-profile" else choices["model"]
+                    if fault == "no-effort-suffix":
+                        model = choices["model"] + "-low"
+                    effort = None
+                    if fault == "configuration-effort":
+                        effort = "medium"
+                    elif not configure_defaults or fault == "no-effort-explicit":
+                        effort = choices["thought_level"]
                     return run_antigravity_acp_advice(
-                        invocation, executable=executable, model=choices["model"], effort=choices["thought_level"],
+                        invocation, executable=executable, model=model, effort=effort,
                         timeout_seconds=0.01 if fault == "timeout" else 5, instructions="Review the excerpt.",
                         user_request="{}", output_schema=schema, required_sources=(target,),
-                        on_submit=lambda: submissions.append(True),
+                        on_submit=lambda: submissions.append(True), observer=observer,
                     )
 
-                if fault is None:
+                if fault in (None, "default-profile", "default-effort", "no-effort"):
                     result = await run()
                     self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
                     receipt, = result.receipts
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()
+                    profile, = (call.args[1] for call in observer.call_args_list
+                                if call.args[0] == "thread_configuration")
+                    self.assertEqual(profile["source"], "session/set_config_option" if configure_defaults else "session/new")
+                    if without_effort:
+                        self.assertEqual(profile["model"], choices["model"])
+                        self.assertNotIn("effort", profile)
+                        self.assertEqual(sum(request.get("method") == "session/prompt" for request in sent), 1)
+                    elif configure_defaults:
+                        expected_profile = (("gemini-4-neon", "medium") if fault == "default-profile"
+                                            else (choices["model"], "high"))
+                        self.assertEqual((profile["model"], profile["effort"]), expected_profile)
                 else:
                     with self.assertRaises(expected, msg=fault) as raised:
                         await run()
+                    if rejected_profile:
+                        self.assertEqual(raised.exception.code, "configuration")
+                        self.assertNotIn("session/prompt", [request.get("method") for request in sent])
+                        self.assertEqual(tuple(cwd.iterdir()), ())
                     if fault == "profile_drift":
                         self.assertEqual(raised.exception.code, "configuration")
                         self.assertFalse(any("result" in message for message in sent))
@@ -2445,10 +2597,20 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(raised.exception.code, "response")
                     stop.assert_awaited_once_with(process)
                     self.assertEqual(invocation.receipts, (), fault)
-            self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
+            if configure_defaults:
+                selected = [(request["params"]["configId"], request["params"]["value"]) for request in sent
+                            if request.get("method") == "session/set_config_option"]
+                expected_selections = [("mode", "plan")]
+                if fault != "default-profile":
+                    expected_selections.append(("model", choices["model"]))
+                self.assertEqual(selected, expected_selections)
+            self.assertEqual(submissions, [] if rejected_profile else [True], fault)
 
         for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
-                      "response_before_reading", "timeout"):
+                      "response_before_reading", "timeout", "default-profile", "default-effort", "configuration-effort",
+                      "observe-options", "observe-no-effort", "observe-duplicate-effort", "observe-invalid-effort",
+                      "observe-omission", "observe-timeout",
+                      "model-suffix", "model-suffix-conflict", "no-effort", "no-effort-explicit", "no-effort-suffix"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 

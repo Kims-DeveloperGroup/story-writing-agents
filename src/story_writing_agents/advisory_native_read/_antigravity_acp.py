@@ -11,10 +11,14 @@ from pathlib import Path
 
 from ..advisory_provider import AdvisoryProviderAuthenticationRequired
 from ..errors import AdvisoryResponseTimeout, AdvisoryReviewSchemaError
+from ..provider_catalog import (
+    CATALOG_MAX_EFFORTS_PER_MODEL, CATALOG_MAX_MODELS, ProviderCatalog, ProviderEffort, ProviderModel,
+)
 from ..provider_process import stop_process
 from ..structured_output_validation import diagnose_value
 from ..writing_artifacts.references import ArtifactReference
-from ._antigravity_acp_launch import prepare_acp_launch
+from ._antigravity_acp_credentials import AntigravityCatalogBusy, CatalogProbe, catalog_probe
+from ._antigravity_acp_launch import prepare_acp_launch, prepare_requested_acp_launch
 from ._antigravity_acp_witness import (
     AntigravityAcpError, AntigravityAcpWitness, _identifier, stage_approved_reads,
 )
@@ -49,6 +53,15 @@ class AcpPrompt:
     confirm_reads: Callable[[dict[str, object], tuple[NativeReadReceipt, ...]], None] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class AntigravityAcpConfiguration:
+    """ACP-advertised options and the local credential generation that observed them."""
+
+    catalog: ProviderCatalog
+    effort_model: str | None
+    authorization_generation: str
+
+
 class _AcpClient:
     """Own the ACP v1 stream and the single session admitted for a review."""
 
@@ -62,6 +75,12 @@ class _AcpClient:
         self._review_response_budget = review_response_budget
         self.session_id: str | None = None
         self._profile: dict[str, str] = {}
+        self._configuration_source: str | None = None
+
+    @property
+    def configuration_source(self) -> str | None:
+        """Identify the ACP response that last confirmed this session's options."""
+        return self._configuration_source
 
     async def request(
         self, request_id: int, method: str, params: dict[str, object], *,
@@ -151,7 +170,7 @@ class _AcpClient:
         self._input.write(raw + b"\n")
         await self._input.drain()
 
-    async def configure(self, cwd: Path, model: str, effort: str) -> tuple[str, str]:
+    async def open_session(self, cwd: Path) -> dict[str, object]:
         initialized = await self.request(1, "initialize", {
             "protocolVersion": 1, "clientCapabilities": {},
             "clientInfo": {"name": "Story", "version": "1"},
@@ -160,14 +179,33 @@ class _AcpClient:
             raise AntigravityAcpError("configuration", "AGY must support ACP version 1")
         opened = await self.request(2, "session/new", {"cwd": str(cwd), "mcpServers": []})
         self.session_id = _identifier(opened.get("sessionId"))
-        options = await self._select(3, opened, "mode", "plan")
+        self._configuration_source = "session/new"
+        return await self._select(3, opened, "mode", "plan")
+
+    async def configure(self, cwd: Path, model: str | None, effort: str | None) -> tuple[str, str | None]:
+        options = await self.open_session(cwd)
         models = _choice_values(_option(options, "model"))
-        suffix_model, separator, suffix = model.rpartition("-")
-        if model not in models and separator and suffix in _EFFORTS and suffix_model in models:
-            if suffix != effort:
-                raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
-            model = suffix_model
+        suffix = None
+        if model is None:
+            model = _current_choice(options, "model")
+        else:
+            suffix_model, separator, candidate = model.rpartition("-")
+            if model not in models and separator and candidate in _EFFORTS and suffix_model in models:
+                if effort is not None and candidate != effort:
+                    raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
+                model, suffix = suffix_model, candidate
         options = await self._select(4, options, "model", model)
+        thought_level = _thought_level_option(options)
+        if thought_level is None:
+            if effort is not None or suffix is not None:
+                raise AntigravityAcpError("configuration", "AGY does not offer the requested thought_level")
+            self._profile = {"mode": "plan", "model": model}
+            self._require_profile(options)
+            return model, None
+        if effort is None:
+            effort = suffix if suffix is not None else thought_level[1]
+        if suffix is not None and suffix != effort:
+            raise AntigravityAcpError("configuration", "AGY model and effort settings disagree")
         options = await self._select(5, options, "thought_level", effort)
         self._profile = {"mode": "plan", "model": model, "thought_level": effort}
         self._require_profile(options)
@@ -183,11 +221,13 @@ class _AcpClient:
             options = await self.request(request_id, "session/set_config_option", {
                 "sessionId": self.session_id, "configId": key, "value": value,
             })
+            self._configuration_source = "session/set_config_option"
         if _option(options, key).get("currentValue") != value:
             raise AntigravityAcpError("configuration", f"AGY did not confirm the requested {key}")
         return options
 
     def _require_profile(self, options: dict[str, object]) -> None:
+        _thought_level_option(options)
         for key, expected in self._profile.items():
             if _option(options, key).get("currentValue") != expected:
                 raise AntigravityAcpError("configuration", f"AGY changed the confirmed {key}")
@@ -216,6 +256,227 @@ def _choice_values(option: dict[str, object]) -> set[str]:
                     if "options" in item:
                         pending.append(item["options"])
     return values
+
+
+def _catalog_choices(option: dict[str, object], maximum: int) -> tuple[tuple[str, str], ...]:
+    """Validate bounded ACP choice rows without inferring omitted options."""
+    rows = option.get("options")
+    if type(rows) is not list:
+        raise AntigravityAcpError("configuration", "AGY returned invalid option rows")
+    pending = list(reversed(rows))
+    choices: list[tuple[str, str]] = []
+    visited = 0
+    while pending:
+        item = pending.pop()
+        visited += 1
+        if visited > maximum * 4 or type(item) is not dict:
+            raise AntigravityAcpError("configuration", "AGY option rows exceeded their limit")
+        if "options" in item:
+            nested = item["options"]
+            if type(nested) is not list:
+                raise AntigravityAcpError("configuration", "AGY returned invalid option rows")
+            pending.extend(reversed(nested))
+        if "value" in item:
+            identity = item["value"]
+            label = item.get("name", identity)
+            if type(identity) is not str or type(label) is not str:
+                raise AntigravityAcpError("configuration", "AGY returned invalid option text")
+            choices.append((identity, label))
+            if len(choices) > maximum:
+                raise AntigravityAcpError("configuration", "AGY returned too many options")
+    if len({identity for identity, _ in choices}) != len(choices):
+        raise AntigravityAcpError("configuration", "AGY returned ambiguous option identities")
+    return tuple(choices)
+
+
+def _thought_level_option(
+    response: dict[str, object],
+) -> tuple[tuple[ProviderEffort, ...], str] | None:
+    """Validate an offered level selector; absence is a valid model capability."""
+    options = response.get("configOptions")
+    if type(options) is not list or any(
+        type(option) is not dict or type(option.get("id")) is not str or not option["id"] for option in options
+    ):
+        raise AntigravityAcpError("configuration", "AGY returned invalid session configuration")
+    matches = [option for option in options if option["id"] == "thought_level"]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise AntigravityAcpError("configuration", "AGY returned duplicate thought_level configuration")
+    option = matches[0]
+    if "type" in option and option["type"] != "select":
+        raise AntigravityAcpError("configuration", "AGY returned an invalid thought_level selector")
+    rows = option.get("options")
+    if type(rows) is not list or any(type(row) is not dict for row in rows):
+        raise AntigravityAcpError("configuration", "AGY returned invalid thought_level choices")
+    if any("options" in row for row in rows):
+        if any(type(row.get("options")) is not list or "value" in row for row in rows):
+            raise AntigravityAcpError("configuration", "AGY returned invalid thought_level groups")
+        leaves = (leaf for row in rows for leaf in row["options"])
+    else:
+        leaves = iter(rows)
+    if any(type(leaf) is not dict or "value" not in leaf or "options" in leaf for leaf in leaves):
+        raise AntigravityAcpError("configuration", "AGY returned invalid thought_level choices")
+    choices = _catalog_choices(option, CATALOG_MAX_EFFORTS_PER_MODEL)
+    try:
+        efforts = tuple(ProviderEffort(identity, label) for identity, label in choices)
+    except (TypeError, ValueError, UnicodeEncodeError):
+        raise AntigravityAcpError("configuration", "AGY returned invalid thought_level choices") from None
+    current = option.get("currentValue")
+    if type(current) is not str or current not in {item.identity for item in efforts}:
+        raise AntigravityAcpError("configuration", "AGY did not confirm a current thought_level")
+    return efforts, current
+
+
+def _current_choice(response: dict[str, object], key: str) -> str:
+    """Admit an unspecified choice only from this session's current offered value."""
+    option = _option(response, key)
+    current = option.get("currentValue")
+    maximum = CATALOG_MAX_MODELS if key == "model" else CATALOG_MAX_EFFORTS_PER_MODEL
+    choices = _catalog_choices(option, maximum)
+    if type(current) is not str or current not in {identity for identity, _ in choices}:
+        raise AntigravityAcpError("configuration", f"AGY did not confirm a current {key}")
+    try:
+        if key == "model":
+            ProviderModel(current, current, None, None, ())
+        else:
+            ProviderEffort(current, current)
+    except (TypeError, ValueError, UnicodeEncodeError):
+        raise AntigravityAcpError("configuration", f"AGY reported an invalid current {key}") from None
+    return current
+
+
+async def _stop_catalog_process(process: asyncio.subprocess.Process) -> None:
+    """Keep the credential lease until the owned native process has actually exited."""
+    task = asyncio.create_task(stop_process(process))
+    interrupted: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as error:
+            interrupted = error
+        except Exception:
+            break
+    failure = (AntigravityAcpError("protocol", "AGY catalog stop was canceled")
+               if task.cancelled() else task.exception())
+    # Failed termination cannot release a lease while the child may use it.
+    # Other requests still abandon their own wait after the bounded deadline.
+    while process.returncode is None:
+        waiting = asyncio.create_task(process.wait())
+        while not waiting.done():
+            try:
+                await asyncio.shield(waiting)
+            except asyncio.CancelledError as error:
+                interrupted = error
+            except Exception:
+                break
+        try:
+            waiting.result()
+        except asyncio.CancelledError as error:
+            interrupted = error
+        except Exception:
+            pass
+        if process.returncode is None:
+            try:
+                await asyncio.sleep(0.05)
+            except asyncio.CancelledError as error:
+                interrupted = error
+    if interrupted is not None:
+        raise interrupted
+    if failure is not None:
+        raise failure
+
+
+async def _start_catalog_process(
+    command: tuple[str, ...], cwd: Path, environment: dict[str, str],
+) -> asyncio.subprocess.Process:
+    """Settle a canceled spawn before releasing its credential lease."""
+    task = asyncio.ensure_future(asyncio.create_subprocess_exec(
+        *command, cwd=cwd, env=environment,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
+    ))
+    interrupted: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as error:
+            interrupted = error
+        except Exception:
+            break
+    try:
+        process = task.result()
+    except Exception:
+        if interrupted is not None:
+            raise interrupted from None
+        raise
+    if interrupted is not None:
+        await _stop_catalog_process(process)
+        raise interrupted
+    return process
+
+
+async def _yield_catalog_to_request(probe: CatalogProbe, owner: asyncio.Task[object]) -> None:
+    """Cancel only the metadata operation when a real request takes priority."""
+    try:
+        while not probe.request_waiting():
+            await asyncio.sleep(0.05)
+    except Exception:
+        owner.cancel()
+        raise
+    owner.cancel()
+
+
+async def inspect_antigravity_configuration(
+    executable: Path, *, selected_model: str | None, timeout_seconds: float,
+) -> AntigravityAcpConfiguration:
+    """Inspect ACP configuration without submitting a prompt or loading Story sources."""
+    generations: list[str | None] = []
+    async with asyncio.timeout(timeout_seconds):
+        with catalog_probe() as probe, prepare_acp_launch(
+            executable, on_authorization_generation=generations.append,
+        ) as launch:
+            if probe.request_waiting():
+                raise AntigravityCatalogBusy("An AGY request is active.")
+            process = await _start_catalog_process(launch.command, launch.cwd, launch.environment)
+            owner = asyncio.current_task()
+            assert owner is not None
+            watcher = asyncio.create_task(_yield_catalog_to_request(probe, owner))
+            try:
+                client = _AcpClient(process)
+                options = await client.open_session(launch.cwd)
+                models = _catalog_choices(_option(options, "model"), CATALOG_MAX_MODELS)
+                efforts: tuple[ProviderEffort, ...] = ()
+                default_effort: str | None = None
+                effort_model: str | None = None
+                if selected_model is not None and selected_model in {identity for identity, _ in models}:
+                    options = await client._select(4, options, "model", selected_model)
+                    if (_option(options, "mode").get("currentValue") != "plan"
+                            or _option(options, "model").get("currentValue") != selected_model):
+                        raise AntigravityAcpError("configuration", "AGY changed the selected model")
+                    thought_level = _thought_level_option(options)
+                    if thought_level is not None:
+                        efforts, default_effort = thought_level
+                    effort_model = selected_model
+                catalog = ProviderCatalog("antigravity", tuple(
+                    ProviderModel(identity, label, None,
+                                  default_effort if identity == effort_model else None,
+                                  efforts if identity == effort_model else ())
+                    for identity, label in models
+                ))
+            except asyncio.CancelledError:
+                if watcher.done() and not watcher.cancelled() and (failure := watcher.exception()) is not None:
+                    raise failure
+                raise
+            finally:
+                watcher.cancel()
+                await _stop_catalog_process(process)
+            if probe.request_waiting():
+                raise AntigravityCatalogBusy("An AGY request is active.")
+        generation = generations[0] if generations else None
+        if generation is None:
+            raise AntigravityAcpError("configuration", "AGY login scope is unavailable")
+        return AntigravityAcpConfiguration(catalog, effort_model, generation)
 
 
 async def run_antigravity_acp_advice(
@@ -278,41 +539,43 @@ async def run_acp_turn(
     review_response_budget: bool = False,
 ) -> AntigravityAcpAdviceResult:
     """Own ACP configuration, one submitted turn, process shutdown and evidence publication."""
-    if type(model) is not str or not model or type(effort) is not str or not effort:
-        raise AntigravityAcpError("configuration", "AGY requires an explicit model and effort")
+    if ((model is not None and (type(model) is not str or not model))
+            or (effort is not None and (type(effort) is not str or not effort))):
+        raise AntigravityAcpError("configuration", "AGY requires valid model and effort settings")
     if type(timeout_seconds) not in (float, int) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("invalid AGY advisory deadline")
     deadline = asyncio.timeout(timeout_seconds)
     stage = "setup"
     try:
-        with invocation, prepare_acp_launch(executable) as launch:
-            invocation._bind_stream()
+        with invocation:
             async with deadline:
-                process = await asyncio.create_subprocess_exec(
-                    *launch.command, cwd=launch.cwd, env=launch.environment,
-                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
-                )
-                try:
-                    client = _AcpClient(process, review_response_budget=whole_review or review_response_budget)
-                    model, effort = await client.configure(launch.cwd, model, effort)
-                    assert client.session_id is not None
-                    stage = "prepare"
-                    plan = prepare_prompt(launch.cwd, client.session_id, _PROMPT_ID)
-                    stage = "turn"
-                    response = await _submit_turn(
-                        client, invocation, plan, model=model, effort=effort, instructions=instructions,
-                        user_request=user_request, request_label=request_label, output_schema=output_schema,
-                        observer=observer, on_submit=on_submit, require_citations=require_citations,
-                        whole_review=whole_review,
+                async with prepare_requested_acp_launch(executable) as launch:
+                    invocation._bind_stream()
+                    process = await asyncio.create_subprocess_exec(
+                        *launch.command, cwd=launch.cwd, env=launch.environment,
+                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
                     )
-                    assert process.stdin is not None
-                    process.stdin.close()
-                    if await process.wait() != 0:
-                        raise AntigravityAcpError("protocol", "AGY ACP process did not exit normally")
-                finally:
-                    if process.returncode is None:
-                        await stop_process(process)
+                    try:
+                        client = _AcpClient(process, review_response_budget=whole_review or review_response_budget)
+                        model, effort = await client.configure(launch.cwd, model, effort)
+                        assert client.session_id is not None
+                        stage = "prepare"
+                        plan = prepare_prompt(launch.cwd, client.session_id, _PROMPT_ID)
+                        stage = "turn"
+                        response = await _submit_turn(
+                            client, invocation, plan, model=model, effort=effort, instructions=instructions,
+                            user_request=user_request, request_label=request_label, output_schema=output_schema,
+                            observer=observer, on_submit=on_submit, require_citations=require_citations,
+                            whole_review=whole_review,
+                        )
+                        assert process.stdin is not None
+                        process.stdin.close()
+                        if await process.wait() != 0:
+                            raise AntigravityAcpError("protocol", "AGY ACP process did not exit normally")
+                    finally:
+                        if process.returncode is None:
+                            await stop_process(process)
             if deadline.expired():
                 raise AdvisoryResponseTimeout(timeout_seconds)
             invocation._record_native_outcome(success=True)
@@ -335,7 +598,7 @@ async def _submit_turn(
     plan: AcpPrompt,
     *,
     model: str,
-    effort: str,
+    effort: str | None,
     instructions: str,
     user_request: str,
     request_label: str,
@@ -355,10 +618,14 @@ async def _submit_turn(
     fields: dict[str, object] = {
         "session_id": client.session_id, "thread_id": client.session_id,
         "prompt_rpc_id": _PROMPT_ID, "call_id": invocation.call_id,
-        "provider": "antigravity", "model": model, "effort": effort, "evidence": "acp_same_turn",
+        "provider": "antigravity", "model": model, "evidence": "acp_same_turn",
     }
+    if effort is not None:
+        fields["effort"] = effort
+    if client.configuration_source is None:
+        raise AntigravityAcpError("configuration", "AGY did not confirm a session configuration")
     observe_exchange(observer, "thread_configuration", {
-        **fields, "source": "session/set_config_option", "model_provider": "antigravity",
+        **fields, "source": client.configuration_source, "model_provider": "antigravity",
     })
 
     def submitted() -> None:

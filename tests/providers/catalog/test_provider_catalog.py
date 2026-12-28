@@ -167,6 +167,7 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
             (
                 ("READY", "ready"),
                 ("UNAVAILABLE", "unavailable"),
+                ("AUTHENTICATION_REQUIRED", "authentication_required"),
                 ("TIMED_OUT", "timed_out"),
                 ("COMMAND_FAILED", "command_failed"),
                 ("MALFORMED", "malformed"),
@@ -189,7 +190,10 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(field.name for field in fields(ProviderCatalogDiscovery)),
-            ("provider", "state", "catalog", "executable_identity", "executable_digest"),
+            (
+                "provider", "state", "catalog", "executable_identity", "executable_digest",
+                "authorization_generation", "executable_stamp", "effort_model",
+            ),
         )
 
         effort = ProviderEffort("future_2", "future_2", "Future-safe")

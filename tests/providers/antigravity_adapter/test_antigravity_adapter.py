@@ -1133,7 +1133,8 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
                 witness.complete({"stopReason": "cancelled"})
             with self.assertRaisesRegex(AntigravityAcpError, "before completing an approved Plot read"):
                 witness.require_completed_plot_reads()
-            client = SimpleNamespace(session_id="current-session", request=mock.AsyncMock(return_value={"stopReason": "end_turn"}))
+            client = SimpleNamespace(session_id="current-session", configuration_source="session/set_config_option",
+                                     request=mock.AsyncMock(return_value={"stopReason": "end_turn"}))
             evaluation = {"type": "object", "required": ["coverage"], "additionalProperties": False,
                           "properties": {"coverage": {"type": "string", "enum": ["insufficient"]}}}
             schema = {"type": "object", "required": ["evaluation"], "additionalProperties": False,

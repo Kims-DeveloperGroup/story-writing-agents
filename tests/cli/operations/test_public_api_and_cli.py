@@ -3257,6 +3257,20 @@ class CliTests(unittest.TestCase):
         from story_writing_agents import writing_cli_settings as settings_module
         from story_writing_agents.writing_codex_path import LocalPathIdentity
         from story_writing_agents.writing_advice_catalog import catalog_executable_digest
+
+        def await_snapshot(read_snapshot) -> ProviderCatalogDiscovery:
+            deadline = monotonic() + 5
+            while (snapshot := read_snapshot()) is None and monotonic() < deadline:
+                sleep(0.001)
+            self.assertIsNotNone(snapshot)
+            return snapshot
+
+        def request(lobby, action="advice-settings", /, *, ok=True, **data):
+            body = json.dumps({"id": action, "action": action, "data": data}).encode()
+            reply = lobby.receive(body)
+            self.assertEqual((reply["id"], reply["ok"]), (action, ok), reply)
+            return reply.get("result", reply.get("error"))
+
         with TemporaryDirectory() as temporary:
             isolated = Path(temporary) / "preferences"
             initialize_writing_workspace(isolated)
@@ -3276,6 +3290,188 @@ class CliTests(unittest.TestCase):
             current.write_text('{"timeout_seconds":137,' + tail)
             intact = AdviceSettings(None).for_workspace(isolated)
             self.assertEqual(intact.timeout_seconds, 137)
+            from story_writing_agents.advisory_native_read import antigravity_capabilities as capabilities
+            from story_writing_agents.advisory_provider import AdvisoryProviderAuthenticationRequired
+            from story_writing_agents.writing_advice_availability import (
+                AvailabilityEvidence, AvailabilitySource, AvailabilityState, decide_availability,
+            )
+
+            agy_binary = Path(temporary) / "agy-fixture"
+            agy_binary.write_bytes(b"fixture AGY executable")
+            agy_identity = LocalPathIdentity.capture(agy_binary, directory=False)
+            self.assertIsNotNone(agy_identity)
+            selected = ProviderModel("other-A", "Saved AGY", None, "max", (ProviderEffort("max", "Max"),))
+            alternative = ProviderModel("new-A", "New AGY", None, None, ())
+            observed = capabilities.AntigravityAcpConfiguration(
+                ProviderCatalog("antigravity", (selected, alternative)), selected.identity, "a" * 64,
+            )
+            omitted = capabilities.AntigravityAcpConfiguration(
+                ProviderCatalog("antigravity", (alternative,)), None, "b" * 64,
+            )
+            confirmed_bytes = current.read_bytes()
+            with (
+                mock.patch.object(advice_catalog, "find_story_codex", return_value=None),
+                mock.patch.object(advice_catalog, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(settings_module, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(capabilities, "current_antigravity_authorization_generation",
+                                  return_value=observed.authorization_generation) as generation,
+                mock.patch.object(capabilities, "observe_antigravity_capabilities",
+                                  side_effect=(observed, omitted, AdvisoryProviderAuthenticationRequired("Sign in"))) as observe,
+                contextlib.closing(desktop._DesktopLobby(isolated, None)) as lobby,
+            ):
+                observe.assert_not_awaited()
+                request(lobby)
+                read_agy = lambda: lobby._catalog.antigravity_snapshot(lobby.root, selected.identity)
+                self.assertTrue(await_snapshot(read_agy).ready)
+                initial = request(lobby)
+                row = next(item for item in initial["agents"] if item["agent"] == CHARACTER_CUSTODIAN)
+                self.assertEqual((row["provider"], row["modelOverride"], row["effortOverride"]),
+                                 ("antigravity", "other-A", "max"))
+                self.assertEqual(set(initial["catalogsByAgent"]), {CHARACTER_CUSTODIAN})
+                offered = initial["catalogsByAgent"][CHARACTER_CUSTODIAN]
+                self.assertEqual((offered["state"], offered["availability"]), ("ready", "supported"))
+                self.assertEqual([model["efforts"] for model in offered["models"]],
+                                 [[{"identity": "max", "label": "Max"}], []])
+                discovery = read_agy()
+                scope = advice_catalog.current_antigravity_scope(discovery, agy_identity)
+                self.assertIsNotNone(scope)
+                profile = intact.profiles(isolated)[CHARACTER_CUSTODIAN]
+                rejection = AvailabilityEvidence(scope, profile.model, profile.effort,
+                                                 AvailabilityState.UNAVAILABLE, AvailabilitySource.PROVIDER_REJECTION)
+                decision = decide_availability(profile, scope, (rejection,))
+                self.assertTrue(decision.blocks(profile, agy_identity.path))
+                recovered = intact.with_availability(scope, (rejection,)).for_catalog(discovery)
+                self.assertIs(recovered.availability_for(
+                    {CHARACTER_CUSTODIAN: profile}, current_scopes={"antigravity": scope},
+                    executables={"antigravity": agy_identity.path},
+                )[CHARACTER_CUSTODIAN].state, AvailabilityState.SUPPORTED)
+                snapshot = lobby._catalog.antigravity_snapshot
+
+                def revoke_after_discovery(*args, **kwargs):
+                    discovered = snapshot(*args, **kwargs)
+                    self.assertIs(discovered, discovery)
+                    generation.return_value = omitted.authorization_generation
+                    return discovered
+
+                with mock.patch.object(lobby._catalog, "antigravity_snapshot", side_effect=revoke_after_discovery):
+                    raced = request(lobby)
+                self.assertEqual(raced["agents"], initial["agents"])
+                raced_catalog = raced["catalogsByAgent"][CHARACTER_CUSTODIAN]
+                self.assertEqual((raced_catalog["availability"], raced_catalog["models"], raced_catalog["effortModel"]),
+                                 ("unknown", [], None))
+                self.assertNotEqual(raced_catalog["state"], "ready")
+                self.assertEqual(current.read_bytes(), confirmed_bytes)
+                self.assertFalse(decision.blocks(profile, agy_identity.path))
+                stale = request(lobby)
+                self.assertEqual(stale["agents"], initial["agents"])
+                stale_catalog = stale["catalogsByAgent"][CHARACTER_CUSTODIAN]
+                self.assertEqual((stale_catalog["availability"], stale_catalog["models"]), ("unknown", []))
+                observe.assert_awaited_once()
+                request(lobby, recheck=True)
+                self.assertTrue(await_snapshot(read_agy).ready)
+                refreshed = request(lobby)
+                self.assertEqual(refreshed["agents"], initial["agents"])
+                refreshed_catalog = refreshed["catalogsByAgent"][CHARACTER_CUSTODIAN]
+                self.assertEqual((refreshed_catalog["state"], refreshed_catalog["availability"]), ("ready", "unknown"))
+                self.assertEqual([model["identity"] for model in refreshed_catalog["models"]], [alternative.identity])
+                generation.return_value = None
+                request(lobby, recheck=True)
+                self.assertIs(await_snapshot(read_agy).state, ProviderCatalogState.AUTHENTICATION_REQUIRED)
+                signed_out = request(lobby)
+                self.assertEqual(signed_out["agents"], initial["agents"])
+                self.assertEqual(signed_out["catalogsByAgent"][CHARACTER_CUSTODIAN]["state"], "authentication_required")
+                self.assertEqual([call.args for call in observe.await_args_list], [(agy_identity.path,)] * 3)
+                self.assertEqual([call.kwargs["selected_model"] for call in observe.await_args_list], ["other-A"] * 3)
+                self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 10 for call in observe.await_args_list))
+                self.assertEqual(current.read_bytes(), confirmed_bytes)
+
+            from story_writing_agents import writing_advisory_host, writing_session
+
+            switch_root = Path(temporary) / "provider-switch"
+            initialize_writing_workspace(switch_root)
+            preference = switch_root / ".git" / "story-advice-settings-v2.json"
+            codex_choice = choices[PLOT_ARCHITECT]["providers"]["codex"]
+            preference.write_text(json.dumps({"version": 2, "agents": {
+                **choices, PLOT_ARCHITECT: {"provider": "codex", "providers": {"codex": codex_choice}},
+            }}))
+            codex_binary = Path(temporary) / "codex-fixture"
+            codex_binary.write_bytes(b"fixture Codex executable")
+            codex_identity = LocalPathIdentity.capture(codex_binary, directory=False)
+            plot_model = ProviderModel("selected-A", "Selected AGY", None, "low", (ProviderEffort("low", "Low"),))
+            authorization = observed.authorization_generation
+
+            async def observe_switch(_executable, *, selected_model, timeout_seconds):
+                catalog = ProviderCatalog("antigravity", tuple(
+                    model if model.identity == selected_model else replace(model, default_effort=None, efforts=())
+                    for model in (selected, plot_model)
+                ))
+                return capabilities.AntigravityAcpConfiguration(
+                    catalog, selected_model if catalog.model_for(selected_model) else None, authorization,
+                )
+
+            def choose_plot(lobby, field, value):
+                request(lobby, "advice-setting", agent=PLOT_ARCHITECT, field=field, value=value)
+
+            def check_plot(lobby, identity, provider, model, effort):
+                rows = {item["agent"]: item for item in request(lobby)["agents"]}
+                plot = rows.pop(PLOT_ARCHITECT)
+                self.assertEqual(rows, other_roles)
+                self.assertEqual((plot["provider"], plot["modelOverride"], plot["effortOverride"]),
+                                 (provider, model, effort))
+                bindings = lobby._session._commands._service._bindings
+                self.assertEqual({agent: value for agent, value in bindings.items() if agent != PLOT_ARCHITECT},
+                                 other_bindings)
+                binding = bindings[PLOT_ARCHITECT]
+                self.assertEqual((binding.executable, binding.provider, binding.model, binding.effort),
+                                 (identity.path, provider, model, effort))
+
+            with (
+                mock.patch.object(advice_catalog, "find_story_codex", return_value=None),
+                mock.patch.object(writing_session, "find_story_codex", return_value=codex_identity),
+                mock.patch.object(advice_catalog, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(settings_module, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(capabilities, "current_antigravity_authorization_generation", return_value=authorization),
+                mock.patch.object(capabilities, "hold_antigravity_authorization_generation",
+                                  side_effect=lambda _: contextlib.nullcontext()) as hold_generation,
+                mock.patch.object(capabilities, "observe_antigravity_capabilities", side_effect=observe_switch),
+            ):
+                with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as lobby:
+                    request(lobby, "create-session", name="provider-switch")
+                    other_roles = {item["agent"]: item for item in request(lobby)["agents"]
+                                   if item["agent"] != PLOT_ARCHITECT}
+                    other_bindings = {agent: value for agent, value in lobby._session._commands._service._bindings.items()
+                                      if agent != PLOT_ARCHITECT}
+                    self.assertEqual(other_roles[LEAD_ORCHESTRATOR]["provider"], "codex")
+                    check_plot(lobby, codex_identity, "codex", "saved-C", "xhigh")
+                    choose_plot(lobby, "provider", "antigravity")
+                    unqualified = await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root))
+                    self.assertIsNone(unqualified.effort_model)
+                    choose_plot(lobby, "model", plot_model.identity)
+                    qualified = await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root, plot_model.identity))
+                    self.assertEqual(qualified.effort_model, plot_model.identity)
+                    choose_plot(lobby, "effort", "low")
+                    check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
+                    choose_plot(lobby, "provider", "codex")
+                    check_plot(lobby, codex_identity, "codex", "saved-C", "xhigh")
+                    choose_plot(lobby, "provider", "antigravity")
+                    check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
+                    self.assertEqual(hold_generation.call_args_list, [mock.call(authorization)] * 2)
+                saved = preference.read_bytes()
+                retained_agents = json.loads(saved)["agents"]
+                retained = retained_agents.pop(PLOT_ARCHITECT)
+                self.assertEqual(retained_agents, {agent: record for agent, record in choices.items()
+                                                  if agent != PLOT_ARCHITECT})
+                self.assertEqual(retained["providers"], {"codex": codex_choice, "antigravity": {
+                    "model": plot_model.identity, "effort": "low", "effort_model": plot_model.identity,
+                }})
+                with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as reopened:
+                    request(reopened, "open-session", name="provider-switch")
+                    check_plot(reopened, agy_identity, "antigravity", plot_model.identity, "low")
+                self.assertEqual(preference.read_bytes(), saved)
+
+            self._assert_catalog_yields_to_review(Path(temporary), agy_identity, request)
+
             for numeric_token in ("1e1000", "9" * 5000):
                 raw = ('{"timeout_seconds":' + numeric_token + ',' + tail).encode()
                 current.write_bytes(raw)
@@ -3859,19 +4055,6 @@ class CliTests(unittest.TestCase):
             self.assertTrue(release.wait(5))
             return ready
 
-        def await_snapshot(cache: advice_catalog.WritingAdviceCatalog) -> ProviderCatalogDiscovery:
-            deadline = monotonic() + 5
-            while (snapshot := cache.snapshot()) is None and monotonic() < deadline:
-                sleep(0.001)
-            self.assertIsNotNone(snapshot)
-            return snapshot
-
-        def request(lobby, action="advice-settings", *, ok=True, **data):
-            body = json.dumps({"id": action, "action": action, "data": data}).encode()
-            reply = lobby.receive(body)
-            self.assertEqual((reply["id"], reply["ok"]), (action, ok), reply)
-            return reply.get("result", reply.get("error"))
-
         def choose(lobby, field, value, *, ok=True):
             return request(lobby, "advice-setting", ok=ok, agent=PLOT_ARCHITECT, field=field, value=value)
 
@@ -3892,7 +4075,7 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(request(lobby), {**loading, "timeoutSeconds": 300})
                 finally:
                     release.set()
-                self.assertEqual(await_snapshot(lobby._catalog), ready)
+                self.assertEqual(await_snapshot(lobby._catalog.snapshot), ready)
                 self.assertEqual(lobby._catalog.snapshot(), ready)
                 defaults = request(lobby)
                 self.assertEqual(defaults["catalogState"], "ready")
@@ -4007,7 +4190,7 @@ class CliTests(unittest.TestCase):
                 find.assert_called_once_with(root)
             discover.side_effect = OSError("private discovery details")
             with contextlib.closing(desktop._DesktopLobby(root, None)) as lobby:
-                failure = await_snapshot(lobby._catalog)
+                failure = await_snapshot(lobby._catalog.snapshot)
                 self.assertEqual(failure, ProviderCatalogDiscovery("codex", ProviderCatalogState.FAILED))
                 self.assertIs(lobby._catalog.snapshot(), failure)
                 failed = request(lobby)
@@ -4060,6 +4243,148 @@ class CliTests(unittest.TestCase):
                 finally:
                     preference.write_bytes(cleared)
                 self.assertEqual(discover.call_args_list, [mock.call("codex")] * 2)
+
+    def _assert_catalog_yields_to_review(self, temporary, identity, request):
+        import asyncio
+        from threading import Event
+        from time import monotonic, sleep
+        from types import SimpleNamespace
+
+        from story_writing_agents import initialize_writing_workspace, writing_advice_catalog, writing_advisory_host
+        from story_writing_agents import writing_desktop, writing_session
+        from story_writing_agents.advisory_native_read import _antigravity_acp as acp
+        from story_writing_agents.advisory_native_read import _antigravity_acp_credentials as credentials
+        from story_writing_agents.advisory_native_read import _antigravity_acp_launch as launcher
+
+        root, home = temporary / "probe-handoff", temporary / "probe-home"
+        initialize_writing_workspace(root)
+        home.mkdir(mode=0o700)
+        model, path = "gemini-4-hydrogen", "core_documents/global_outline.md"
+        (root / ".git" / "story-advice-settings-v2.json").write_text(json.dumps({
+            "version": 2, "agents": {PLOT_ARCHITECT: {"provider": "antigravity", "providers": {
+                "antigravity": {"model": model, "effort": "low", "effort_model": model},
+            }}},
+        }))
+        probe_started, probe_stopped, release_probe = Event(), Event(), Event()
+        processes, prompts = [], []
+
+        def launch(directory, executable, _arguments):
+            cwd = directory / "work"
+            cwd.mkdir(mode=0o700)
+            return SimpleNamespace(cwd=cwd, command=(str(executable),), environment={})
+
+        async def spawn(*_args, **_kwargs):
+            if processes:
+                self.assertTrue(probe_stopped.is_set())
+            process = mock.Mock(returncode=None)
+
+            async def stop():
+                process.returncode = 0
+                if process is processes[0]:
+                    probe_stopped.set()
+                return 0
+
+            process.wait = mock.AsyncMock(side_effect=stop)
+            processes.append(process)
+            return process
+
+        async def rpc(client, _identifier, method, params, *, witness=None, on_submit=None, **_):
+            if method == "initialize":
+                return {"protocolVersion": 1}
+            if method == "session/new":
+                if client._input is processes[0].stdin:
+                    probe_started.set()
+                    while not release_probe.is_set():
+                        await asyncio.sleep(0.01)
+                return {"sessionId": "handoff-fixture", "configOptions": [
+                    {"id": key, "currentValue": value, "options": [{"value": value}]}
+                    for key, value in (("mode", "plan"), ("model", model), ("thought_level", "low"))
+                ]}
+            self.assertEqual(method, "session/prompt")
+            self.assertTrue(probe_stopped.is_set())
+            prompts.append(method)
+            if on_submit is not None:
+                on_submit()
+            text = params["prompt"][0]["text"]
+            approved = json.loads(text.split("Approved source manifest: ", 1)[1].split("\n\n", 1)[0])
+            cited = []
+            for read in (item for item in approved if item["required"]):
+                tool = {"toolCallId": read["read_id"], "name": "read_file", "rawInput": {"Path": read["read_path"]}}
+                witness.consume_update({**tool, "sessionUpdate": "tool_call", "status": "in_progress"})
+                witness.permission({"toolCall": tool, "options": [{"kind": "allow_once", "optionId": "once"}]})
+                payload = Path(read["read_path"]).read_text(encoding="utf-8").removesuffix("\n")
+                witness.consume_update({**tool, "sessionUpdate": "tool_call_update", "status": "completed",
+                                        "rawOutput": "Showing lines 1-1 of 1\n1: " + payload})
+                cited.append(read["read_id"])
+            witness.consume_update({"sessionUpdate": "agent_message_chunk", "messageId": "review", "content": {
+                "type": "text", "text": json.dumps({"response_text": "Fixture review completed.", "cited_read_ids": cited}),
+            }})
+            return {"stopReason": "end_turn"}
+
+        async def stop_process(process):
+            await process.wait()
+
+        with (
+            mock.patch.object(Path, "home", return_value=home),
+            mock.patch.object(credentials, "sys", SimpleNamespace(platform="darwin")),
+            mock.patch.object(launcher, "_native_executable", return_value=identity.path),
+            mock.patch.object(launcher, "_launch", side_effect=launch),
+            mock.patch.object(writing_advice_catalog, "find_story_codex", return_value=None),
+            mock.patch.object(writing_advice_catalog, "find_story_antigravity", return_value=identity),
+            mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=identity),
+            mock.patch.object(writing_session, "find_story_antigravity", return_value=identity),
+            mock.patch.object(acp.asyncio, "create_subprocess_exec", side_effect=spawn),
+            mock.patch.object(acp._AcpClient, "request", rpc),
+            mock.patch.object(acp, "stop_process", side_effect=stop_process),
+        ):
+            with credentials.credential_lease() as lease:
+                token = lease.directory / "antigravity-oauth-token"
+                token.write_bytes(b"synthetic authorization")
+                token.chmod(0o600)
+            with contextlib.closing(writing_desktop._DesktopLobby(root, None)) as lobby:
+                with mock.patch.object(lobby._catalog, "antigravity_snapshot",
+                                       wraps=lobby._catalog.antigravity_snapshot) as observe:
+                    request(lobby, "create-session", name="probe-handoff")
+                    observe.assert_not_called()
+                original = request(lobby, "editor-open", mode=path, path=None)["document"]
+                outline = "\n".join(f"# {heading}\nReady.\n" for heading in (
+                    "Plot Progression", "Conflict", "Ending", "Required Setup", "Evidence",
+                ))
+                saved = request(lobby, "editor-save", path=path, expected_sha256=original["sha256"], buffer=outline)
+                self.assertEqual(saved["status"], "completed")
+
+                def review():
+                    started = request(lobby, "editor-advice-start", action="editor-review", document_path=path, arguments={
+                        "agent_id": PLOT_ARCHITECT, "path": path, "expected_sha256": saved["document"]["sha256"],
+                        "sources": [], "line_range": {"start": 1, "end": 2},
+                    })
+                    deadline = monotonic() + 5
+                    while monotonic() < deadline:
+                        settled = request(lobby, "editor-advice-poll", request_id=started["request_id"])
+                        self.assertNotIn("authentication", settled)
+                        if settled["state"] in {"completed", "failed", "cancelled", "awaiting_decision"}:
+                            return settled
+                        sleep(0.01)
+                    self.fail(f"Review did not settle: {settled}")
+
+                try:
+                    request(lobby)
+                    self.assertTrue(probe_started.wait(5))
+                    with credentials.request_owner():
+                        blocked = review()
+                    self.assertEqual(blocked["state"], "failed", blocked)
+                    self.assertEqual((len(processes), prompts), (1, []))
+                    self.assertFalse(probe_stopped.is_set())
+                    settled = review()
+                    self.assertEqual(settled["state"], "completed", settled)
+                    self.assertNotEqual(settled["request_id"], blocked["request_id"])
+                    self.assertEqual(settled["outcome"]["advice"]["response_text"], "Fixture review completed.")
+                    self.assertEqual((len(processes), prompts), (2, ["session/prompt"]))
+                    self.assertEqual(lobby._session.load_document(path).text, outline)
+                finally:
+                    release_probe.set()
+                    if probe_started.is_set():
+                        self.assertTrue(probe_stopped.wait(5))
 
     def _assert_recent_workspaces(self, root: Path, archive: Path) -> None:
         from story_writing_agents import writing_desktop as desktop, writing_desktop_workspace
