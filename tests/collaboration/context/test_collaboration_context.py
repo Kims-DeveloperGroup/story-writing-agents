@@ -1138,14 +1138,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(reported["마지막으로 보고된 스레드 추론 수준"], "low (thread/start)")
                 self.assertEqual(reported["로컬 소요 시간(호출)"], "2.500 s")
                 configuration = next(event for event in reported_record.events if event.kind == "thread_configuration")
-                acp_configuration = replace(configuration, content={
-                    "source": "session/set_config_option", "model_provider": "antigravity",
-                    "model": "gemini-4-hydrogen", "effort": "low",
-                })
-                acp_record = replace(reported_record, events=(acp_configuration,))
-                acp_rows = {row["label"]: row["value"] for row in detail_payload(acp_record)["execution_metadata"]}
-                self.assertEqual(acp_rows["마지막으로 보고된 스레드 모델"], "gemini-4-hydrogen (session/set_config_option)")
-                self.assertEqual(acp_rows["마지막으로 보고된 스레드 추론 수준"], "low (session/set_config_option)")
+                for source in ("session/new", "session/set_config_option"):
+                    acp_configuration = replace(configuration, content={
+                        "source": source, "model_provider": "antigravity",
+                        "model": "gemini-4-hydrogen", "effort": "low",
+                    })
+                    acp_record = replace(reported_record, events=(acp_configuration,))
+                    acp_rows = {row["label"]: row["value"] for row in detail_payload(acp_record)["execution_metadata"]}
+                    self.assertEqual(acp_rows["마지막으로 보고된 스레드 모델"], f"gemini-4-hydrogen ({source})")
+                    self.assertEqual(acp_rows["마지막으로 보고된 스레드 추론 수준"], f"low ({source})")
                 default_record = first.read_history(explicit_entries[1].record_id)
                 self.assertEqual((default_record.entry.model, default_record.entry.effort), (None, None))
                 defaults = {row["label"]: row["value"] for row in detail_payload(default_record)["execution_metadata"]}
@@ -1926,6 +1927,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         event("turn_started", turn_id="next")
         self.assertEqual(observed.finish(0), ResponseMetadata("newly-reported", "high", 0))
         self.assertEqual(ResponseObservations(None, None).finish(None), ResponseMetadata())
+        for provider in ("antigravity", "codex"):
+            selected = ResponseObservations(None, None)
+            selected.observe("thread_configuration", {
+                "thread_id": "native-session", "source": "session/new", "model_provider": provider,
+                "model": "gemini-4-hydrogen", "effort": "low",
+            })
+            expected = ResponseMetadata("gemini-4-hydrogen", "low") if provider == "antigravity" else ResponseMetadata()
+            self.assertEqual(selected.finish(None), expected)
         self.assertEqual([elapsed_label(seconds) for seconds in (None, 0, 0.04, 8.43)],
                          ["미확인", "0초", "0.1초 미만", "8.4초"])
         label = {"model": "gpt-5.4", "effort": "high", "elapsed": "8.4초"}
