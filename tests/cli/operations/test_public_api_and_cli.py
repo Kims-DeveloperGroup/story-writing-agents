@@ -3370,6 +3370,91 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 10 for call in observe.await_args_list))
                 self.assertEqual(current.read_bytes(), confirmed_bytes)
 
+            from story_writing_agents import writing_advisory_host, writing_session
+
+            switch_root = Path(temporary) / "provider-switch"
+            initialize_writing_workspace(switch_root)
+            preference = switch_root / ".git" / "story-advice-settings-v2.json"
+            codex_choice = choices[PLOT_ARCHITECT]["providers"]["codex"]
+            preference.write_text(json.dumps({"version": 2, "agents": {
+                **choices, PLOT_ARCHITECT: {"provider": "codex", "providers": {"codex": codex_choice}},
+            }}))
+            codex_binary = Path(temporary) / "codex-fixture"
+            codex_binary.write_bytes(b"fixture Codex executable")
+            codex_identity = LocalPathIdentity.capture(codex_binary, directory=False)
+            plot_model = ProviderModel("selected-A", "Selected AGY", None, "low", (ProviderEffort("low", "Low"),))
+            authorization = observed.authorization_generation
+
+            async def observe_switch(_executable, *, selected_model, timeout_seconds):
+                catalog = ProviderCatalog("antigravity", tuple(
+                    model if model.identity == selected_model else replace(model, default_effort=None, efforts=())
+                    for model in (selected, plot_model)
+                ))
+                return capabilities.AntigravityAcpConfiguration(
+                    catalog, selected_model if catalog.model_for(selected_model) else None, authorization,
+                )
+
+            def choose_plot(lobby, field, value):
+                request(lobby, "advice-setting", agent=PLOT_ARCHITECT, field=field, value=value)
+
+            def check_plot(lobby, identity, provider, model, effort):
+                rows = {item["agent"]: item for item in request(lobby)["agents"]}
+                plot = rows.pop(PLOT_ARCHITECT)
+                self.assertEqual(rows, other_roles)
+                self.assertEqual((plot["provider"], plot["modelOverride"], plot["effortOverride"]),
+                                 (provider, model, effort))
+                bindings = lobby._session._commands._service._bindings
+                self.assertEqual({agent: value for agent, value in bindings.items() if agent != PLOT_ARCHITECT},
+                                 other_bindings)
+                binding = bindings[PLOT_ARCHITECT]
+                self.assertEqual((binding.executable, binding.provider, binding.model, binding.effort),
+                                 (identity.path, provider, model, effort))
+
+            with (
+                mock.patch.object(advice_catalog, "find_story_codex", return_value=None),
+                mock.patch.object(writing_session, "find_story_codex", return_value=codex_identity),
+                mock.patch.object(advice_catalog, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(settings_module, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=agy_identity),
+                mock.patch.object(capabilities, "current_antigravity_authorization_generation", return_value=authorization),
+                mock.patch.object(capabilities, "hold_antigravity_authorization_generation",
+                                  side_effect=lambda _: contextlib.nullcontext()) as hold_generation,
+                mock.patch.object(capabilities, "observe_antigravity_capabilities", side_effect=observe_switch),
+            ):
+                with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as lobby:
+                    request(lobby, "create-session", name="provider-switch")
+                    other_roles = {item["agent"]: item for item in request(lobby)["agents"]
+                                   if item["agent"] != PLOT_ARCHITECT}
+                    other_bindings = {agent: value for agent, value in lobby._session._commands._service._bindings.items()
+                                      if agent != PLOT_ARCHITECT}
+                    self.assertEqual(other_roles[LEAD_ORCHESTRATOR]["provider"], "codex")
+                    check_plot(lobby, codex_identity, "codex", "saved-C", "xhigh")
+                    choose_plot(lobby, "provider", "antigravity")
+                    unqualified = await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root))
+                    self.assertIsNone(unqualified.effort_model)
+                    choose_plot(lobby, "model", plot_model.identity)
+                    qualified = await_snapshot(lambda: lobby._catalog.antigravity_snapshot(switch_root, plot_model.identity))
+                    self.assertEqual(qualified.effort_model, plot_model.identity)
+                    choose_plot(lobby, "effort", "low")
+                    check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
+                    choose_plot(lobby, "provider", "codex")
+                    check_plot(lobby, codex_identity, "codex", "saved-C", "xhigh")
+                    choose_plot(lobby, "provider", "antigravity")
+                    check_plot(lobby, agy_identity, "antigravity", plot_model.identity, "low")
+                    self.assertEqual(hold_generation.call_args_list, [mock.call(authorization)] * 2)
+                saved = preference.read_bytes()
+                retained_agents = json.loads(saved)["agents"]
+                retained = retained_agents.pop(PLOT_ARCHITECT)
+                self.assertEqual(retained_agents, {agent: record for agent, record in choices.items()
+                                                  if agent != PLOT_ARCHITECT})
+                self.assertEqual(retained["providers"], {"codex": codex_choice, "antigravity": {
+                    "model": plot_model.identity, "effort": "low", "effort_model": plot_model.identity,
+                }})
+                with contextlib.closing(desktop._DesktopLobby(switch_root, None)) as reopened:
+                    request(reopened, "open-session", name="provider-switch")
+                    check_plot(reopened, agy_identity, "antigravity", plot_model.identity, "low")
+                self.assertEqual(preference.read_bytes(), saved)
+
             for numeric_token in ("1e1000", "9" * 5000):
                 raw = ('{"timeout_seconds":' + numeric_token + ',' + tail).encode()
                 current.write_bytes(raw)
