@@ -99,7 +99,6 @@ class _DesktopLobby:
         self._locations = DesktopLocations(root)
         self._auth = DesktopCodexAuth()
         self._agy_auth = DesktopAntigravityAuth()
-        self._codex_auth_attempt: str | None = None
         self._session: WritingSession | None = None
         self._retired_sessions: list[WritingSession] = []
         self._editor: DesktopEditor | None = None
@@ -174,7 +173,6 @@ class _DesktopLobby:
         excluded = () if root is None else (root.with_name(f"{root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}"),)
         self._auth.bind(root, excluded=excluded)
         self._agy_auth.bind(root, excluded=excluded)
-        self._codex_auth_attempt = None
 
     def _open(self, name: str, *, create: bool) -> None:
         name = validate_workspace_identifier(name)
@@ -478,11 +476,7 @@ class _DesktopLobby:
                 if operation == "auth-code":
                     raise ValueError("Codex 로그인에는 Google 인증 코드를 사용할 수 없습니다.")
                 result = self._auth.dispatch(operation, data.get("token"))
-                if isinstance(result.get("pending"), str):
-                    self._codex_auth_attempt = result["pending"]
-                elif operation in ("auth-refresh", "auth-start"):
-                    self._codex_auth_attempt = None
-                return {**result, "provider": provider, "attempt": self._codex_auth_attempt}
+                return {**result, "provider": provider, "attempt": self._auth.attempt}
             return {**self._agy_auth.dispatch(operation, data.get("token"), data.get("code")), "provider": provider}
         if action in ARCHIVE_ACTION_FIELDS:
             if self._archive is None:
@@ -517,7 +511,6 @@ class _DesktopLobby:
             case "back":
                 self._auth.reset()
                 self._agy_auth.reset()
-                self._codex_auth_attempt = None
                 self._detach()
             case "theme":
                 theme = MenuTheme(_short_text(data["value"]))

@@ -4939,9 +4939,9 @@ class CliTests(unittest.TestCase):
                 open_browser("https://accounts.google.com/")
                 calls.append(await request_code())
 
-        def until_status(expected):
+        def until_status(expected, *, selected_provider="antigravity"):
             deadline = monotonic() + 5
-            while (result := request("provider-auth", **provider))["status"] != expected:
+            while (result := request("provider-auth", provider=selected_provider))["status"] != expected:
                 if monotonic() >= deadline:
                     self.fail(f"Expected {expected}: {result}")
                 sleep(0.01)
@@ -4981,6 +4981,17 @@ class CliTests(unittest.TestCase):
             self.assertEqual(request("provider-auth", **provider)["status"], "indeterminate")
             self.assertEqual(status.await_count, 2)
             self.assertEqual(request("provider-auth", provider="codex")["status"], "indeterminate")
+
+        with mock.patch.object(writing_desktop_auth, "_auth_worker", return_value=ProviderAuthState.AUTHENTICATED):
+            first = request("provider-auth-start", provider="codex")["attempt"]
+            connected = until_status("authenticated", selected_provider="codex")
+            self.assertEqual((connected["pending"], connected["attempt"]), (None, first))
+            second = request("auth-start")["pending"]
+            self.assertNotEqual(second, first)
+            connected = until_status("authenticated", selected_provider="codex")
+            self.assertEqual((connected["pending"], connected["attempt"]), (None, second))
+            lobby_status = request("auth")
+            self.assertNotIn("attempt", lobby_status)
 
     def _assert_graphical_session_history(self, session, request, exchange, frame, history, conversation, path, digest):
         from asyncio import CancelledError

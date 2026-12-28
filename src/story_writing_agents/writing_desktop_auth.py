@@ -81,6 +81,13 @@ class DesktopCodexAuth:
         self.bind(None)
         self._worker.shutdown(wait=True, cancel_futures=True)
 
+    @property
+    def attempt(self) -> str | None:
+        """Identify the most recent login across both client entry points."""
+        if self._job is not None and self._job.token is not None:
+            return self._job.token
+        return self._finished_token
+
     def dispatch(self, action: str, token: object = None) -> dict[str, object]:
         """Return only fixed status text and the current opaque attempt token."""
         scope = self._scope
