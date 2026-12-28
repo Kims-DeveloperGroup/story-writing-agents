@@ -793,8 +793,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         host.execute.assert_called_once_with(exact_command, inspection)
 
         banner = session.submit_payload("open_document", {"mode": "part_outlines"})
-        self.assertEqual((banner.status, banner.warnings), (commands.CommandStatus.COMPLETED, (warning,)))
-        unavailable.assert_called_once()
+        self.assertEqual((banner.status, banner.warnings), (commands.CommandStatus.AWAITING_DECISION, (warning,)))
+        self.assertNotEqual(banner.pending_id, pending.pending_id)
+        self.assertEqual(unavailable.call_count, 2)
+        self.assertIs(session.decide(decision).status, commands.CommandStatus.STALE)
+        host.execute.assert_called_once_with(exact_command, inspection)
+        fresh_decision = commands.CommandDecision(banner.pending_id, commands.DecisionChoice.IGNORE)
+        self.assertIs(session.decide(fresh_decision).status, commands.CommandStatus.COMPLETED)
         completed_outline = commands.DocumentRevision(outline_path, missing_ending + "# Ending\nThey reconcile.\n")
         host.inspect.return_value = replace(inspection, documents=(completed_outline, part_revision))
         self.assertEqual(session.submit(open_part).warnings, ())
@@ -959,6 +964,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.provider_catalog import (
             ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
         )
+        from story_writing_agents.writing_advisory_continuation import _fresh_input, _source_digest
+        from story_writing_agents.writing_advisory_history import AdvisoryHistoryError, AdvisoryHistoryTurn
         from story_writing_agents.writing_cli_settings import AdviceSettings
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
         from story_writing_agents.workspace.writing_workspace import require_writing_workspace
@@ -966,6 +973,58 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.writing_session import resolve_writing_advice_profiles
 
         status = commands.CommandStatus
+        target = ["manuscript/part-01/pilot.md", [5, 8], "a" * 64]
+        outline = [outline_path, None, "b" * 64]
+        earlier = AdvisoryHistoryTurn("0" * 32, {"purpose": "specialist_review"}, {
+            "source_scope": _source_digest([target, outline]),
+            "source_permissions": [{"path": path, "line_range": span} for path, span, _ in (target, outline)],
+            "text": "Clarify the consequence of leaving the lantern lit.",
+        })
+        followup = {"question": "Explain your previous recommendation."}
+        reauthorized = [outline, target]
+        projected = _fresh_input(followup, (earlier,), None, reauthorized, _source_digest(reauthorized))
+        self.assertEqual(projected["historical_context"], [{
+            "purpose": "specialist_review", "question": None, "prior_advice": earlier.advice["text"],
+        }])
+        for current_sources in ([outline], [outline, [target[0], [5, 6], target[2]]],
+                                [outline, [target[0], target[1], "c" * 64]]):
+            self.assertEqual(
+                _fresh_input(followup, (earlier,), None, current_sources, _source_digest(current_sources)),
+                followup,
+            )
+        previous_review = replace(earlier, request={
+            **earlier.request, "target_path": target[0], "target_range": target[1], "expected_sha256": target[2],
+        })
+        current_target = [target[0], [2, 4], "c" * 64]
+        current_sources = [current_target, outline]
+        current_digest = _source_digest(current_sources)
+        already_current = replace(earlier, request_id="1" * 32, advice={
+            **earlier.advice, "source_scope": current_digest, "text": "Earlier discussion under the current permission.",
+            "source_permissions": [{"path": path, "line_range": span} for path, span, _ in current_sources],
+        })
+        current_reference = {"path": target[0], "range": {"start": 2, "end": 4}}
+        old_reference = {"path": target[0], "range": {"start": 5, "end": 8}}
+        outline_reference = {"path": outline[0], "range": "whole"}
+        rescoped = {
+            "purpose": "specialist_review", "review_target": current_reference,
+            "review_target_saved_sha256": current_target[2],
+            "required_sources": [current_reference, outline_reference],
+        }
+        self.assertEqual(_fresh_input(
+            rescoped, (previous_review, already_current), previous_review, current_sources, current_digest,
+        ), rescoped)
+        same_range = {**rescoped, "review_target": old_reference, "required_sources": [old_reference, outline_reference]}
+        reapproved = [[target[0], target[1], current_target[2]], outline]
+        compared = _fresh_input(same_range, (previous_review,), previous_review, reapproved, _source_digest(reapproved))
+        self.assertEqual(compared["reassess_prior_review"]["prior_advice"], previous_review.advice["text"])
+        for unproven, current_proofs in (
+            ({**rescoped, "review_target_saved_sha256": target[2]}, current_sources),
+            ({**rescoped, "review_target_saved_sha256": "d" * 64}, current_sources),
+            (rescoped, [outline]),
+            ({**rescoped, "review_target": {"path": outline[0], "range": {"start": 2, "end": 4}}}, current_sources),
+        ):
+            with self.assertRaises(AdvisoryHistoryError):
+                _fresh_input(unproven, (previous_review,), previous_review, current_proofs, _source_digest(current_proofs))
         observed = []
         conversation_timeouts = []
         preference_started, preference_release = asyncio.Event(), asyncio.Event()
@@ -1451,7 +1510,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 with patch.object(first._advice_requests, "retire", side_effect=interrupted_post_commit_retirement):
                     committed = first.confirm_commit(preview.preview_id)
                     if committed.status is status.AWAITING_DECISION:
-                        committed = first.decide_commit(commands.CommandDecision(committed.pending_id, commands.DecisionChoice.IGNORE))
+                        final = first.decide_commit(commands.CommandDecision(committed.pending_id, commands.DecisionChoice.IGNORE))
+                        self.assertIs(final.status, status.AWAITING_COMMIT_CONFIRMATION)
+                        committed = first.finish_commit_confirmation(final.pending_id, approved=True)
                 self.assertIs(committed.status, status.COMPLETED)
                 self.assertEqual(cleanup_failures, [])
                 head_after_commit = check_output(["git", "rev-parse", "HEAD"], cwd=worktree).decode().strip()
@@ -2396,8 +2457,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 resumed = await observe(guarded, "completed")
                 self.assertTrue(resumed.accepted)
                 self.assertEqual(resumed.outcome.advice.response_text, "Warning accepted")
-                same_revision = start("Acknowledged warning", path=part_path, agent=CHARACTER_CUSTODIAN,
-                                      mode=commands.AuthoringTarget.PART_OUTLINES)
+                prior_asks = session.list_history(activity="ask").entries
+                same_revision = start("Warning accepted", path=part_path, mode=commands.AuthoringTarget.PART_OUTLINES)
+                fresh_warning = await observe(same_revision, "awaiting_decision")
+                self.assertFalse(fresh_warning.accepted)
+                self.assertEqual(fresh_warning.outcome.result.warnings, warning.outcome.result.warnings)
+                self.assertEqual(fresh_warning.outcome.advice.response_text, "Workflow warning.")
+                self.assertNotEqual(fresh_warning.outcome.history_record_id, warning.outcome.history_record_id)
+                fresh_pending_id = fresh_warning.outcome.result.pending_id
+                self.assertNotEqual(fresh_pending_id, pending_id)
+                with self.assertRaises(ValueError):
+                    session.decide_advice_request(same_revision.request_id, commands.CommandDecision(
+                        pending_id, commands.DecisionChoice.IGNORE,
+                    ))
+                self.assertEqual(session.list_history(activity="ask").entries, prior_asks)
+                session.decide_advice_request(same_revision.request_id, commands.CommandDecision(
+                    fresh_pending_id, commands.DecisionChoice.IGNORE,
+                ))
                 self.assertTrue((await observe(same_revision, "completed")).accepted)
                 (worktree / outline_path).write_text(missing_ending + "\nNew revision.\n", encoding="utf-8")
                 guarded = start("Warning on new revision", path=part_path, mode=commands.AuthoringTarget.PART_OUTLINES)
@@ -2453,9 +2529,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
             from story_writing_agents import writing_advisory_host, writing_session
             from story_writing_agents.writing_advisory_host import AdvisoryCommandOutcome, WritingAdvisoryHost
+            from story_writing_agents.writing_codex_path import LocalPathIdentity
             queued, release_launch = Event(), Event()
-            discovered = [worktree / "fixture-agy-old"]
-            first_executable, next_executable = discovered[0], worktree / "fixture-agy-new"
+            fixture_directory = session.root.parent
+            first_executable = fixture_directory / "fixture-agy-old"
+            next_executable = fixture_directory / "fixture-agy-new"
+            for executable in (first_executable, next_executable):
+                executable.write_bytes(b"controlled AGY identity")
+                executable.chmod(0o700)
+            discovered = [LocalPathIdentity.capture(first_executable, directory=False)]
             observed_executables = []
             build_host = session._advice_requests._host
             profiles, availability = dict(session._profiles), dict(session._availability)
@@ -2475,12 +2557,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 session.update_advice_settings({**profiles, PLOT_ARCHITECT: agy}, None, availability={})
                 rescan.reset_mock()
                 try:
-                    with (patch.object(writing_session, "_antigravity_path", side_effect=lambda _: discovered[0]),
+                    with (patch.object(writing_session, "find_story_antigravity", side_effect=lambda _: discovered[0]),
                           patch.object(session._advice_requests, "_host", side_effect=hold_first_host),
                           patch.object(WritingAdvisoryHost, "submit", observe_queued_binding)):
                         pending = start("Queued AGY executable")
                         self.assertTrue(await asyncio.to_thread(queued.wait, 5))
-                        discovered[0] = next_executable
+                        discovered[0] = LocalPathIdentity.capture(next_executable, directory=False)
                         release_launch.set()
                         await observe(pending, "completed")
                         await observe(start("Changed AGY executable"), "completed")
@@ -3382,11 +3464,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         attachment.replace_reference_selections(view.revision, view.state_revision, (auth_reference,))
         auth = AsyncMock()
         adapter = SimpleNamespace(browser_login=AsyncMock())
-        needs_auth = AdvisoryProviderAuthenticationRequired("Fixture pre-submit sign-in")
+        before_submit = False
 
         async def submit_fixture(turn, **options):
             if plot.await_count == 1:
-                raise needs_auth
+                raise AdvisoryProviderAuthenticationRequired("Fixture sign-in needed", before_submit=before_submit)
             self.assertEqual((options["provider"], options["model"], options["effort"]),
                              ("antigravity", "gemini-4-hydrogen", "low"))
             todo_ids = turn.output_schema["properties"]["todo_dispositions"]["properties"]
@@ -3427,6 +3509,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                   patch.object(writing_session, "resolve_advisory_provider", return_value=adapter),
                   patch.object(writing_session, "request_browser_authentication", auth),
                   patch.object(writing_session, "run_plot_outline", side_effect=submit_fixture) as plot):
+                view = set_auth_change(change_unrelated_role)
+                with self.assertRaisesRegex(OutlineUnavailable, "Fixture sign-in needed"):
+                    await attachment.reevaluate(view.revision, view.state_revision)
+                auth.assert_not_awaited()
+                plot.assert_awaited_once()
+                self.assertEqual(attachment.view().text, view.text)
+
+                before_submit = True
                 view = set_auth_change(change_unrelated_role)
                 await attachment.reevaluate(view.revision, view.state_revision)
                 first, retried = [call.args[0] for call in plot.await_args_list]

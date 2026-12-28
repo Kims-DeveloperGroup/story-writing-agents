@@ -177,7 +177,8 @@ class InlineAdvice:
                 scroll += 4
             elif target == "request later" or event == "key\tpage_down":
                 scroll = max(0, scroll - 4)
-            elif target in {"request decision", "request interrupt", "request response"}:
+            elif target in {"request decision", "request interrupt", "request response",
+                            "request sign in", "request code"}:
                 return target
 
     def choose(

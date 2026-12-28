@@ -2221,6 +2221,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         def mouse_click(column, row):
             return _mouse_report(0, column, row) + _mouse_report(0, column, row, "m")
 
+        def open_manuscript(event, text):
+            select(event, "[한 번 무시] <1>")
+            select(b"1", text)
+
         def ask_feedback(report, marker):
             mark = process.output_mark()
             process.send_bytes(report)
@@ -2275,13 +2279,13 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x07", "원고")
         select(b"5", "Esc 뒤로")
         select(b"\x1b", "Esc 닫기")
-        select(b"5\x1b[H\r", "FIRST-COPY")
-        select(b"\x1b[Z\x1b[6~" + last_key, "DRAFT! SECOND-COPY")
+        open_manuscript(b"5\x1b[H\r", "FIRST-COPY")
+        open_manuscript(b"\x1b[Z\x1b[6~" + last_key, "DRAFT! SECOND-COPY")
         select(b"\x7f" * 6, "SECOND-COPY")
         process.wait_for_text("", readiness=lambda: _cell_text("저장됨") in rows()[0])
         self.assertNotIn("DRAFT!", "\n".join(rows()))
         self.assertEqual((first_path.read_bytes(), last_path.read_bytes()), (b"FIRST-COPY\n", "SECOND-COPY 한글\n".encode()))
-        select(b"\x1b[Z\x1b[5~" + first_key, "FIRST-COPY")
+        open_manuscript(b"\x1b[Z\x1b[5~" + first_key, "FIRST-COPY")
         select(mouse_click(2, 9), "123ABC")
 
         # A release after a resize must not activate a button in the new layout.
@@ -3118,20 +3122,31 @@ raise SystemExit(main())
         self.assertEqual(document.read_bytes(), content.encode("utf-8"))
         process.resize(112)
         dismiss_inline("저장된 버전이 변경됨", editor_context)
-        select(b"\x1b[21~", "변경 사항 검토")
-        click("변경 사항 검토", selected)
-        self.assertIn("[선택 해제] <Space>", click("[선택] <Space>", "[계속] <1>"))
-        select(b"1", "커밋 메시지")
-        preview = select(b"Record the selected revision\r", "[커밋] <C>")
-        for expected in ("커밋 미리보기", selected, "+" + content):
-            self.assertIn(expected, preview)
-        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
-        warnings = click("[커밋] <C>", "[한 번 무시] <I>")
-        self.assertIn("커밋 경고", warnings)
-        self.assertIn("근거 누락", warnings)
-        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+        def show_final_commit():
+            select(b"\x1b[21~", "변경 사항 검토")
+            click("변경 사항 검토", selected)
+            self.assertIn("[선택 해제] <Space>", click("[선택] <Space>", "[계속] <1>"))
+            select(b"1", "커밋 메시지")
+            preview = select(b"Record the selected revision\r", "[커밋] <C>")
+            for expected in ("커밋 미리보기", selected, "+" + content):
+                self.assertIn(expected, preview)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            warnings = click("[커밋] <C>", "[한 번 무시] <I>")
+            self.assertIn("커밋 경고", warnings)
+            self.assertIn("근거 누락", warnings)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+            final = click("[한 번 무시] <I>", "[커밋] <C>")
+            for expected in ("최종 커밋 확인", selected, "+" + content):
+                self.assertIn(expected, final)
+            self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z")), (head, index))
+
+        show_final_commit()
+        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        self.assertEqual((git("rev-parse", "HEAD"), git("ls-files", "--stage", "-z"), document.read_bytes()),
+                         (head, index, content.encode("utf-8")))
+        show_final_commit()
         self.assertIn("커밋 완료 ", self._resume_writing_editor(
-            process, lambda: click("[한 번 무시] <I>"), wait,
+            process, lambda: click("[커밋] <C>"), wait,
         ))
         self.assertEqual(git("rev-parse", "HEAD^"), head)
         self.assertEqual(git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").decode().splitlines(), [selected])
@@ -4428,6 +4443,94 @@ raise SystemExit(main())
         self.assertFalse((self.temporary_root / "story-writing-agents" / "recent-workspaces.json").exists())
         self.assertFalse(self.provider_log.exists())
 
+    def _assert_conversation_review_reselection(self) -> None:
+        from unittest.mock import Mock, patch
+
+        from story_writing_agents.agents import PLOT_ARCHITECT
+        from story_writing_agents.interactive_terminal import InteractiveTerminal, MenuTheme
+        from story_writing_agents.writing_advisory_history import (
+            AdvisoryConversation, AdvisoryHistoryTurn, AdvisoryPendingTurn,
+        )
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+        from story_writing_agents.writing_commands import AuthoringTarget, DocumentRevision, OpenDocument, ReviewDocument
+        from story_writing_agents.writing_editor import WritingEditor, WritingEditorRequests
+        from story_writing_agents.writing_editor_advice_view import AdviceBounds, AdviceHost, InlineAdvice
+        from story_writing_agents.writing_editor_view import WritingEditorView
+
+        path = "manuscript/part-01/pilot.md"
+        previous = DocumentRevision(path, "Earlier line\r\n" * 8)
+        failed_revision = DocumentRevision(path, "Line in failed review\n" * 8)
+        current = DocumentRevision(path, "First\r\nSecond\rThird\nFourth")
+        conversation = AdvisoryConversation("fixture-conversation", PLOT_ARCHITECT, "Pilot review")
+        requests = Mock(spec=WritingEditorRequests)
+        host = Mock(available_references=Mock(return_value=()), load_document=Mock(return_value=current))
+        editor = WritingEditor(requests, host, OpenDocument(AuthoringTarget.GLOBAL_OUTLINE), conversations=host)
+        view = WritingEditorView(InteractiveTerminal(lambda _: "", lambda _: None), MenuTheme.DARK, can_commit=False)
+        surface = Mock(spec=AdviceHost)
+        surface.advice_bounds.return_value = AdviceBounds(0, 0, 54, 24)
+        panels = []
+
+        def present(panel, bounds):
+            panels.append("\n".join("".join(text for _, text, _ in panel.segments(row))
+                                    for row in range(bounds.height)))
+            return True
+
+        surface.present_advice.side_effect = present
+        view._inline = InlineAdvice(surface, Mock(), lambda: "")
+        f9 = "key\tf9"
+        choose_range = (f9, "key\tdown", "key\tenter")
+        cancel_range = (*choose_range, "key\tescape")
+        select_range = (*choose_range, "text\t2", "key\tenter", "text\t4", "key\tenter", f9)
+        earlier_id = "a" * 32
+        failed_review = AdvisoryPendingTurn("b" * 32, "failed", {
+            "purpose": "specialist_review", "target_path": path,
+            "target_range": [5, 8], "expected_sha256": failed_revision.sha256,
+            "prior_review_id": earlier_id,
+        })
+        scenarios = (
+            ((5, 8), cancel_range, None, False, None),
+            ((5, 8), select_range, ArtifactLineRange(2, 4), True, None),
+            ((5, 8), (f9, "key\tenter", f9), None, True, None),
+            ((2, 3), ("key\tenter", f9), ArtifactLineRange(2, 3), True, None),
+            ((2, 3), cancel_range, None, False, failed_review),
+            ((2, 3), select_range, ArtifactLineRange(2, 4), True, failed_review),
+        )
+        with patch.object(editor, "_open_conversation_requests") as timeline:
+            for old_bounds, keys, expected_range, submit, pending in scenarios:
+                prior = AdvisoryHistoryTurn(earlier_id, {
+                    "purpose": "specialist_review", "target_path": path,
+                    "target_range": list(old_bounds), "expected_sha256": previous.sha256,
+                }, {})
+                panels.clear()
+                timeline.reset_mock()
+                requests.reset_mock()
+                surface.read_advice_event.side_effect = keys
+                action = "retry" if pending else "review"
+                editor._run_conversation_action(view, host, conversation, (prior,), pending, prior, action)
+                frames = "\n".join(panels)
+                if old_bounds == (5, 8) or pending:
+                    invalid_revision = failed_revision if pending else previous
+                    self.assertIn("검토 범위 다시 선택", frames)
+                    self.assertIn(f"이전 {invalid_revision.sha256[:7]} · 줄 5–8", frames)
+                    self.assertIn(f"현재 {current.sha256[:7]} · 저장된 줄 4", frames)
+                if not submit:
+                    requests.start_advice_request.assert_not_called()
+                    timeline.assert_not_called()
+                    self.assertIn("시작 줄 (1–4)", frames)
+                    self.assertNotIn("저장본 비교 검토", frames)
+                    continue
+                requests.start_advice_request.assert_called_once_with(
+                    ReviewDocument(PLOT_ARCHITECT, ArtifactReference(path, expected_range), current.sha256),
+                    document_path=path, conversation_id=conversation.conversation_id,
+                    prior_review_id=prior.request_id,
+                    retry_of_request_id=pending.request_id if pending else None,
+                )
+                self.assertIn("저장본 비교 검토", panels[-1])
+                self.assertIn(f"이전 {previous.sha256[:7]} · {old_bounds[0]}–{old_bounds[1]}", panels[-1])
+                scope = f"{expected_range.start}–{expected_range.end}" if expected_range else "전체 파일"
+                self.assertIn(f"현재 {current.sha256[:7]} · {scope}", panels[-1])
+                timeline.assert_called_once()
+
     def test_conversation_management_routes_controls_and_main_interrupt(
         self,
     ) -> None:
@@ -4483,6 +4586,7 @@ print("PROGRESS_FINAL", flush=True)
             self._exercise_external_library_pty(edit_query=False, termination_signal=signum)
             self._exercise_external_library_pty(edit_query=False, termination_signal=signum, termination_during_view=True)
         self._exercise_markdown_editor_pty()
+        self._assert_conversation_review_reselection()
         for provider in ("codex", "antigravity"):
             self._assert_auth_code_returns_to_story(provider)
 

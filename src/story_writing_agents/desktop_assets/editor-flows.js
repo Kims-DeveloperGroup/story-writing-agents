@@ -131,6 +131,12 @@ function createEditorFlows({
     return parts.join(" / ");
   }
 
+  function currentDocument(origin) {
+    const snapshot = getState();
+    return () => getState()?.session === snapshot.session &&
+      getState()?.workspace.path === snapshot.workspace.path && getDocument() === origin;
+  }
+
   function documentRows(items) {
     const list = node("div", undefined, "document-dialog-rows");
     for (const [label, mode, path] of items) {
@@ -275,10 +281,18 @@ function createEditorFlows({
     rememberHistoryWarning(result, context);
     if (result.status === "completed") return onComplete(result);
     if (result.status === "awaiting_decision") return warning(result, onComplete, decision, onCancel, context);
+    if (result.status === "awaiting_commit_confirmation" && context?.confirmCommit) {
+      return context.confirmCommit(result.pending_id);
+    }
     if (result.status === "cancelled") return onCancel();
     const abandoned = context?.onFailure?.();
     if (result.status === "stale") {
-      if (context?.onStale) context.onStale(result);
+      if (result.request_stale) show({
+        title: "요청 확인 필요",
+        description: result.message || "로그인 중 요청이나 설정이 변경되었습니다. 현재 상태에서 다시 요청하세요.",
+        controls: [["집필 계속", close]]
+      });
+      else if (context?.onStale) context.onStale(result);
       else show({
         title: "저장 버전 변경됨",
         view: "conflict",
@@ -298,13 +312,109 @@ function createEditorFlows({
     return abandoned;
   }
 
+  async function waitForFileCommand(initial, context) {
+    const operationId = initial.operation_id;
+    let current = initial;
+    let visibleStatus = "";
+    let dialogVersion;
+    let cancelling = false;
+    let busy = false;
+
+    async function send(action, extra = {}) {
+      if (busy) return;
+      busy = true;
+      try {
+        await request(action, { operation_id: operationId, ...extra });
+      } catch (error) {
+        if (dialog.open && version === dialogVersion) showError(error.message);
+      } finally {
+        busy = false;
+      }
+    }
+
+    async function cancelRequest() {
+      if (cancelling) return;
+      cancelling = true;
+      visibleStatus = "";
+      try {
+        await request("editor-command-cancel", { operation_id: operationId });
+      } catch (error) {
+        cancelling = false;
+        if (dialog.open && version === dialogVersion) showError(error.message);
+      }
+    }
+
+    function display(status) {
+      const controls = [["취소", cancelRequest]];
+      const fields = [];
+      let description = "이 작업의 경고를 확인하고 있습니다.";
+      let focus;
+      if (cancelling) description = "요청을 안전하게 중단하고 있습니다.";
+      else if (status === "required") {
+        description = "이 요청을 계속하려면 Google 로그인이 필요합니다.";
+        controls.push(["Google 로그인", () => send("editor-command-sign-in"), "primary"]);
+      } else if (status === "signing_in") {
+        description = "Google 로그인을 진행하고 있습니다. 브라우저의 안내를 확인하세요.";
+      } else if (status === "code_required") {
+        description = "Google에서 발급한 인증 코드를 입력하세요.";
+        const input = node("input");
+        input.type = "password";
+        input.autocomplete = "off";
+        input.maxLength = 2048;
+        fields.push(field("인증 코드", input));
+        focus = input;
+        const submitCode = () => {
+          const code = input.value.trim();
+          input.value = "";
+          return send("editor-command-sign-in-code", { code });
+        };
+        input.addEventListener("keydown", event => {
+          if (event.key === "Enter") { event.preventDefault(); invoke(submitCode); }
+        });
+        controls.push(["코드 확인", submitCode, "primary"]);
+      } else if (status === "authenticated") {
+        description = "Google 로그인을 완료했습니다. 원래 요청을 확인하고 있습니다.";
+      }
+      show({ title: "파일 요청", view: "command-authentication", description, fields, controls,
+        cancel: cancelRequest, focus });
+      dialogVersion = version;
+    }
+
+    try {
+      while (current.state === "running") {
+        if ((context.isCurrent && !context.isCurrent()) || (dialogVersion && (!dialog.open || version !== dialogVersion))) {
+          await cancelRequest();
+        }
+        const status = cancelling ? "cancelling" : current.authentication?.status || "running";
+        if (status !== visibleStatus && (!dialogVersion || dialog.open && version === dialogVersion)) {
+          visibleStatus = status;
+          display(status);
+        }
+        await new Promise(resolve => setTimeout(resolve, 150));
+        current = await request("editor-command-poll", { operation_id: operationId });
+      }
+    } catch (_) {
+      try {
+        current = await request("editor-command-cancel", { operation_id: operationId });
+        while (current.state === "running") {
+          await new Promise(resolve => setTimeout(resolve, 150));
+          current = await request("editor-command-poll", { operation_id: operationId });
+        }
+      } catch (_) { /* the attachment retains any unfinished request */ }
+      throw new Error("파일 요청의 결과를 확인하지 못했습니다. 저장 상태를 확인하세요.");
+    }
+    if (dialog.open && version === dialogVersion) close();
+    return current.result;
+  }
+
   async function perform(action, data, onComplete, decision, onCancel, context = { action, data }) {
     if (action !== "editor-decide" && action !== "commit-decide") {
       context.historyWarning = "";
       reportHistoryWarning?.("");
     }
     try {
-      const result = await request(action, data);
+      let result = await request(action, data);
+      if (result.status === "command_pending") result = await waitForFileCommand(result, context);
       if (context.isCurrent && !context.isCurrent()) return;
       return await present(result, onComplete, decision, onCancel, context);
     } catch (error) {
@@ -375,7 +485,7 @@ function createEditorFlows({
         list.setAttribute("role", "region");
         list.setAttribute("aria-label", "커밋 경고");
         list.append(...cards);
-        const guidance = node("p", "한 번 무시를 선택하면 확인한 커밋을 계속합니다. 취소하면 저장된 변경 사항으로 돌아갑니다.", "commit-warning-guidance");
+        const guidance = node("p", "한 번 무시를 선택하면 최종 커밋 미리보기가 열립니다. 취소하면 저장된 변경 사항으로 돌아갑니다.", "commit-warning-guidance");
         fields = [list, guidance];
       }
       if (rename) {
@@ -383,7 +493,7 @@ function createEditorFlows({
         fields.push(node("p", "이름을 바꾼 뒤 참조하는 곳도 수정하세요.", "editor-dialog-description"));
       }
       if (remove) fields.push(node("p", "원고를 삭제한 뒤 연결된 링크는 직접 고쳐야 합니다.", "editor-dialog-description"));
-      controls.push([commit ? "한 번 무시하고 커밋" : "한 번 무시", () => decide("ignore"), remove ? "danger" : "primary"]);
+      controls.push(["한 번 무시", () => decide("ignore"), remove ? "danger" : "primary"]);
       show({ title, view, description, fields, controls, cancel: back, historyWarning: context?.historyWarning });
       context?.onWarningShown?.(version);
     }
@@ -433,10 +543,14 @@ function createEditorFlows({
         fields: [row, fullPath],
         controls: [
           ["취소", close],
-          ["새 초안 열기", () => perform("editor-new", { path: draft.part + "/" + name.value.trim() }, result => {
-            close();
-            applyDocument(result.document, true);
-          }), "primary"]
+          ["새 초안 열기", () => {
+            const data = { path: draft.part + "/" + name.value.trim() };
+            const context = { action: "editor-new", data, isCurrent: currentDocument(getDocument()) };
+            return perform("editor-new", data, result => {
+              close();
+              applyDocument(result.document, true);
+            }, undefined, undefined, context);
+          }, "primary"]
         ],
         focus: name
       });
@@ -491,9 +605,11 @@ function createEditorFlows({
       view: "rename",
       description: "현재 경로와 변경할 경로를 확인하세요.",
       fields: [existing, field("새 파일명", input), destination],
-      controls: [["취소", close], ["이름 변경", () => perform("editor-rename", {
-        path: document.path, new_path: target(), expected_sha256: document.sha256
-      }, result => { close(); applyDocument(result.document); }), "primary"]],
+      controls: [["취소", close], ["이름 변경", () => {
+        const data = { path: document.path, new_path: target(), expected_sha256: document.sha256 };
+        return perform("editor-rename", data, result => { close(); applyDocument(result.document); },
+          undefined, undefined, { action: "editor-rename", data, isCurrent: currentDocument(document) });
+      }, "primary"]],
       focus: input
     });
   }
@@ -503,18 +619,19 @@ function createEditorFlows({
       title: "원고를 삭제하시겠습니까?",
       view: "delete",
       description: document.path,
-      controls: [["취소", close], ["원고 삭제", () => perform("editor-delete", {
-        path: document.path, expected_sha256: document.sha256, confirmed: true
-      }, () => {
-        applyDocument(null);
-        show({
-          title: "원고 삭제됨",
-          view: "deleted",
-          description: document.path,
-          fields: [outcomeCard("저장된 변경 사항 기록됨", "다른 로컬 변경 사항과 함께 삭제 내용을 검토하세요.")],
-          controls: [["집필 계속", documents], ["변경 사항 검토", commits, "primary"]]
-        });
-      }), "primary"]]
+      controls: [["취소", close], ["원고 삭제", () => {
+        const data = { path: document.path, expected_sha256: document.sha256, confirmed: true };
+        return perform("editor-delete", data, () => {
+          applyDocument(null);
+          show({
+            title: "원고 삭제됨",
+            view: "deleted",
+            description: document.path,
+            fields: [outcomeCard("저장된 변경 사항 기록됨", "다른 로컬 변경 사항과 함께 삭제 내용을 검토하세요.")],
+            controls: [["집필 계속", documents], ["변경 사항 검토", commits, "primary"]]
+          });
+        }, undefined, undefined, { action: "editor-delete", data, isCurrent: currentDocument(document) });
+      }, "primary"]]
     });
   }
 
@@ -856,7 +973,7 @@ function createEditorFlows({
     if (draft.inspected) invoke(() => inspect(draft.inspected));
   }
 
-  function commitPreview(prepared, draft) {
+  function commitPreview(prepared, draft, finalId = null) {
     const message = node("input");
     message.value = prepared.message;
     message.readOnly = true;
@@ -876,36 +993,44 @@ function createEditorFlows({
     const retained = draft.paths.filter(item => !selection.has(item.path));
     const details = [node("h3", "커밋할 변경 내용"), node("p", [...selection].join(" · "), "path"), diffView(prepared.diff), messageField];
     if (retained.length === 1) details.push(node("p", retained[0].path + " 파일은 작업 트리에 남습니다."));
-    const actions = commitScreen("로컬 커밋 확인", "선택한 경로와 메시지, 커밋할 변경 내용을 확인하세요.",
+    const title = finalId ? "최종 커밋 확인" : "로컬 커밋 확인";
+    const description = finalId ? "경고를 한 번 무시했습니다. 이 변경 내용을 커밋하려면 확인을 선택하세요." :
+      "선택한 경로와 메시지, 커밋할 변경 내용을 확인하세요.";
+    const actions = commitScreen(title, description,
       [node("h3", "선택한 파일"), node("p", prepared.paths.length + "개 선택됨 · " + retained.length + "개는 작업 트리에 남음"), rows, commitMeta(prepared)],
       details,
-      [["뒤로", back], ["로컬 커밋 확인", async () => {
-        if (busy) return;
-        busy = true;
-        actions[0].disabled = actions[1].disabled = true;
-        const complete = async () => {
-          const { outcome } = await request("commit-status");
-          show({
-            title: "로컬 커밋 생성됨",
-            view: "commit-done",
-            description: getState().session + " 세션의 선택한 변경 사항을 커밋했습니다.",
-            fields: [
-              outcomeCard((outcome?.commit_id || outcome?.commit) ? "커밋 " + (outcome.commit_id || outcome.commit).slice(0, 7) : "저장된 변경 사항 커밋 완료", prepared.message),
-              node("p", "세션에 남은 저장된 변경 사항을 확인하세요.", "editor-dialog-description")
-            ],
-            controls: [["집필로 돌아가기", close], ["커밋 상태", commitStatus, "primary"]]
-          });
-        };
-        try {
-          const result = await request("commit-confirm", { preview_id: prepared.preview_id });
-          setCommitOpen(false);
-          const cancel = () => { close(); return back(); };
-          await present(result, complete, "commit-decide", cancel);
-        } finally {
-          busy = false;
-          actions[0].disabled = actions[1].disabled = false;
-        }
-      }, "primary"]]);
+      [[finalId ? "취소" : "뒤로", () => finalId ? finish(false) : back()], [title, () => finish(true), "primary"]]);
+
+    async function finish(approved) {
+      if (busy) return;
+      busy = true;
+      actions[0].disabled = actions[1].disabled = true;
+      const complete = async () => {
+        const { outcome } = await request("commit-status");
+        show({
+          title: "로컬 커밋 생성됨",
+          view: "commit-done",
+          description: getState().session + " 세션의 선택한 변경 사항을 커밋했습니다.",
+          fields: [
+            outcomeCard((outcome?.commit_id || outcome?.commit) ? "커밋 " + (outcome.commit_id || outcome.commit).slice(0, 7) : "저장된 변경 사항 커밋 완료", prepared.message),
+            node("p", "세션에 남은 저장된 변경 사항을 확인하세요.", "editor-dialog-description")
+          ],
+          controls: [["집필로 돌아가기", close], ["커밋 상태", commitStatus, "primary"]]
+        });
+      };
+      try {
+        const result = finalId ?
+          await request("commit-finish-confirmation", { pending_id: finalId, approved }) :
+          await request("commit-confirm", { preview_id: prepared.preview_id });
+        setCommitOpen(false);
+        const cancel = () => { close(); return back(); };
+        const context = { confirmCommit: id => commitPreview(prepared, draft, id) };
+        await present(result, complete, "commit-decide", cancel, context);
+      } finally {
+        busy = false;
+        actions[0].disabled = actions[1].disabled = false;
+      }
+    }
   }
 
   function outcomeCard(label, detail, danger = false) {

@@ -573,6 +573,8 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
             body += f" · 줄 {bounds.start}–{bounds.end}"
         lines.extend((line, "muted") for line in split_cells(f"나 · {status}", width, wrap_words=True))
         lines.extend((line, "ink") for line in split_cells(body, width, wrap_words=True))
+        if request.authentication is not None and request.authentication.status == "authenticated":
+            lines.extend((line, "muted") for line in split_cells("Google 로그인을 완료했습니다.", width))
         lead = request.lead_explanation
         if lead is not None:
             lines.extend((line, "heading") for line in split_cells("총괄 설명", width))
@@ -618,6 +620,15 @@ def waiting_advice(
     active_label = "전송 중" if not latest.accepted else "응답 대기 중"
     if latest.state == "awaiting_decision":
         active_label = "검토 결정 필요"
+    auth_status = latest.authentication.status if latest.authentication is not None else None
+    if auth_status == "required":
+        active_label = "Google 로그인 필요"
+    elif auth_status == "signing_in":
+        active_label = "Google 로그인 진행 중"
+    elif auth_status == "code_required":
+        active_label = "Google 인증 코드 필요"
+    elif auth_status == "authenticated":
+        active_label = "Google 로그인 완료"
     if isinstance(latest.arguments, AskSpecialist):
         operation = "질문"
     else:
@@ -698,6 +709,11 @@ def waiting_advice(
             panel.line(row, line, col=col, role="muted")
         if latest.state == "awaiting_decision":
             panel.button(footer, "경고 검토", "request decision", "F9")
+        elif auth_status in {"required", "code_required"}:
+            first = max(10, w // 2)
+            panel.button(footer, "로그인" if auth_status == "required" else "코드 입력",
+                         "request sign in" if auth_status == "required" else "request code", "F9", width=first)
+            panel.button(footer, "취소", "request interrupt", column=min(w - 4, first + col))
         else:
             first = max(10, w // 2)
             panel.button(footer, "전송 불가" if w < 30 else "전송 잠김", "send", enabled=False, width=first)

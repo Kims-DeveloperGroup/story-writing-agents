@@ -4899,8 +4899,20 @@ class CliTests(unittest.TestCase):
             confirmed = request("commit-confirm", preview_id=preview["preview_id"])
             self.assertEqual(confirmed["status"], "awaiting_decision", confirmed)
             self.assertTrue(confirmed["warnings"])
-            cancelled = request("commit-decide", pending_id=confirmed["pending_id"], choice="cancel")
+            final = request("commit-decide", pending_id=confirmed["pending_id"], choice="ignore")
+            self.assertEqual((final["status"], final["request_id"]),
+                             ("awaiting_commit_confirmation", confirmed["request_id"]), final)
+            self.assertNotEqual(final["pending_id"], confirmed["pending_id"])
+            self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
+            for old_action, arguments in (
+                ("commit-confirm", {"preview_id": preview["preview_id"]}),
+                ("commit-decide", {"pending_id": confirmed["pending_id"], "choice": "ignore"}),
+            ):
+                self.assertEqual(request(old_action, **arguments)["status"], "stale")
+            cancelled = request("commit-finish-confirmation", pending_id=final["pending_id"], approved=False)
             self.assertEqual(cancelled["status"], "cancelled", cancelled)
+            replay = request("commit-finish-confirmation", pending_id=final["pending_id"], approved=True)
+            self.assertEqual(replay["status"], "stale", replay)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
             waiting_ids = self._assert_graphical_advice_waiting(request, exchange, frame, path)
             detached, = exchange(frame("detach", "back"))
@@ -4921,8 +4933,228 @@ class CliTests(unittest.TestCase):
                 metadata = {row["label"]: row["value"] for row in historical["execution_metadata"]}
                 for label in ("요청한 제공자(Story)", "요청한 모델", "요청한 추론 수준", "응답 제한 시간", "로컬 소요 시간(호출)"):
                     self.assertEqual(metadata[label], "미확인")
+                self._assert_graphical_file_authentication(lobby._session, worktree, request, exchange, frame, history)
+                self._assert_graphical_advice_authentication(lobby._session, document, path, exchange, frame, history)
             self.assertEqual((provider.call_count, find_codex.call_count), (0, 0))
             self._assert_writing_advice_catalog(root, worktree)
+
+    def _assert_graphical_file_authentication(self, session, worktree, request, exchange, frame, history):
+        from threading import Event, get_ident
+        from time import monotonic, sleep
+
+        from story_writing_agents import writing_advisory_host, writing_session
+        from story_writing_agents.advisory_native_read import antigravity
+        from story_writing_agents.advisory_provider import AdvisoryProviderAuthenticationRequired
+        from story_writing_agents.agents import LEAD_ORCHESTRATOR
+        from story_writing_agents.writing_codex_path import LocalPathIdentity
+
+        owner = get_ident()
+        completed_login, login_closed = Event(), Event()
+        attempts, submissions, browser_threads, replies = [], [], [], []
+        code = "synthetic-file-login-code"
+        path, body = "manuscript/part-01/file-login.md", "Saved after a fresh warning.\n"
+        target = worktree / path
+
+        async def explain(invocation, *, user_request, on_submit, observer, **options):
+            self.assertEqual(get_ident(), owner)
+            self.assertEqual((options["model"], options["effort"]), ("gemini-4-hydrogen", "low"))
+            self.assertTrue(options["public_no_tools"])
+            attempts.append(user_request)
+            if not completed_login.is_set():
+                raise AdvisoryProviderAuthenticationRequired("Synthetic Google sign-in", before_submit=True)
+            with invocation:
+                invocation._bind_stream()
+                on_submit()
+                observer("turn_submit_attempt", {})
+                observer("prompt", {"text": user_request})
+                observer("turn_started", {"turn_id": "file-lead-fixture"})
+                submissions.append(user_request)
+                invocation._record_native_outcome(success=True)
+            return antigravity.AntigravityAcpAdviceResult({"response_text": "Check the prerequisites."}, ())
+
+        async def google_login(executable, *, open_browser, request_code):
+            self.assertEqual(executable, location.path)
+            browser_threads.append(get_ident())
+            try:
+                self.assertEqual(await request_code(), code)
+                completed_login.set()
+            finally:
+                login_closed.set()
+
+        def dispatch(action, *, ok=True, **data):
+            reply, = exchange(frame(action, action, **data))
+            replies.append(reply)
+            self.assertIs(reply["ok"], ok, reply)
+            return reply.get("result")
+
+        def poll(operation, state="running", status=None):
+            deadline = monotonic() + 5
+            while monotonic() < deadline:
+                result = dispatch("editor-command-poll", operation_id=operation)
+                if result["state"] == state and result.get("authentication", {}).get("status") == status:
+                    return result
+                sleep(0.01)
+            self.fail(f"File request did not reach {state}/{status}: {result}")
+
+        profiles, languages = session._profiles, session._languages
+        lead = replace(profiles[LEAD_ORCHESTRATOR], provider="antigravity", model="gemini-4-hydrogen", effort="low")
+        with tempfile.NamedTemporaryFile() as executable:
+            location = LocalPathIdentity.capture(Path(executable.name), directory=False)
+            with (
+                mock.patch.object(writing_session, "find_story_antigravity", return_value=location),
+                mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=location),
+                mock.patch.object(antigravity, "run_antigravity_acp_advice", side_effect=explain),
+                mock.patch.object(antigravity, "run_antigravity_browser_login", side_effect=google_login),
+            ):
+                session.update_advice_settings({**profiles, LEAD_ORCHESTRATOR: lead}, languages)
+                try:
+                    opened = dispatch("editor-save", path=path, expected_sha256=None, buffer=body)
+                    self.assertEqual((opened["status"], opened["state"]), ("command_pending", "running"))
+                    operation = opened["operation_id"]
+                    self.assertEqual(poll(operation, status="required")["authentication"]["provider"], "antigravity")
+                    dispatch("editor-save", ok=False, path=path, expected_sha256=None, buffer="Duplicate")
+                    self.assertEqual((len(attempts), browser_threads, submissions), (1, [], []))
+                    self.assertFalse(target.exists())
+                    dispatch("editor-command-sign-in", operation_id=operation)
+                    poll(operation, status="code_required")
+                    dispatch("editor-command-sign-in-code", operation_id=operation, code=code)
+                    finished = poll(operation, state="settled", status="authenticated")
+                    self.assertEqual(dispatch("editor-command-poll", operation_id=operation), finished)
+                    warning = finished["result"]
+                    self.assertEqual((warning["status"], warning["advisory_text"]),
+                                     ("awaiting_decision", "Check the prerequisites."))
+                    self.assertTrue(warning["warnings"])
+                    self.assertFalse(target.exists())
+                    self.assertEqual(attempts, submissions * 2)
+                    self.assertEqual(len(submissions), 1)
+                    pending = warning["pending_id"]
+                    saved = request("editor-decide", pending_id=pending, choice="ignore")
+                    self.assertEqual((saved["status"], saved["request_id"]), ("completed", warning["request_id"]))
+                    self.assertEqual(target.read_bytes(), body.encode())
+                    self.assertEqual(request("editor-decide", pending_id=pending, choice="ignore")["status"], "stale")
+                    log = history(activity="workflow_advice", limit=1)["entries"][0]
+                    self.assertEqual(log["command_id"], warning["request_id"])
+                    detail = request("editor-history-read", record_id=log["record_id"])
+                    self.assertNotIn(code, json.dumps((replies, detail, attempts)))
+
+                    completed_login.clear()
+                    login_closed.clear()
+                    second = dispatch("editor-save", path=path, expected_sha256=sha256(body.encode()).hexdigest(),
+                                      buffer="Cancelled replacement")["operation_id"]
+                    self.assertNotEqual(second, operation)
+                    poll(second, status="required")
+                    dispatch("editor-command-sign-in", operation_id=second)
+                    poll(second, status="code_required")
+                    dispatch("editor-command-cancel", operation_id=second)
+                    cancelled = poll(second, state="cancelled", status="stopped")
+                    self.assertEqual(cancelled["result"]["status"], "cancelled")
+                    self.assertTrue(login_closed.is_set())
+                    dispatch("editor-command-sign-in-code", ok=False, operation_id=second, code=code)
+                    self.assertEqual((len(attempts), len(submissions), len(browser_threads)), (3, 1, 2))
+                    self.assertTrue(all(thread != owner for thread in browser_threads))
+                    self.assertEqual(target.read_bytes(), body.encode())
+                    self.assertNotIn(code, json.dumps(replies))
+                finally:
+                    session.update_advice_settings(profiles, languages)
+
+    def _assert_graphical_advice_authentication(self, session, document, path, exchange, frame, history):
+        import asyncio
+        from threading import Event
+        from time import monotonic, sleep
+
+        from story_writing_agents import writing_advisory_host, writing_session
+        from story_writing_agents.advisory_native_read import antigravity
+        from story_writing_agents.advisory_provider import AdvisoryProviderAuthenticationRequired
+        from story_writing_agents.writing_codex_path import LocalPathIdentity
+
+        approval_received, finish_login = Event(), Event()
+        attempts, writes, replies = [], [], []
+        code = "synthetic-advice-login-code"
+        held_question, uncertain_question = "Advice held during sign-in", "Advice with uncertain delivery"
+        saved = document.read_bytes()
+
+        async def advise(_invocation, *, user_request, on_submit, **options):
+            question = json.loads(user_request)["question"]
+            attempts.append((question, options["model"], options["effort"]))
+            if question == uncertain_question:
+                on_submit()
+                writes.append(question)
+            raise AdvisoryProviderAuthenticationRequired("Synthetic sign-in request", before_submit=True)
+
+        async def google_login(_executable, *, open_browser, request_code):
+            self.assertEqual(await request_code(), code)
+            approval_received.set()
+            while not finish_login.is_set():
+                await asyncio.sleep(0.01)
+
+        def dispatch(action, /, *, ok=True, **data):
+            reply, = exchange(frame(action, action, **data))
+            replies.append(reply)
+            self.assertIs(reply["ok"], ok, reply)
+            return reply.get("result")
+
+        def start(question):
+            return dispatch("editor-advice-start", action="editor-ask", document_path=path, arguments={
+                "agent_id": PLOT_ARCHITECT, "question": question, "sources": [], "mode": None,
+            })["request_id"]
+
+        def poll(request_id, *, state="sending", authentication=None):
+            deadline = monotonic() + 5
+            while monotonic() < deadline:
+                result = dispatch("editor-advice-poll", request_id=request_id)
+                if result["state"] == state and (
+                    result.get("authentication", {}).get("status") == authentication
+                ):
+                    return result
+                if result["state"] in {"completed", "failed", "cancelled"}:
+                    break
+                sleep(0.01)
+            self.fail(f"Advice did not reach {state}/{authentication}: {result}")
+
+        profiles, languages = session._profiles, session._languages
+        model = "gemini-4-hydrogen"
+        plot = replace(profiles[PLOT_ARCHITECT], provider="antigravity", model=model, effort="low")
+        with tempfile.NamedTemporaryFile() as executable:
+            location = LocalPathIdentity.capture(Path(executable.name), directory=False)
+            with (
+                mock.patch.object(writing_session, "find_story_antigravity", return_value=location),
+                mock.patch.object(writing_advisory_host, "find_story_antigravity", return_value=location),
+                mock.patch.object(antigravity, "run_antigravity_acp_advice", side_effect=advise),
+                mock.patch.object(antigravity, "run_antigravity_browser_login", side_effect=google_login) as login,
+            ):
+                session.update_advice_settings({**profiles, PLOT_ARCHITECT: plot}, languages)
+                try:
+                    held = start(held_question)
+                    self.assertFalse(poll(held, authentication="required")["accepted"])
+                    dispatch("editor-advice-sign-in", request_id=held)
+                    poll(held, authentication="code_required")
+                    dispatch("editor-advice-sign-in-code", request_id=held, code=code)
+                    self.assertTrue(approval_received.wait(5))
+                    session.update_advice_settings({**profiles, PLOT_ARCHITECT: replace(plot, effort="high")}, languages)
+                    finish_login.set()
+                    stale = poll(held, state="failed", authentication="authenticated")
+                    self.assertEqual((stale["outcome"]["status"], stale["outcome"]["advice"]), ("stale", None))
+                    self.assertEqual((attempts, writes), ([(held_question, model, "low")], []))
+                    self.assertEqual(document.read_bytes(), saved)
+
+                    uncertain = start(uncertain_question)
+                    failed = poll(uncertain, state="failed")
+                    self.assertFalse(failed["accepted"])
+                    self.assertIsNone(failed["outcome"]["advice"])
+                    self.assertIn("자동 재개하지 않았습니다", failed["outcome"]["message"])
+                    dispatch("editor-advice-sign-in", ok=False, request_id=uncertain)
+                    self.assertEqual(poll(uncertain, state="failed")["outcome"], failed["outcome"])
+                    self.assertEqual(attempts, [(held_question, model, "low"), (uncertain_question, model, "high")])
+                    self.assertEqual(writes, [uncertain_question])
+                    login.assert_awaited_once()
+                    self.assertEqual(document.read_bytes(), saved)
+                    entries = history(activity="ask", limit=2)["entries"]
+                    self.assertEqual({entry["display_title"] for entry in entries}, {held_question, uncertain_question})
+                    details = [dispatch("editor-history-read", record_id=entry["record_id"]) for entry in entries]
+                    self.assertNotIn(code, json.dumps((replies, details, attempts)))
+                finally:
+                    finish_login.set()
+                    session.update_advice_settings(profiles, languages)
 
     def _assert_graphical_provider_auth(self, request, exchange, frame):
         from time import monotonic, sleep
@@ -5671,7 +5903,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(review["review_target"], {
                 "path": path, "line_range": {"start": 1, "end": 2}, "expected_sha256": saved,
             })
+            review_warning = poll(review, "awaiting_decision")
+            self.assertFalse(review_warning["accepted"])
+            review_pending = review_warning["outcome"]["pending_id"]
+            self.assertNotEqual(review_pending, warning["outcome"]["pending_id"])
+            request("editor-advice-decide", request_id=review["request_id"], pending_id=review_pending, choice="ignore")
             reviewed = poll(review, "completed")
+            self.assertTrue(reviewed["accepted"])
             self.assertEqual(reviewed["outcome"]["advice"]["response_text"], "Fixture saved review.")
         return first["request_id"], named["request_id"]
 

@@ -59,6 +59,12 @@ def open_selected_commit(
         result = host.decide(CommandDecision(
             result.pending_id, DecisionChoice.IGNORE if proceed else DecisionChoice.CANCEL,
         ))
+    if result.status is CommandStatus.AWAITING_COMMIT_CONFIRMATION:
+        assert result.pending_id is not None
+        confirmed = view.confirm(
+            "최종 커밋 확인", _preview_text(preview), "커밋", "c", diff=preview.diff, show_shortcuts=True,
+        )
+        result = host.finish_confirmation(result.pending_id, approved=confirmed)
     if result.status is CommandStatus.COMPLETED:
         output.write_component(Notice(f"커밋 완료 {result.message}"))
     elif result.message:

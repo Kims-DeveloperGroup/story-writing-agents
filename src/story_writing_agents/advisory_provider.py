@@ -7,7 +7,9 @@ qualified by the supplied invocation. Callers retain source and result policy.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -34,8 +36,46 @@ class AdvisoryProviderSelectionUnavailable(AdvisoryProviderUnavailable):
         )
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class AdvisorySourceBinding:
+    """Content-free approved saved scope and version for a pre-submit resume."""
+
+    path: str
+    start_line: int | None
+    end_line: int | None
+    source_sha256: str
+
+    def __post_init__(self) -> None:
+        if type(self.path) is not str or not self.path:
+            raise ValueError("an advisory source path is required")
+        if (self.start_line is None) != (self.end_line is None) or (
+            self.start_line is not None and (
+                type(self.start_line) is not int or type(self.end_line) is not int
+                or self.start_line < 1 or self.end_line < self.start_line
+            )
+        ):
+            raise ValueError("an advisory source range must be exact")
+        if type(self.source_sha256) is not str or re.fullmatch(r"[a-f0-9]{64}", self.source_sha256) is None:
+            raise ValueError("an advisory source version must be a SHA-256")
+
+
 class AdvisoryProviderAuthenticationRequired(AdvisoryProviderUnavailable):
-    """The provider requires sign-in before the current prompt was submitted."""
+    """Authentication is needed; only an explicit pre-submit proof permits resume."""
+
+    def __init__(
+        self, message: str, *, before_submit: bool = False,
+        approved_sources: tuple[AdvisorySourceBinding, ...] | None = None,
+    ) -> None:
+        super().__init__(message)
+        if type(before_submit) is not bool or (
+            approved_sources is not None and (
+                type(approved_sources) is not tuple
+                or any(type(item) is not AdvisorySourceBinding for item in approved_sources)
+            )
+        ):
+            raise TypeError("invalid advisory authentication snapshot")
+        self.before_submit = before_submit
+        self.approved_sources = approved_sources
 
 
 class AdvisoryProviderSourceFailure(RuntimeError):
@@ -115,8 +155,10 @@ class AdvisoryProvider(Protocol):
         whole_review: bool = False,
         review_response_budget: bool = False,
         required_source_ids: tuple[str, ...] = (),
+        public_no_tools: bool = False,
+        require_citations: bool = True,
     ) -> AdvisoryProviderResult:
-        """Run one turn, with any mandatory source IDs selected by the feature host."""
+        """Run one turn with host-selected sources and explicit public-tool policy."""
         ...
 
     def open_thread(self, *, virtual_sources_only: bool = False) -> AdvisoryProviderThread: ...

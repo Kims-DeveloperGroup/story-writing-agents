@@ -178,6 +178,7 @@ class CommandStatus(StrEnum):
     COMPLETED = "completed"
     NEEDS_INPUT = "needs_input"
     AWAITING_DECISION = "awaiting_decision"
+    AWAITING_COMMIT_CONFIRMATION = "awaiting_commit_confirmation"
     CANCELLED = "cancelled"
     STALE = "stale"
     FAILED = "failed"
@@ -250,13 +251,16 @@ class CommandResult:
             type(warning) is not WritingWarning for warning in self.warnings
         ):
             raise ValueError("expected exact writing warnings")
-        awaiting = self.status is CommandStatus.AWAITING_DECISION
-        if awaiting != (self.pending_id is not None):
+        awaiting_warning = self.status is CommandStatus.AWAITING_DECISION
+        awaiting_confirmation = self.status is CommandStatus.AWAITING_COMMIT_CONFIRMATION
+        if (awaiting_warning or awaiting_confirmation) != (self.pending_id is not None):
             raise ValueError("only an awaiting command has a pending ID")
-        if awaiting and (self.request_id is None or not self.warnings):
-            raise ValueError("an awaiting command requires a request and warnings")
+        if (awaiting_warning or awaiting_confirmation) and self.request_id is None:
+            raise ValueError("an awaiting command requires a request")
+        if awaiting_warning and not self.warnings:
+            raise ValueError("an awaiting warning decision requires warnings")
         if self.advisory_text is not None:
-            if not awaiting or len(_text(self.advisory_text)) > 500:
+            if not awaiting_warning or len(_text(self.advisory_text)) > 500:
                 raise ValueError("Lead advisory text requires an awaiting command and 500 characters or fewer")
         if self.message is not None:
             _text(self.message)

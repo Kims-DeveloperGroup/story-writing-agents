@@ -1001,7 +1001,12 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     flows.revisionConflict(document.sha256, current?.sha256, () => {
       if (state.session !== session || composing || pending) return;
       if (current?.sha256) return compare(current);
-      return flows.perform("editor-open", { mode: document.mode, path: document.path }, result => compare(result.document));
+      const origin = active;
+      const data = { mode: document.mode, path: document.path };
+      return flows.perform("editor-open", data, result => compare(result.document), undefined, undefined, {
+        action: "editor-open", data,
+        isCurrent: () => state.session === session && active === origin && !composing
+      });
     });
 
     function compare(saved) {

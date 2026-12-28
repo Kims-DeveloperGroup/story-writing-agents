@@ -146,6 +146,7 @@ class NativeReadInvocation:
         max_output_utf8_bytes: int,
         expected_sha256: Mapping[str, str] | None = None,
         unique_ids: bool = False,
+        paged_reads: bool = False,
         observer: ExchangeObserver | None = None,
     ) -> NativeReadInvocation:
         """Use a trusted provider output limit, including the receipt header."""
@@ -154,7 +155,7 @@ class NativeReadInvocation:
         ):
             raise ValueError("invalid native read output limit")
         captured = capture_native_sources(repository, approved, expected_sha256=expected_sha256)
-        invocation = cls(captured, max_output_utf8_bytes, unique_ids=unique_ids)
+        invocation = cls(captured, max_output_utf8_bytes, unique_ids=unique_ids, paged_reads=paged_reads)
         invocation._observe_capture(observer)
         return invocation
 
@@ -188,23 +189,29 @@ class NativeReadInvocation:
 
     def __init__(
         self, captured: tuple[CapturedNativeSource, ...], max_output_utf8_bytes: int,
-        *, unique_ids: bool = False, virtual_only: bool = False,
+        *, unique_ids: bool = False, virtual_only: bool = False, paged_reads: bool = False,
     ) -> None:
         if type(unique_ids) is not bool:
             raise TypeError("native read ID scope must be Boolean")
         if type(virtual_only) is not bool or (virtual_only and not unique_ids):
             raise ValueError("virtual read scope must have turn-specific IDs")
+        if type(paged_reads) is not bool:
+            raise TypeError("native paged-read policy must be Boolean")
         if any(item.source.is_virtual != virtual_only for item in captured):
             raise ValueError("native read source policy does not match its captured sources")
         self._call_id = uuid4().hex
         self._virtual = virtual_only
-        self._read_ids = _VIRTUAL_READ_IDS if virtual_only else READ_IDS
+        self._read_ids = _VIRTUAL_READ_IDS if virtual_only or paged_reads else READ_IDS
         if unique_ids:
             suffix = f"_{self._call_id}"
             self._read_ids = tuple(f"{read_id}{suffix}" for read_id in self._read_ids)
             captured = tuple(
                 replace(item, source=replace(item.source, source_id=f"{item.source.source_id}{suffix}"))
                 for item in captured
+            )
+        elif paged_reads:
+            self._read_ids = READ_IDS + tuple(
+                f"{read_id}_{self._call_id}" for read_id in _VIRTUAL_READ_IDS[len(READ_IDS):]
             )
         self._sources = {item.source.source_id: item for item in captured}
         self._source_proofs = tuple(
@@ -293,6 +300,14 @@ class NativeReadInvocation:
             self._require_active()
             if not self._virtual:
                 raise ValueError("only a Plot invocation has virtual captures")
+            return tuple(self._sources.values())
+
+    def _approved_saved_captures(self) -> tuple[CapturedNativeSource, ...]:
+        """Give the local ACP adapter this call's already admitted saved excerpts."""
+        with self._lock:
+            self._require_active()
+            if self._virtual:
+                raise ValueError("saved advice cannot use virtual captures")
             return tuple(self._sources.values())
 
     def serve(self, request: NativeReadRequest) -> str:

@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from hashlib import sha256
 from threading import Lock
 from typing import Protocol, cast
 from uuid import uuid4
@@ -48,7 +47,7 @@ class WritingCommandHost(Protocol):
 
         Include mutation/open/review targets and prerequisites returned by
         command_readiness_paths. For Commit, prerequisites come from the projected
-        tree. Additional observed documents can retire prior warning acknowledgements.
+        tree. The inspection supplies the state for this command only.
         """
         ...
 
@@ -61,7 +60,6 @@ class WritingCommandHost(Protocol):
         ...
 
 
-_WarningGroup = tuple[tuple[str, ...], tuple[WritingWarning, ...]]
 _STALE = "The pending command is no longer current. Reissue the command to continue."
 _ADVISORY_STALE = "The advisory request is no longer current. Reissue the command to continue."
 _HOST_WARNING = "Some writing criteria need attention before this command."
@@ -72,27 +70,24 @@ class _AdvisoryDispatch:
     job: AdvisoryJob
     proof: tuple[object, ...]
     warnings: tuple[WritingWarning, ...]
-    acknowledge: tuple[_WarningGroup, ...] = ()
     claimed: bool = False
 
 
 class WritingWarningAcknowledgements:
-    """Own exact saved-revision warning acknowledgements shared by one attachment."""
+    """Share the command lock among owners of one editing attachment."""
 
     def __init__(self) -> None:
         self._lock = Lock()
-        self._warnings: dict[tuple[str, ...], set[WritingWarning]] = {}
 
     def clear(self) -> None:
-        with self._lock:
-            self._warnings.clear()
+        """Keep the existing attachment hook. Each command owns its own decision."""
 
 
 class WritingCommandSession:
     """Serialize command admission, Ignore/Cancel, and dispatch for one editor session.
 
-    The owner closes this service when its editing session ends. Decisions and
-    acknowledgements are in-memory only. Host callbacks must not reenter this service.
+    The owner closes this service when its editing session ends. The pending
+    decision belongs to the current command. Host callbacks must not reenter this service.
     """
 
     def __init__(
@@ -108,15 +103,11 @@ class WritingCommandSession:
         self._worktree_id = worktree_id
         self._host = host
         self._explain = explain
-        self._owns_acknowledgements = acknowledgements is None
-        self._warning_acknowledgements = acknowledgements or WritingWarningAcknowledgements()
-        # Admission and acknowledgement mutations are short synchronous sections.
         # Each owner's pending command and provider claim remain independent.
-        self._lock = self._warning_acknowledgements._lock
+        self._lock = (acknowledgements or WritingWarningAcknowledgements())._lock
         self._pending: PendingCommand | None = None
         self._advisory: _AdvisoryDispatch | None = None
         self._unresolved: CommandResult | None = None
-        self._acknowledged = self._warning_acknowledgements._warnings
         self._closed = False
 
     def submit_payload(self, name: str, values: Mapping[str, object]) -> CommandResult:
@@ -177,33 +168,25 @@ class WritingCommandSession:
                 )
             try:
                 inspected = self._host.inspect(command)
-                self._prune_observed_revisions(inspected)
                 blocked = _blocked(command, inspected)
                 if blocked is not None:
                     return blocked
-                groups = self._warning_groups(command, inspected)
+                warnings = _warnings(command, inspected)
             except Exception:
                 return CommandResult(CommandStatus.FAILED, command.request_id, message="Writing preflight failed.")
 
-            warnings = _warnings(groups)
-            novel = tuple(dict.fromkeys(
-                warning
-                for key, findings in groups
-                for warning in findings
-                if warning not in self._acknowledged.get(key, ())
-            ))
-            if novel:
+            if warnings:
                 pending_id = uuid4().hex
                 self._pending = PendingCommand(pending_id, command, inspected, warnings)
                 provider_free = isinstance(arguments, CommitDocuments)
                 if advisory and not provider_free:
                     return self._queue_advisory(
-                        AdvisoryJob(command, pending_id, novel), inspected, warnings
+                        AdvisoryJob(command, pending_id, warnings), inspected, warnings
                     )
                 return CommandResult(
                     CommandStatus.AWAITING_DECISION, command.request_id,
                     pending_id=pending_id, warnings=warnings,
-                    advisory_text=None if provider_free else self._advice(novel),
+                    advisory_text=None if provider_free else self._advice(warnings),
                     message=_HOST_WARNING,
                 )
             if advisory and isinstance(arguments, (AskSpecialist, ReviewDocument)):
@@ -249,28 +232,34 @@ class WritingCommandSession:
             self._pending = None
             if decision.choice is DecisionChoice.CANCEL:
                 return CommandResult(CommandStatus.CANCELLED, command.request_id)
-            try:
-                inspected = self._host.inspect(command)
-                self._prune_observed_revisions(inspected)
-                if (
-                    _inspection_proof(command.arguments, inspected)
-                    != _inspection_proof(command.arguments, pending.inspection)
-                    or _blocked(command, inspected) is not None
-                ):
-                    return CommandResult(CommandStatus.STALE, command.request_id, message=_STALE)
-                groups = self._warning_groups(command, inspected)
-            except Exception:
-                return CommandResult(CommandStatus.STALE, command.request_id, message=_STALE)
-
-            warnings = _warnings(groups)
-            if warnings != pending.warnings:
+            inspected = self._current_pending_inspection(pending)
+            if inspected is None:
                 return CommandResult(CommandStatus.STALE, command.request_id, message=_STALE)
             if advisory and isinstance(command.arguments, (AskSpecialist, ReviewDocument)):
-                return self._queue_advisory(AdvisoryJob(command), inspected, warnings, groups)
-            result = self._execute(command, inspected, warnings)
-            if result.status is CommandStatus.COMPLETED:
-                self._acknowledge(groups)
-            return result
+                return self._queue_advisory(AdvisoryJob(command), inspected, pending.warnings)
+            return self._execute(command, inspected, pending.warnings)
+
+    def pending_request_id(self, pending_id: str) -> str | None:
+        """Read the request identity if the decision is still current."""
+        with self._lock:
+            pending = self._pending
+            if (self._closed or pending is None or pending.pending_id != pending_id
+                    or self._current_pending_inspection(pending) is None):
+                return None
+            return pending.command.request_id
+
+    def _current_pending_inspection(self, pending: PendingCommand) -> CommandInspection | None:
+        command = pending.command
+        try:
+            inspected = self._host.inspect(command)
+            if (_inspection_proof(command.arguments, inspected)
+                    != _inspection_proof(command.arguments, pending.inspection)
+                    or _blocked(command, inspected) is not None
+                    or _warnings(command, inspected) != pending.warnings):
+                return None
+            return inspected
+        except Exception:
+            return None
 
     def claim_advisory(self, job: AdvisoryJob) -> AdvisoryClaim:
         """Claim the exact job once before the owner starts native work outside this lock."""
@@ -292,6 +281,13 @@ class WritingCommandSession:
         with self._lock:
             dispatch = self._advisory
             return dispatch is not None and dispatch.job is job and dispatch.claimed
+
+    def claimed_advisory_current(self, job: AdvisoryJob) -> bool:
+        """Revalidate the claimed request before dispatching after authentication."""
+        with self._lock:
+            dispatch = self._advisory
+            return (dispatch is not None and dispatch.job is job and dispatch.claimed
+                    and self._advisory_current(dispatch))
 
     def finish_advisory(
         self, job: AdvisoryJob, *, text: str | None = None, stale: bool = False
@@ -322,7 +318,6 @@ class WritingCommandSession:
                 return CommandResult(
                     CommandStatus.FAILED, request_id, message="Specialist advice was unavailable."
                 )
-            self._acknowledge(dispatch.acknowledge)
             return CommandResult(
                 CommandStatus.COMPLETED, request_id, warnings=dispatch.warnings, message=message
             )
@@ -343,8 +338,6 @@ class WritingCommandSession:
         with self._lock:
             self._pending = None
             self._advisory = None
-            if self._owns_acknowledgements:
-                self._acknowledged.clear()
             self._closed = True
 
     def _queue_advisory(
@@ -352,10 +345,9 @@ class WritingCommandSession:
         job: AdvisoryJob,
         inspected: CommandInspection,
         warnings: tuple[WritingWarning, ...],
-        acknowledge: tuple[_WarningGroup, ...] = (),
     ) -> AdvisoryJob:
         self._advisory = _AdvisoryDispatch(
-            job, _inspection_proof(job.command.arguments, inspected), warnings, acknowledge
+            job, _inspection_proof(job.command.arguments, inspected), warnings
         )
         return job
 
@@ -375,47 +367,6 @@ class WritingCommandSession:
         if dispatch.job.pending_id is not None:
             self._pending = None
 
-    def _acknowledge(self, groups: tuple[_WarningGroup, ...]) -> None:
-        for key, findings in groups:
-            if findings:
-                self._acknowledged.setdefault(key, set()).update(findings)
-
-    def _warning_groups(
-        self, command: WritingCommand, inspected: CommandInspection
-    ) -> tuple[_WarningGroup, ...]:
-        paths = command_readiness_paths(command.arguments, commit_paths=inspected.commit_paths)
-        is_commit = isinstance(command.arguments, CommitDocuments)
-        if is_commit:
-            key = ("commit_readiness", *sorted(inspected.commit_paths))
-            revisions = inspected.projected_documents
-        else:
-            key = ("saved_readiness",)
-            revisions = inspected.documents
-        findings = inspect_readiness(paths, {revision.path: revision for revision in revisions})
-        extra_key = ("host", command.name, *_command_paths(command.arguments, inspected))
-        if is_commit:
-            self._prune(key, findings)
-        self._prune(extra_key, inspected.warnings)
-        return (key, findings), (extra_key, inspected.warnings)
-
-    def _prune_observed_revisions(self, inspected: CommandInspection) -> None:
-        self._prune_saved_warnings({document.path: document.sha256 for document in inspected.documents})
-
-    def _prune_saved_warnings(self, observed: Mapping[str, str | None]) -> None:
-        key = ("saved_readiness",)
-        self._prune(key, (
-            warning
-            for warning in self._acknowledged.get(key, ())
-            if observed.get(warning.path, warning.source_sha256) == warning.source_sha256
-        ))
-
-    def _prune(self, key: tuple[str, ...], current: Iterable[WritingWarning]) -> None:
-        acknowledged = self._acknowledged.get(key)
-        if acknowledged is not None:
-            acknowledged.intersection_update(current)
-            if not acknowledged:
-                del self._acknowledged[key]
-
     def _execute(
         self,
         command: WritingCommand,
@@ -434,10 +385,6 @@ class WritingCommandSession:
                 CommandStatus.RECOVERY_REQUIRED,
                 message="The command outcome could not be verified.",
             )
-        if result.status is CommandStatus.COMPLETED and isinstance(command.arguments, SaveDocument):
-            arguments = command.arguments
-            saved = sha256(arguments.buffer.encode("utf-8")).hexdigest()
-            self._prune_saved_warnings({arguments.path: saved})
         outcome = CommandResult(
             result.status, command.request_id,
             warnings=warnings if result.status is CommandStatus.COMPLETED else (),
@@ -466,8 +413,11 @@ def _advisory_text(text: object, *, limit: int | None = None) -> str | None:
     return text
 
 
-def _warnings(groups: tuple[_WarningGroup, ...]) -> tuple[WritingWarning, ...]:
-    return tuple(dict.fromkeys(warning for _, warnings in groups for warning in warnings))
+def _warnings(command: WritingCommand, inspected: CommandInspection) -> tuple[WritingWarning, ...]:
+    paths = command_readiness_paths(command.arguments, commit_paths=inspected.commit_paths)
+    revisions = inspected.projected_documents if isinstance(command.arguments, CommitDocuments) else inspected.documents
+    findings = inspect_readiness(paths, {revision.path: revision for revision in revisions})
+    return tuple(dict.fromkeys((*findings, *inspected.warnings)))
 
 
 def _command_paths(arguments: WritingArguments, inspected: CommandInspection) -> tuple[str, ...]:

@@ -23,6 +23,8 @@ from .writing_archive import (
     search_archive,
 )
 from .writing_commands import CommandDecision, CommandStatus, DecisionChoice, SaveDocument
+from .writing_advisory_host import AdvisoryCommandOutcome
+from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
 from .writing_desktop_workspace import (
     DesktopLocation,
     desktop_path,
@@ -45,7 +47,14 @@ ARCHIVE_ACTION_FIELDS = {
     "archive-copy-confirm": {"token"},
     "archive-copy-decide": {"token", "choice"},
     "archive-copy-cancel": set(),
+    "archive-copy-poll": {"operation_id"},
+    "archive-copy-sign-in": {"operation_id"},
+    "archive-copy-sign-in-code": {"operation_id", "code"},
+    "archive-copy-interrupt": {"operation_id"},
 }
+ARCHIVE_BACKGROUND_ACTIONS = frozenset({
+    "archive-copy-poll", "archive-copy-sign-in", "archive-copy-sign-in-code", "archive-copy-interrupt",
+})
 
 
 def _text(value: object, limit: int = 4096) -> str:
@@ -107,12 +116,58 @@ class _PendingCopy:
     preview: _CopyPreview
     session: WritingSession
     runner: Runner
+    session_closed: bool = False
+    runner_closed: bool = False
+    cleanup_uncertain: bool = False
 
     def close(self) -> None:
+        failure: Exception | None = None
         try:
-            self.session.close()
-        finally:
-            self.runner.close()
+            if not self.session_closed:
+                self.session.close()
+                self.session_closed = True
+        except Exception as error:
+            failure = error
+        try:
+            if not self.runner_closed:
+                self.runner.close()
+                self.runner_closed = True
+        except Exception as error:
+            failure = failure or error
+        if failure is not None:
+            self.cleanup_uncertain = True
+            raise failure
+
+
+@dataclass(slots=True)
+class _RunningCopy:
+    preview: _CopyPreview
+    session: WritingSession
+    runner: Runner
+    requests: WritingCommandRequests
+    completed: tuple[str, dict[str, object]] | None = None
+    runner_closed: bool = False
+    session_closed: bool = False
+    cleanup_uncertain: bool = False
+
+    def close(self) -> None:
+        self.requests.close()
+        failure: Exception | None = None
+        try:
+            if not self.runner_closed:
+                self.runner.close()
+                self.runner_closed = True
+        except Exception as error:
+            failure = error
+        try:
+            if not self.session_closed:
+                self.session.close()
+                self.session_closed = True
+        except Exception as error:
+            failure = failure or error
+        if failure is not None:
+            self.cleanup_uncertain = True
+            raise failure
 
 
 class DesktopArchive:
@@ -123,10 +178,23 @@ class DesktopArchive:
         self._open_session = open_session
         self._preview: _CopyPreview | None = None
         self._pending: _PendingCopy | None = None
+        self._running: _RunningCopy | None = None
+        self._retired: list[_RunningCopy | _PendingCopy] = []
+        self._completed: tuple[str, dict[str, object]] | None = None
         self._source()
 
     def cancel(self) -> None:
         self._preview = None
+        self._completed = None
+        running = self._running
+        if running is not None:
+            running.close()
+            self._running = None
+        for retired in self._retired:
+            try:
+                retired.close()
+            except Exception:
+                pass  # Retain the uncertain resource for a later close attempt.
         pending, self._pending = self._pending, None
         if pending is not None:
             pending.close()
@@ -191,31 +259,123 @@ class DesktopArchive:
         held = False
         try:
             self._check(preview, session)
-            outcome = runner.run(session.submit(preview.command))
-            result = outcome.result
-            if result.status is CommandStatus.AWAITING_DECISION and result.pending_id is not None:
-                pending = _PendingCopy(uuid4().hex, result.pending_id, preview, session, runner)
-                self._pending = pending
+            antigravity, generation = session.file_command_route()
+            if antigravity:
+                requests = WritingCommandRequests(runner)
+                snapshot = requests.start(lambda: session.submit(
+                    preview.command, interactive_authentication=True, expected_advice_generation=generation,
+                ))
+                self._completed = None
+                self._running = _RunningCopy(preview, session, runner, requests)
                 held = True
-                return {
-                    "status": "warning", "token": pending.token, **preview.facts(),
-                    "warnings": [
-                        {"path": warning.path, "line": warning.line, "code": warning.code.value,
-                         "related_path": warning.related_path, "heading": warning.heading,
-                         "source_sha256": warning.source_sha256}
-                        for warning in result.warnings
-                    ],
-                    "advisory_text": result.advisory_text,
-                }
-            if result.status is not CommandStatus.COMPLETED:
-                raise ValueError(command_message(result.message, result.status.value) if result.message else "보관함 복사본을 저장할 수 없습니다.")
-            return {"status": "completed", **preview.facts()}
+                return self._copy_snapshot(snapshot)
+            outcome = runner.run(session.submit(preview.command, expected_advice_generation=generation))
+            projected = self._finish_copy(preview, session, runner, outcome)
+            held = self._pending is not None
+            return projected
         finally:
             if not held:
                 try:
                     session.close()
                 finally:
                     runner.close()
+
+    def _finish_copy(
+        self, preview: _CopyPreview, session: WritingSession, runner: Runner, outcome: AdvisoryCommandOutcome,
+    ) -> dict[str, object]:
+        result = outcome.result
+        if result.status is CommandStatus.AWAITING_DECISION and result.pending_id is not None:
+            pending = _PendingCopy(uuid4().hex, result.pending_id, preview, session, runner)
+            self._pending = pending
+            return {
+                "status": "warning", "token": pending.token, **preview.facts(),
+                "warnings": [
+                    {"path": warning.path, "line": warning.line, "code": warning.code.value,
+                     "related_path": warning.related_path, "heading": warning.heading,
+                     "source_sha256": warning.source_sha256}
+                    for warning in result.warnings
+                ],
+                "advisory_text": result.advisory_text,
+            }
+        if result.status is not CommandStatus.COMPLETED:
+            raise ValueError(command_message(result.message, result.status.value) if result.message else "보관함 복사본을 저장할 수 없습니다.")
+        return {"status": "completed", **preview.facts()}
+
+    def _copy_snapshot(self, snapshot: WritingCommandRequestSnapshot) -> dict[str, object]:
+        result: dict[str, object] = {
+            "status": "command_pending", "operation_id": snapshot.operation_id, "state": snapshot.state,
+        }
+        if snapshot.authentication is not None:
+            result["authentication"] = {
+                "provider": snapshot.authentication.provider, "status": snapshot.authentication.status,
+            }
+        if snapshot.state == "running":
+            return result
+        running = self._running
+        if running is None:
+            raise ValueError("이 복사 요청은 더 이상 유효하지 않습니다.")
+        running.requests.release(snapshot.operation_id)
+        held = False
+        try:
+            if snapshot.state == "cancelled":
+                result["result"] = {"status": "canceled"}
+            elif snapshot.outcome is not None:
+                result["result"] = self._finish_copy(running.preview, running.session, running.runner, snapshot.outcome)
+                held = self._pending is not None
+            else:
+                result["result"] = {"status": "failed", "message": snapshot.error or "복사 요청을 완료하지 못했습니다."}
+        except ValueError as error:
+            result["result"] = {"status": "failed", "message": str(error)}
+        if held:
+            self._running = None
+            self._completed = snapshot.operation_id, result
+            return result
+        running.completed = snapshot.operation_id, result
+        return self._close_and_publish(running)
+
+    def _close_and_publish(self, running: _RunningCopy) -> dict[str, object]:
+        assert running.completed is not None
+        operation_id, result = running.completed
+        if self._retire(running):
+            projected = result.get("result")
+            if isinstance(projected, dict):
+                projected["cleanup_warning"] = "요청 결과는 확인됐지만 연결 정리 상태는 확인되지 않았습니다."
+        self._running = None
+        self._completed = operation_id, result
+        return result
+
+    def _retire(self, owner: _RunningCopy | _PendingCopy) -> bool:
+        try:
+            owner.close()
+        except Exception:
+            if all(item is not owner for item in self._retired):
+                self._retired.append(owner)
+            return True
+        return owner.cleanup_uncertain
+
+    def _copy_request(self, action: str, data: dict[str, object]) -> dict[str, object]:
+        operation_id = _text(data["operation_id"], 64)
+        if action == "archive-copy-poll" and self._completed is not None and self._completed[0] == operation_id:
+            return self._completed[1]
+        running = self._running
+        if running is None:
+            raise ValueError("이 복사 요청은 더 이상 유효하지 않습니다.")
+        if running.completed is not None:
+            if running.completed[0] != operation_id or action not in {"archive-copy-poll", "archive-copy-interrupt"}:
+                raise ValueError("이 복사 요청은 더 이상 유효하지 않습니다.")
+            return self._close_and_publish(running)
+        match action:
+            case "archive-copy-poll":
+                snapshot = running.requests.poll(operation_id)
+            case "archive-copy-sign-in":
+                snapshot = running.requests.begin_authentication(operation_id)
+            case "archive-copy-sign-in-code":
+                snapshot = running.requests.provide_authentication_code(operation_id, _text(data["code"], 2048))
+            case "archive-copy-interrupt":
+                snapshot = running.requests.cancel(operation_id)
+            case _:
+                raise ValueError("알 수 없는 복사 요청입니다.")
+        return self._copy_snapshot(snapshot)
 
     def _decide(self, token: object, raw_choice: object) -> dict[str, object]:
         choice = DecisionChoice(_text(raw_choice, 16))
@@ -228,14 +388,20 @@ class DesktopArchive:
                 self._check(pending.preview, pending.session)
             outcome = pending.runner.run(pending.session.decide(CommandDecision(pending.pending_id, choice)))
             if outcome.result.status is CommandStatus.CANCELLED:
-                return {"status": "canceled"}
-            if outcome.result.status is not CommandStatus.COMPLETED:
+                result = {"status": "canceled"}
+            elif outcome.result.status is not CommandStatus.COMPLETED:
                 raise ValueError(command_message(outcome.result.message, outcome.result.status.value) if outcome.result.message else "보관함 복사본을 저장할 수 없습니다.")
-            return {"status": "completed", **pending.preview.facts()}
+            else:
+                result = {"status": "completed", **pending.preview.facts()}
         finally:
-            pending.close()
+            cleanup_uncertain = self._retire(pending)
+        if cleanup_uncertain:
+            result["cleanup_warning"] = "요청 결과는 확인됐지만 연결 정리 상태는 확인되지 않았습니다."
+        return result
 
     def dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
+        if action in ARCHIVE_BACKGROUND_ACTIONS:
+            return self._copy_request(action, data)
         if action == "archive-copy-cancel":
             self.cancel()
             return {"status": "canceled"}

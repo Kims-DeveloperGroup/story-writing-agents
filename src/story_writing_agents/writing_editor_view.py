@@ -32,6 +32,9 @@ from .writing_editor_advice_panel import (
     ready_advice, request_fingerprint, waiting_advice,
 )
 from .writing_advice_requests import AdviceRequestSnapshot
+from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
+from .writing_command_terminal import run_file_command, run_file_command_on_host
+from .writing_advisory_host import AdvisoryCommandOutcome
 from .writing_editor_advice_view import InlineAdvice
 from .writing_response_metadata import ResponseMetadata
 from .writing_editor_canvas import EditorCanvas, clean, clip_excerpt
@@ -101,6 +104,8 @@ class EditorAction(StrEnum):
     REQUEST_RESPONSE = "request response"
     REQUEST_INTERRUPT = "request interrupt"
     REQUEST_DECISION = "request decision"
+    REQUEST_SIGN_IN = "request sign in"
+    REQUEST_CODE = "request code"
     REQUEST_EARLIER = "request earlier"
     REQUEST_LATER = "request later"
     ADVICE_POSITION = "advice position"
@@ -169,6 +174,7 @@ _ADVICE_ACTIONS = frozenset({
     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW, EditorAction.REFERENCES,
     EditorAction.ADVICE_TOOLS, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.CONVERSATIONS,
     EditorAction.REQUEST_OPEN, EditorAction.REQUEST_RESPONSE, EditorAction.REQUEST_INTERRUPT, EditorAction.REQUEST_DECISION,
+    EditorAction.REQUEST_SIGN_IN, EditorAction.REQUEST_CODE,
 })
 _SUSPENDED_EDITS = frozenset({
     "left", "right", "up", "down", "home", "end", "page_up", "page_down", "backspace", "delete",
@@ -205,6 +211,8 @@ _LABELS = {
     EditorAction.REQUEST_RESPONSE: "응답 읽기",
     EditorAction.REQUEST_INTERRUPT: "중단",
     EditorAction.REQUEST_DECISION: "경고 검토",
+    EditorAction.REQUEST_SIGN_IN: "로그인",
+    EditorAction.REQUEST_CODE: "코드 입력",
     EditorAction.REQUEST_EARLIER: "이전 요청",
     EditorAction.REQUEST_LATER: "다음 요청",
     EditorAction.ADVICE_POSITION: "에이전트 위치",
@@ -871,6 +879,13 @@ class _EditorChrome:
         self._reset_pointer()
         self._advice_hits.clear()
         return run_writing_wait_on_host(self._host, self._theme, title, detail, operation, retained=self._retained)
+
+    def file_command(
+        self, requests: WritingCommandRequests, snapshot: WritingCommandRequestSnapshot,
+    ) -> AdvisoryCommandOutcome:
+        self._reset_pointer()
+        self._advice_hits.clear()
+        return run_file_command_on_host(self._host, self._theme, requests, snapshot)
 
     def read_event(self) -> str | None:
         event = self._host.read_event()
@@ -1895,6 +1910,14 @@ class WritingEditorView:
         return run_writing_wait(
             self._terminal_session, self._theme, title, detail, operation, retained=self._retained,
         )
+
+    def file_command(
+        self, requests: WritingCommandRequests, snapshot: WritingCommandRequestSnapshot,
+    ) -> AdvisoryCommandOutcome:
+        """Present one file request on the current borrow, including initial open."""
+        if self._inline_chrome is not None:
+            return self._inline_chrome.file_command(requests, snapshot)
+        return run_file_command(self._terminal_session, self._theme, requests, snapshot)
 
     def new_conversation(
         self, specialists: tuple[tuple[str, str], ...], selected: str | None,
