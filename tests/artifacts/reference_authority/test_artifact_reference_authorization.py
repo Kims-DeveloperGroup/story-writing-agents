@@ -2506,7 +2506,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertEqual(submissions, [] if fault == "configuration" else [True], fault)
 
         for fault in (None, "configuration", "profile_drift", "foreign_session", "uncorrelated_prompt",
-                      "response_before_reading", "timeout", "observe-options", "observe-omission", "observe-timeout"):
+                      "response_before_reading", "timeout",
+                      "observe-options", "observe-omission", "observe-timeout"):
             with TemporaryDirectory() as folder:
                 await exercise(Path(folder), fault)
 
