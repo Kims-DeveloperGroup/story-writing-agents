@@ -531,6 +531,7 @@ class DesktopOutline:
                     "changed": list(changed), "current": list(current), "current_todo_id": view.current_todo_id,
                     "results": [
                         {"id": item.id, "message": item.message, "current": list(item.current),
+                         "response_metadata": response_metadata_payload(item.response_metadata),
                          "current_todo_id": item.current_todo_id,
                          "items": [{"scope": row.scope, "coverage": row.coverage, "summary": row.summary,
                                     "source_current": review_sources.get((item.id, row.scope))}

@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 from typing import Literal, Protocol
 
-from ..writing_response_metadata import ResponseMetadata
+from ..writing_response_metadata import ResponseMetadata, decode_response_metadata
 from ..writing_artifacts import (
     MAX_REFERENCE_COUNT, MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference, ArtifactReferenceSelection,
 )
@@ -398,6 +398,11 @@ def _review_coverage(value: object) -> str:
 
 
 def _item_review_result(value: object) -> OutlineItemReviewResult:
+    if isinstance(value, dict) and "response_metadata" in value:
+        value = dict(value)
+        metadata = decode_response_metadata(value.pop("response_metadata"))
+    else:
+        metadata = None
     entry = _object(value, "id", "message", "items", "current", "current_todo_id", "relationship", "basis", "rule_version")
     items = []
     for value in _list(entry["items"]):
@@ -420,7 +425,7 @@ def _item_review_result(value: object) -> OutlineItemReviewResult:
         raise ValueError("Saved relationship does not match its review scope.")
     todo_id = None if entry["current_todo_id"] is None else _todo_id(entry["current_todo_id"])
     return OutlineItemReviewResult(_id(entry["id"]), _text(entry["message"]), tuple(items),
-                                   current, todo_id, relationship, basis, rule_version)
+                                   current, todo_id, relationship, basis, rule_version, metadata)
 
 
 def _review(value: object) -> OutlineReviewState | None:
