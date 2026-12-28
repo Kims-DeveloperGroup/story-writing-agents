@@ -557,6 +557,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     );
     status.textContent = message;
     status.hidden = !message;
+    status.toggleAttribute("data-selection-unavailable", hasWorkspace && unavailable && !warnings);
   }
 
   async function refresh(read, recheck = false) {
