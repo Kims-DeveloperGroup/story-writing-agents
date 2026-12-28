@@ -188,8 +188,9 @@ class WritingAdviceCatalog:
 
     def antigravity_snapshot(
         self, root: Path, model: str | None = None, *, retry_failed: bool = False, refresh: bool = False,
+        wait: bool = False,
     ) -> ProviderCatalogDiscovery | None:
-        """Start or inspect one lazy AGY model-scoped observation, off the UI thread."""
+        """Observe one AGY model on the catalog worker, optionally waiting for a settings edit."""
         try:
             key = (root.resolve(strict=True), model)
             if model is not None and (type(model) is not str or len(model.encode("utf-8")) > 256):
@@ -230,7 +231,17 @@ class WritingAdviceCatalog:
                 except RuntimeError:
                     return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.FAILED)
                 self._agy_results[key] = future
+        if not wait:
             return None
+        try:
+            result = future.result(timeout=_AGY_DISCOVERY_TIMEOUT_SECONDS + 2 * _DIGEST_BUDGET_SECONDS)
+        except TimeoutError:
+            return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.TIMED_OUT)
+        except CancelledError:
+            return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE)
+        if result.ready and current_antigravity_scope(result, find_story_antigravity(key[0])) is None:
+            return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE)
+        return result
 
     def _discover_antigravity(self, root: Path, model: str | None) -> ProviderCatalogDiscovery:
         import asyncio
@@ -274,6 +285,7 @@ class WritingAdviceCatalog:
                 "antigravity", ProviderCatalogState.READY, observation.catalog,
                 (executable.path, executable.device, executable.inode), digest,
                 observation.authorization_generation, stamp, observation.effort_model,
+                effort_options_complete=observation.effort_options_complete,
             )
         except asyncio.CancelledError:
             return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE)

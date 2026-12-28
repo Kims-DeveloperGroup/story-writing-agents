@@ -575,7 +575,10 @@ class _WritingMenu:
         if action not in (None, "back"):
             value = None if action == "default" else action.removeprefix("value:")
             self._replace_advice_settings(
-                self.settings.update_agent(self.root, agent, field, value, discovery), persist=True,
+                self.settings.update_agent(
+                    self.root, agent, field, value, discovery,
+                    observe_model=partial(self.catalog.antigravity_snapshot, self.root, refresh=True, wait=True),
+                ), persist=True,
             )
 
     def _show_live_settings(

@@ -155,6 +155,7 @@ class ProviderCatalogDiscovery:
     authorization_generation: str | None = None
     executable_stamp: tuple[int, int, int, int] | None = None
     effort_model: str | None = None
+    effort_options_complete: bool = False
 
     def __post_init__(self) -> None:
         _require_provider(self.provider)
@@ -197,6 +198,10 @@ class ProviderCatalogDiscovery:
             or self.catalog.model_for(self.effort_model) is None
         ):
             raise ValueError("effort observation requires its exact AGY model")
+        if type(self.effort_options_complete) is not bool or (
+            self.effort_options_complete and self.effort_model is None
+        ):
+            raise ValueError("complete effort options require an exact AGY model observation")
         if self.authorization_generation is not None and (
             self.executable_stamp is None or self.catalog is None
             or any(model.efforts and model.identity != self.effort_model for model in self.catalog.models)
