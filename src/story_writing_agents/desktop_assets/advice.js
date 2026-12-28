@@ -437,9 +437,13 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const old = prior?.request || retry;
 
       const range = retry ? retry.target_range : old?.target_range;
+      const rangeOutsideSaved = Boolean(range && range.end > saved.lines);
       let selectedRange = range && range.end <= saved.lines ? range : null;
+      let scopeConfirmed = !rangeOutsideSaved;
       const controls = savedReferenceRangeFields(saved, selectedRange, node, field);
+      if (rangeOutsideSaved) controls.start.value = controls.end.value = "";
       function send(span) {
+        if (!scopeConfirmed) return;
         const data = { agent_id: target?.agent_id || selected.id, path, expected_sha256: saved.sha256,
           sources: [...references], line_range: span };
         if (target) Object.assign(data, { conversation_id: target.id, prior_review_id: prior?.request_id ?? null,
@@ -450,8 +454,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       }
       function scope(backTo = display) {
         page({ view: "review-scope", title: "검토 범위", back: backTo, items: [
-          option("저장 문서 전체", () => { selectedRange = null; display(); }, undefined, !selectedRange),
-          option("저장본 줄 범위", linePage, undefined, Boolean(selectedRange))
+          option("저장 문서 전체", () => { selectedRange = null; scopeConfirmed = true; display(); },
+            undefined, scopeConfirmed && !selectedRange),
+          option("저장본 줄 범위", linePage, undefined, scopeConfirmed && Boolean(selectedRange))
         ] });
         if (!saved.lines) fields.lastElementChild.disabled = true;
       }
@@ -465,6 +470,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
             const result = controls.read();
             if (result.error) return;
             selectedRange = result;
+            scopeConfirmed = true;
             return target ? display() : send(result);
           }] });
         function validate() {
@@ -481,14 +487,18 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         if (!target && selectedRange) return linePage();
         const items = [detail("문서", nameOf(path))];
         if (old) items.push(detail("이전", shortRevision(old.expected_sha256) + " · " + rangeLabel(old.target_range)));
+        if (rangeOutsideSaved && retry && retry !== old) {
+          items.push(detail("이전 요청", shortRevision(retry.expected_sha256) + " · " + rangeLabel(range)));
+        }
         items.push(detail(target ? "현재" : "저장 버전",
-          shortRevision(saved.sha256) + (target ? " · " + rangeLabel(selectedRange) : "")));
-        items.push(option(target ? "범위 변경" : "저장 문서 전체", scope, "F8"));
+          shortRevision(saved.sha256) + (target ? " · " + (scopeConfirmed ? rangeLabel(selectedRange) : "범위 선택 필요") : "")));
+        if (!scopeConfirmed) items.push(note("이전 줄 범위가 현재 저장본을 벗어났습니다. 범위를 다시 선택하세요."));
+        items.push(option(target ? (scopeConfirmed ? "범위 변경" : "범위 다시 선택") : "저장 문서 전체", scope, "F8"));
         if (target) items.push(option("참고 자료 선택", () => pickReferences(display), "F6"), note(refCount()));
         else items.push(note("저장하지 않은 편집 내용은 원고에 남습니다."));
         const approve = page({ view: "review", title: prior ? "수정된 문단 검토" : target ? "저장 버전 검토" : "저장본 검토",
-          items, back, primary: ["검토 요청", () => send(selectedRange), Boolean(activeRequest(key))] });
-        updateSubmit = () => { approve.disabled = Boolean(activeRequest(key)); };
+          items, back, primary: ["검토 요청", () => send(selectedRange), !scopeConfirmed || Boolean(activeRequest(key))] });
+        updateSubmit = () => { approve.disabled = !scopeConfirmed || Boolean(activeRequest(key)); };
       }
       display();
     }

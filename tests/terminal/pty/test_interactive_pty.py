@@ -4443,6 +4443,79 @@ raise SystemExit(main())
         self.assertFalse((self.temporary_root / "story-writing-agents" / "recent-workspaces.json").exists())
         self.assertFalse(self.provider_log.exists())
 
+    def _assert_conversation_review_reselection(self) -> None:
+        from unittest.mock import Mock, patch
+
+        from story_writing_agents.agents import PLOT_ARCHITECT
+        from story_writing_agents.interactive_terminal import InteractiveTerminal, MenuTheme
+        from story_writing_agents.writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn
+        from story_writing_agents.writing_artifacts import ArtifactLineRange, ArtifactReference
+        from story_writing_agents.writing_commands import AuthoringTarget, DocumentRevision, OpenDocument, ReviewDocument
+        from story_writing_agents.writing_editor import WritingEditor, WritingEditorRequests
+        from story_writing_agents.writing_editor_advice_view import AdviceBounds, AdviceHost, InlineAdvice
+        from story_writing_agents.writing_editor_view import WritingEditorView
+
+        path = "manuscript/part-01/pilot.md"
+        previous = DocumentRevision(path, "Earlier line\r\n" * 8)
+        current = DocumentRevision(path, "First\r\nSecond\rThird\nFourth")
+        conversation = AdvisoryConversation("fixture-conversation", PLOT_ARCHITECT, "Pilot review")
+        requests = Mock(spec=WritingEditorRequests)
+        host = Mock(available_references=Mock(return_value=()), load_document=Mock(return_value=current))
+        editor = WritingEditor(requests, host, OpenDocument(AuthoringTarget.GLOBAL_OUTLINE), conversations=host)
+        view = WritingEditorView(InteractiveTerminal(lambda _: "", lambda _: None), MenuTheme.DARK, can_commit=False)
+        surface = Mock(spec=AdviceHost)
+        surface.advice_bounds.return_value = AdviceBounds(0, 0, 54, 24)
+        panels = []
+
+        def present(panel, bounds):
+            panels.append("\n".join("".join(text for _, text, _ in panel.segments(row))
+                                    for row in range(bounds.height)))
+            return True
+
+        surface.present_advice.side_effect = present
+        view._inline = InlineAdvice(surface, Mock(), lambda: "")
+        f9 = "key\tf9"
+        choose_range = (f9, "key\tdown", "key\tenter")
+        scenarios = (
+            ((5, 8), (*choose_range, "key\tescape"), None, False),
+            ((5, 8), (*choose_range, "text\t2", "key\tenter", "text\t4", "key\tenter", f9),
+             ArtifactLineRange(2, 4), True),
+            ((5, 8), (f9, "key\tenter", f9), None, True),
+            ((2, 3), ("key\tenter", f9), ArtifactLineRange(2, 3), True),
+        )
+        with patch.object(editor, "_open_conversation_requests") as timeline:
+            for old_bounds, keys, expected_range, submit in scenarios:
+                prior = AdvisoryHistoryTurn("a" * 32, {
+                    "purpose": "specialist_review", "target_path": path,
+                    "target_range": list(old_bounds), "expected_sha256": previous.sha256,
+                }, {})
+                panels.clear()
+                timeline.reset_mock()
+                requests.reset_mock()
+                surface.read_advice_event.side_effect = keys
+                editor._run_conversation_action(view, host, conversation, (prior,), None, prior, "review")
+                frames = "\n".join(panels)
+                if old_bounds == (5, 8):
+                    self.assertIn("검토 범위 다시 선택", frames)
+                    self.assertIn(f"이전 {previous.sha256[:7]} · 줄 5–8", frames)
+                    self.assertIn(f"현재 {current.sha256[:7]} · 저장된 줄 4", frames)
+                if not submit:
+                    requests.start_advice_request.assert_not_called()
+                    timeline.assert_not_called()
+                    self.assertIn("시작 줄 (1–4)", frames)
+                    self.assertNotIn("저장본 비교 검토", frames)
+                    continue
+                requests.start_advice_request.assert_called_once_with(
+                    ReviewDocument(PLOT_ARCHITECT, ArtifactReference(path, expected_range), current.sha256),
+                    document_path=path, conversation_id=conversation.conversation_id,
+                    prior_review_id=prior.request_id, retry_of_request_id=None,
+                )
+                self.assertIn("저장본 비교 검토", panels[-1])
+                self.assertIn(f"이전 {previous.sha256[:7]} · {old_bounds[0]}–{old_bounds[1]}", panels[-1])
+                scope = f"{expected_range.start}–{expected_range.end}" if expected_range else "전체 파일"
+                self.assertIn(f"현재 {current.sha256[:7]} · {scope}", panels[-1])
+                timeline.assert_called_once()
+
     def test_conversation_management_routes_controls_and_main_interrupt(
         self,
     ) -> None:
@@ -4498,6 +4571,7 @@ print("PROGRESS_FINAL", flush=True)
             self._exercise_external_library_pty(edit_query=False, termination_signal=signum)
             self._exercise_external_library_pty(edit_query=False, termination_signal=signum, termination_during_view=True)
         self._exercise_markdown_editor_pty()
+        self._assert_conversation_review_reselection()
         for provider in ("codex", "antigravity"):
             self._assert_auth_code_returns_to_story(provider)
 

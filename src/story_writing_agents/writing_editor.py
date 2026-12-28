@@ -1327,29 +1327,74 @@ class WritingEditor:
         self, view: WritingEditorView, host: WritingEditorConversations, conversation: AdvisoryConversation,
         prior: AdvisoryHistoryTurn | None, *, retry: dict[str, object] | None = None,
     ) -> ReviewDocument | None:
-        saved = _review_target(retry if retry is not None else (prior.request if prior else {}))
+        original = retry if retry is not None else (prior.request if prior else {})
+        saved = _review_target(original)
         path = saved.path if saved else self._state.document.path
         if not path:
             raise ValueError("먼저 집필 문서를 열어 주세요.")
         revision = host.load_document(path)
         if revision.sha256 is None:
             raise ValueError("검토하기 전에 문서를 저장해 주세요.")
-        if saved is not None:
-            choice = view.choose("검토 범위", (
-                ("same", _review_range(saved.line_range)), ("change", "검토 범위 선택"),
-            ), selected="same")
-            if choice is None:
+        text = revision.text or ""
+        line_count = 0
+        if saved is not None and saved.line_range is not None:
+            line_count = (
+                text.count("\n") + text.count("\r") - text.count("\r\n")
+                + int(bool(text) and text[-1] not in "\r\n")
+            )
+        if saved is not None and saved.line_range is not None and saved.line_range.end > line_count:
+            detail = (
+                f"이전 {_short_revision(original.get('expected_sha256'))} · {_review_range(saved.line_range)}\n"
+                f"현재 {_short_revision(revision.sha256)} · 저장된 줄 {line_count}\n"
+                "이전 줄 범위가 현재 저장본을 벗어났습니다. 범위를 다시 선택하세요."
+            )
+            if not view.page("검토 범위 다시 선택", detail, confirm="범위 다시 선택"):
                 return None
+            while True:
+                choice = view.choose("검토 범위 다시 선택", (
+                    ("whole", "현재 저장본 전체"), ("range", "현재 줄 범위"),
+                ))
+                if choice == "whole":
+                    approved = None
+                    break
+                if choice != "range":
+                    return None
+                if not line_count:
+                    view.page("줄 범위 선택", "현재 저장본에 선택할 줄이 없습니다. 전체를 선택하거나 취소하세요.")
+                    continue
+                while True:
+                    start = view.prompt(f"시작 줄 (1–{line_count})", field="시작 줄")
+                    if start is None:
+                        return None
+                    end = view.prompt(f"끝 줄 (1–{line_count})", field="끝 줄")
+                    if end is None:
+                        return None
+                    try:
+                        selected = ArtifactLineRange(int(start), int(end))
+                        select_reference_bytes(text.encode("utf-8"), selected)
+                    except (ValueError, ReferenceAuthorizationError):
+                        view.page("줄 범위 선택", "현재 저장본에서 유효한 줄 범위와 크기를 선택하세요.")
+                        continue
+                    approved = selected
+                    break
+                break
         else:
-            choice = "change"
-        if choice == "same" and saved is not None:
-            approved = saved.line_range
-        else:
-            scope = self._select_review_scope(view, path, revision.sha256, revision.text or "")
-            if scope is None:
-                return None
-            start, end = scope
-            approved = ArtifactLineRange(start, end) if start is not None and end is not None else None
+            if saved is not None:
+                choice = view.choose("검토 범위", (
+                    ("same", _review_range(saved.line_range)), ("change", "검토 범위 선택"),
+                ), selected="same")
+                if choice is None:
+                    return None
+            else:
+                choice = "change"
+            if choice == "same" and saved is not None:
+                approved = saved.line_range
+            else:
+                scope = self._select_review_scope(view, path, revision.sha256, text)
+                if scope is None:
+                    return None
+                start, end = scope
+                approved = ArtifactLineRange(start, end) if start is not None and end is not None else None
 
         def summary(label: str, sha: object, bounds: ArtifactLineRange | None) -> str:
             scope = f"{bounds.start}–{bounds.end}" if bounds else "전체 파일"
