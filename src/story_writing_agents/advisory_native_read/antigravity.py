@@ -1,0 +1,76 @@
+"""Antigravity ACP implementation of the saved-review provider port."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Never
+
+from ..advisory_provider import AdvisoryObserver, AdvisoryProviderSourceFailure, AdvisoryProviderUnavailable
+from ..errors import AdvisoryResponseTimeout
+from ..writing_artifacts.references import ArtifactReference
+from ._antigravity_acp import AntigravityAcpAdviceResult, AntigravityAcpError, run_antigravity_acp_advice
+from ._invocation import NativeReadInvocation
+
+
+class AntigravityAcpAdvisoryProvider:
+    """Run an admitted first saved line-range review through an isolated ACP turn."""
+
+    provider_id = "antigravity"
+    display_name = "Antigravity"
+
+    async def run_once(
+        self,
+        invocation: NativeReadInvocation,
+        *,
+        executable: Path,
+        user_request: str,
+        instructions: str,
+        output_schema: Mapping[str, object],
+        model: str | None,
+        timeout_seconds: float,
+        on_submit: Callable[[], None] | None = None,
+        effort: str | None = None,
+        observer: AdvisoryObserver | None = None,
+        whole_review: bool = False,
+        required_source_ids: tuple[str, ...] = (),
+    ) -> AntigravityAcpAdviceResult:
+        if invocation.is_virtual or whole_review:
+            raise AdvisoryProviderUnavailable("Antigravity can review a selected saved line range in its first turn.")
+        approved = {
+            proof.source.source_id: proof.source.reference
+            for proof in invocation.source_proofs
+            if isinstance(proof.source.reference, ArtifactReference)
+        }
+        if not required_source_ids or any(
+            type(source_id) is not str or source_id not in approved for source_id in required_source_ids
+        ):
+            raise AdvisoryProviderSourceFailure("Antigravity could not confirm the required source reads.")
+
+        try:
+            return await run_antigravity_acp_advice(
+                invocation, executable=executable, model=model, effort=effort,
+                timeout_seconds=timeout_seconds, instructions=instructions, user_request=user_request,
+                output_schema=output_schema,
+                required_sources=tuple(approved[source_id] for source_id in required_source_ids),
+                observer=observer, on_submit=on_submit,
+            )
+        except AntigravityAcpError as error:
+            if error.code == "authentication":
+                raise AdvisoryProviderUnavailable("Antigravity must be signed in locally before reviewing.") from None
+            if error.code == "configuration":
+                raise AdvisoryProviderUnavailable(
+                    "Antigravity could not confirm the selected model and reasoning level.",
+                ) from None
+            if error.code in ("read_scope", "read_denied", "read_output"):
+                raise AdvisoryProviderSourceFailure(
+                    "Antigravity could not confirm the required source reads.", denied=error.code == "read_denied",
+                ) from None
+            raise
+        except AdvisoryResponseTimeout:
+            raise
+        except OSError:
+            raise AdvisoryProviderUnavailable("Antigravity could not establish its local review boundary.") from None
+
+    def open_thread(self, *, virtual_sources_only: bool = False) -> Never:
+        raise AdvisoryProviderUnavailable("Antigravity can review a selected saved line range in its first turn.")

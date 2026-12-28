@@ -10,15 +10,14 @@ from enum import StrEnum
 from pathlib import Path
 
 from .advisory_native_read import (
-    AntigravityAcpError,
     NativeReadInvocation,
     NativeReadReceipt,
     NativeReadRevisionMismatch,
     NativeReadSourceProof,
     NativeReadSourceReader,
-    run_antigravity_acp_advice,
-    run_codex_native_advice,
 )
+from .advisory_provider import AdvisoryProvider, AdvisoryProviderSourceFailure, AdvisoryProviderUnavailable
+from .advisory_provider_selection import resolve_advisory_provider
 from .agents import (
     AGENT_SPECS,
     CHARACTER_CUSTODIAN,
@@ -185,10 +184,14 @@ class WritingAdviceService:
             type(warning) is not WritingWarning for warning in warnings
         ):
             raise ValueError("advice requires exact writing warnings")
+        binding, provider = self._binding(LEAD_ORCHESTRATOR)
+        if binding.provider == "antigravity":
+            raise AdviceUnavailable(
+                "Antigravity can review a selected saved line range in its first turn.",
+                provider=binding.provider,
+            )
         return await self._run(
-            LEAD_ORCHESTRATOR,
-            self._binding(LEAD_ORCHESTRATOR),
-            AdvicePurpose.WORKFLOW_ADVICE,
+            LEAD_ORCHESTRATOR, binding, provider, AdvicePurpose.WORKFLOW_ADVICE,
             {"warnings": [_warning_metadata(warning) for warning in warnings]},
             _LEAD_INSTRUCTIONS, observer=observer,
         )
@@ -215,7 +218,7 @@ class WritingAdviceService:
             raise TypeError("advice requires an explicit specialist request")
 
         agent_id = arguments.agent_id
-        binding = self._binding(agent_id)
+        binding, provider = self._binding(agent_id)
         if binding.provider == "antigravity" and (
             type(arguments) is not ReviewDocument
             or arguments.target.line_range is None
@@ -225,37 +228,41 @@ class WritingAdviceService:
                 "Antigravity can review a selected saved line range in its first turn.",
                 provider=binding.provider,
             )
-        required, approved = _select_sources(arguments)
+        required, approved, required_ordinals = _select_sources(arguments)
         request["required_sources"] = [_reference_metadata(reference) for reference in required]
         role = AGENT_SPECS[agent_id].display_name
         return await self._run(
-            agent_id, binding, purpose, request,
+            agent_id, binding, provider, purpose, request,
             f"You advise as the {role}. {_SPECIALIST_SCOPE[agent_id]} {_SPECIALIST_INSTRUCTIONS}",
-            approved=approved, required=required, expected_sha256=expected, turn=turn, observer=observer,
+            approved=approved, required=required, required_ordinals=required_ordinals,
+            expected_sha256=expected, turn=turn, observer=observer,
         )
 
-    def _binding(self, agent_id: str) -> AdviceProviderBinding:
+    def _binding(self, agent_id: str) -> tuple[AdviceProviderBinding, AdvisoryProvider]:
         binding = self._bindings.get(agent_id)
         if type(binding) is not AdviceProviderBinding:
             raise AdviceUnavailable("No writing advice provider is configured.")
-        if binding.provider not in ("codex", "antigravity"):
+        provider = resolve_advisory_provider(binding.provider)
+        if provider is None or provider.provider_id != binding.provider:
             raise AdviceUnavailable("Native writing advice is unavailable for the configured provider.", provider=binding.provider)
         if binding.executable is None:
             if binding.provider == "antigravity":
                 raise AdviceUnavailable("The installed Antigravity CLI was not found.", provider=binding.provider)
-            raise AdviceUnavailable("The configured Codex executable is unavailable.")
-        return binding
+            raise AdviceUnavailable(f"The configured {provider.display_name} executable is unavailable.")
+        return binding, provider
 
     async def _run(
         self,
         agent_id: str,
         binding: AdviceProviderBinding,
+        provider: AdvisoryProvider,
         purpose: AdvicePurpose,
         request: dict[str, object],
         instructions: str,
         *,
         approved: tuple[ArtifactReference, ...] = (),
         required: tuple[ArtifactReference, ...] = (),
+        required_ordinals: tuple[int, ...] = (),
         expected_sha256: Mapping[str, str] | None = None,
         turn: WritingAdvisoryTurn | None = None,
         observer: Callable[[str, dict[str, object]], None] | None = None,
@@ -268,7 +275,6 @@ class WritingAdviceService:
                 provider=binding.provider,
             )
         expected_evidence = "acp_same_turn" if acp else "model_delivery"
-        provider = "Antigravity" if acp else "Codex"
         try:
             invocation = NativeReadInvocation.capture(
                 self._repository, approved,
@@ -288,21 +294,16 @@ class WritingAdviceService:
         source_scope = None
         request = {"purpose": purpose.value, **request}
         try:
-            if acp:
-                result = await run_antigravity_acp_advice(
-                    invocation, executable=binding.executable, model=binding.model, effort=binding.effort,
-                    timeout_seconds=binding.timeout_seconds, instructions=instructions,
-                    user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
-                    output_schema=schema, required_sources=required,
-                    **({"on_submit": turn.on_submit} if turn is not None else {}),
-                    **({"observer": observer} if observer is not None else {}),
-                )
-            elif turn is None:
-                result = await run_codex_native_advice(
+            if turn is None or acp:
+                result = await provider.run_once(
                     invocation, executable=binding.executable, model=binding.model,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     user_request=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
                     output_schema=schema, effort=binding.effort,
+                    required_source_ids=tuple(
+                        invocation.source_proofs[index].source.source_id for index in required_ordinals
+                    ),
+                    **({"on_submit": turn.on_submit} if turn is not None else {}),
                     **({"observer": observer} if observer is not None else {}),
                 )
             else:
@@ -313,6 +314,7 @@ class WritingAdviceService:
                 )
                 result, source_scope = await turn.connection.run(
                     invocation, executable=binding.executable, model=binding.model,
+                    provider=provider,
                     timeout_seconds=binding.timeout_seconds, instructions=instructions,
                     output_schema=schema, request=request, history=turn.history,
                     previous_review=turn.previous_review, on_submit=turn.on_submit, effort=binding.effort,
@@ -320,37 +322,21 @@ class WritingAdviceService:
                 )
         except (AdvisoryResponseTimeout, AdviceStale, AdvisoryHistoryError):
             raise
-        except AntigravityAcpError as error:
-            if error.code == "authentication":
-                raise AdviceUnavailable(
-                    "Antigravity must be signed in locally before reviewing.", provider=binding.provider,
-                ) from None
-            if error.code == "configuration":
-                raise AdviceUnavailable(
-                    "Antigravity could not confirm the selected model and reasoning level.", provider=binding.provider,
-                ) from None
-            if error.code in ("read_scope", "read_denied", "read_output"):
-                raise AdviceSourceFailure(
-                    "Antigravity could not confirm the required source reads.", denied=error.code == "read_denied",
-                ) from None
-            raise AdviceFailure(f"{provider} writing advice could not be completed.") from None
-        except OSError:
-            if acp:
-                raise AdviceUnavailable(
-                    "Antigravity could not establish its local review boundary.", provider=binding.provider,
-                ) from None
-            raise AdviceFailure(f"{provider} writing advice could not be completed.") from None
-        except (RuntimeError, ValueError):
-            raise AdviceFailure(f"{provider} writing advice could not be completed.") from None
+        except AdvisoryProviderUnavailable as error:
+            raise AdviceUnavailable(str(error), provider=binding.provider) from None
+        except AdvisoryProviderSourceFailure as error:
+            raise AdviceSourceFailure(str(error), denied=error.denied) from None
+        except (OSError, RuntimeError, ValueError):
+            raise AdviceFailure(f"{provider.display_name} writing advice could not be completed.") from None
 
         response = result.response
         if diagnose_value(response, schema):
-            raise AdviceFailure(f"{provider} returned invalid writing advice.")
+            raise AdviceFailure(f"{provider.display_name} returned invalid writing advice.")
         response_text = response["response_text"]
         try:
             response_text.encode("utf-8")
         except UnicodeEncodeError:
-            raise AdviceFailure(f"{provider} returned invalid Unicode writing advice.") from None
+            raise AdviceFailure(f"{provider.display_name} returned invalid Unicode writing advice.") from None
         reads = _verified_reads(invocation, required, result.receipts, evidence=expected_evidence)
         try:
             citation_ids = dict.fromkeys(response.get("cited_read_ids", ()))
@@ -405,7 +391,7 @@ def _response_schema(purpose: AdvicePurpose, read_ids: tuple[str, ...]) -> dict[
 
 def _select_sources(
     arguments: AskSpecialist | ReviewDocument,
-) -> tuple[tuple[ArtifactReference, ...], tuple[ArtifactReference, ...]]:
+) -> tuple[tuple[ArtifactReference, ...], tuple[ArtifactReference, ...], tuple[int, ...]]:
     target: tuple[ArtifactReference, ...] = ()
     sources = arguments.sources
     if type(arguments) is ReviewDocument:
@@ -430,12 +416,12 @@ def _select_sources(
     mandatory = tuple(dict.fromkeys(required))
     references = tuple(dict.fromkeys((*mandatory, *explicit)))
     try:
-        batch, _ = coalesce_reference_aliases(references)
+        batch, ordinals = coalesce_reference_aliases(references)
     except ValueError:
         raise AdviceSourceFailure(
             f"Select at most {MAX_REFERENCE_COUNT} eligible saved source references."
         ) from None
-    return mandatory, batch.references
+    return mandatory, batch.references, tuple(dict.fromkeys(ordinals[:len(mandatory)]))
 
 
 def _reference_metadata(reference: ArtifactReference) -> dict[str, object]:

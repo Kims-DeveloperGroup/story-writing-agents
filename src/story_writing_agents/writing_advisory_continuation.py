@@ -1,4 +1,4 @@
-"""Keep one bounded Codex connection for an attached v3 advice conversation."""
+"""Keep one bounded provider connection for an attached advice conversation."""
 
 from __future__ import annotations
 
@@ -10,11 +10,9 @@ import json
 from pathlib import Path
 from time import monotonic
 
-from .advisory_native_read import (
-    CodexNativeAdviceResult,
-    CodexNativeAdviceThread,
-    NativeReadInvocation,
-)
+from .advisory_native_read import NativeReadInvocation
+from .advisory_provider import AdvisoryProvider, AdvisoryProviderResult, AdvisoryProviderThread
+from .advisory_provider_selection import resolve_advisory_provider
 from .writing_artifacts.references import ArtifactLineRange
 from .writing_advisory_history import AdvisoryHistoryError, AdvisoryHistoryTurn
 
@@ -35,7 +33,7 @@ class WritingAdvisoryContinuation:
     """Hold the provider conversation while its exact read scope stays compatible."""
 
     def __init__(self) -> None:
-        self._thread: CodexNativeAdviceThread | None = None
+        self._thread: AdvisoryProviderThread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._idle: asyncio.TimerHandle | None = None
         self._finished_at = 0.0
@@ -74,7 +72,12 @@ class WritingAdvisoryContinuation:
         on_submit: Callable[[], None],
         effort: str | None = None,
         observer: Callable[[str, dict[str, object]], None] | None = None,
-    ) -> tuple[CodexNativeAdviceResult, str]:
+        provider: AdvisoryProvider | None = None,
+    ) -> tuple[AdvisoryProviderResult, str]:
+        if provider is None:
+            provider = resolve_advisory_provider("codex")
+            if provider is None:
+                raise RuntimeError("The configured Codex provider is unavailable.")
         loop = asyncio.get_running_loop()
         sources = [
             [proof.source.reference.path, _span(proof.source.reference.line_range), proof.source_sha256]
@@ -82,6 +85,7 @@ class WritingAdvisoryContinuation:
         ]
         source_digest = sha256(_encode(sources).encode("utf-8")).hexdigest()
         scope = (
+            provider.provider_id,
             tuple(proof.source.reference for proof in invocation.source_proofs),
             source_digest, executable, model, effort, instructions,
         )
@@ -97,9 +101,6 @@ class WritingAdvisoryContinuation:
             self._idle.cancel()
             self._idle = None
         if self._thread is None or not self._thread.is_open:
-            self._thread = CodexNativeAdviceThread()
-            self._scope = scope
-            self._loop = loop
             prior = _comparison_input(previous_review, sources)
             remaining = _MAX_HISTORY_UTF8_BYTES
             if prior is not None:
@@ -110,6 +111,9 @@ class WritingAdvisoryContinuation:
             context = _recovery_input(history, source_digest, previous_review, remaining)
             if context:
                 request = {**request, "historical_context": context}
+            self._thread = provider.open_thread()
+            self._scope = scope
+            self._loop = loop
         try:
             result = await self._thread.run(
                 invocation,

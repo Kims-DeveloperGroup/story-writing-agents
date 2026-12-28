@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from asyncio import Runner
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import replace
 from logging import getLogger
 from os.path import abspath
 from pathlib import Path
 from threading import RLock
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -71,7 +72,7 @@ from .writing_lobby_view import WritingWaitScreen, run_writing_wait
 from .writing_outline import (
     OutlineBusy, OutlineError, OutlineHelp, OutlineProviderResult, OutlineRequest, OutlineUnavailable,
 )
-from .writing_outline.codex import PlotConversation, run_plot_outline
+from .writing_outline.transport import PlotConversation, run_plot_outline
 from .writing_outline_session_state import OutlineGuidePersistence, OutlineSessionState
 
 if TYPE_CHECKING:
@@ -189,6 +190,8 @@ class WritingSession:
 
     def close(self) -> None:
         """Retire pending decisions and in-memory editor state."""
+        # Revoke Plot admission before waiting for settings or History I/O.
+        self._plot_conversation.stop_admissions()
         with self._advice_guard:
             if self._closed:
                 return
@@ -234,6 +237,33 @@ class WritingSession:
         explicit_executable = self._explicit_codex_executable
         root = self.root
         current_call: ContextVar[_OutlineCallRecording | None] = ContextVar("outline_call", default=None)
+        execution_snapshot: ContextVar[tuple[Mapping[str, AgentExecutionProfile], str | None, float] | None] = (
+            ContextVar("outline_execution_snapshot", default=None)
+        )
+
+        @contextmanager
+        def capture_execution():
+            # Freeze request values before waiting for an earlier host turn.
+            with self._advice_guard:
+                if self._closed:
+                    raise OutlineUnavailable("The outline help session is no longer attached.")
+                self._plot_conversation.require_admissions()
+                self._refresh_advice_profiles()
+                profiles = MappingProxyType(dict(self._profiles))
+                snapshot = (profiles, self._languages.get(PLOT_ARCHITECT), self._timeout_seconds)
+            token = execution_snapshot.set(snapshot)
+            try:
+                yield
+            finally:
+                execution_snapshot.reset(token)
+
+        @contextmanager
+        def current_session():
+            with self._advice_guard:
+                if self._closed:
+                    raise OutlineUnavailable("The outline help session is no longer attached.")
+                self._plot_conversation.require_admissions()
+                yield
 
         def require_current(call: _OutlineCallRecording) -> None:
             try:
@@ -247,59 +277,65 @@ class WritingSession:
 
         @contextmanager
         def record_call(request: OutlineRequest):
-            # An open guide spans multiple requests; each admission takes its own
-            # immutable execution values, including the History projection.
-            with self._advice_guard:
-                self._refresh_advice_profiles()
-                profiles = self._profiles
-                profile = profiles[PLOT_ARCHITECT]
-                language = self._languages.get(PLOT_ARCHITECT)
-                timeout = self._timeout_seconds
-            try:
-                binding = persistence.operation_binding()
-                # No repository lock or creator-owned access crosses an await.
-                with binding.open_ready_resources():
-                    pass
-                pin = binding.acquire_generation_pin()
-            except SessionArtifactBindingError as error:
-                try:
-                    self._plot_conversation.invalidate()
-                except Exception as cleanup:
-                    error.add_note(f"Plot conversation cleanup failed: {type(cleanup).__name__}")
-                raise OutlineUnavailable("The outline worktree is no longer available.") from None
-            try:
-                task = request.writer_task
-                phase_label = {
-                    "guide": "개요 안내", "review": "개요 평가", "placement": "개요 배치",
-                    "edit": "개요 편집", "transform": "개요 변환",
-                }[request.phase.value]
-                title = str(task.get("answer") or task.get("directive") or phase_label)
-                sources = [{
-                    "path": reference.path, "sha256": reference.sha256,
-                    "kind": "virtual_outline", "line_range": [reference.start_line, reference.last_line],
-                    "writer_selected": reference.writer_selected,
-                    "source": "saved" if reference.writer_selected else "outline",
-                } for reference in request.references]
-                with history.record(
-                    agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
-                    request={**task, "purpose": request.phase.value, "sources": sources},
-                    group_id=group_id, group_title="Outline Help",
-                    provider=profile.provider, model=profile.model, effort=profile.effort, language=language,
-                    timeout_seconds=timeout,
-                ) as recording:
+            snapshot = execution_snapshot.get()
+            if snapshot is None:
+                raise OutlineUnavailable("The outline request has no active session.")
+            profiles, language, timeout = snapshot
+            profile = profiles[PLOT_ARCHITECT]
+            with ExitStack() as resources:
+                # Admission and History creation are synchronized with session
+                # close. No lock or repository access crosses the await below.
+                with self._advice_guard:
+                    if self._closed:
+                        raise OutlineUnavailable("The outline help session is no longer attached.")
+                    self._plot_conversation.require_admissions()
+                    try:
+                        binding = persistence.operation_binding()
+                        with binding.open_ready_resources():
+                            pass
+                        pin = binding.acquire_generation_pin()
+                        resources.callback(pin.close)
+                        persistence.require_active()
+                        binding.require_generation_pin(pin)
+                    except SessionArtifactBindingError as error:
+                        try:
+                            self._plot_conversation.invalidate()
+                        except Exception as cleanup:
+                            error.add_note(f"Plot conversation cleanup failed: {type(cleanup).__name__}")
+                        unavailable = OutlineUnavailable("The outline worktree is no longer available.")
+                        for note in getattr(error, "__notes__", ()):
+                            unavailable.add_note(note)
+                        raise unavailable from None
+                    task = request.writer_task
+                    phase_label = {
+                        "guide": "개요 안내", "review": "개요 평가", "placement": "개요 배치",
+                        "edit": "개요 편집", "transform": "개요 변환",
+                    }[request.phase.value]
+                    title = str(task.get("answer") or task.get("directive") or phase_label)
+                    sources = [{
+                        "path": reference.path, "sha256": reference.sha256,
+                        "kind": "virtual_outline", "line_range": [reference.start_line, reference.last_line],
+                        "writer_selected": reference.writer_selected,
+                        "source": "saved" if reference.writer_selected else "outline",
+                    } for reference in request.references]
+                    recording = resources.enter_context(history.record(
+                        agent_id=PLOT_ARCHITECT, activity="outline_" + request.phase.value, title=title,
+                        request={**task, "purpose": request.phase.value, "sources": sources},
+                        group_id=group_id, group_title="Outline Help",
+                        provider=profile.provider, model=profile.model, effort=profile.effort, language=language,
+                        timeout_seconds=timeout,
+                    ))
                     call = _OutlineCallRecording(
                         recording, persistence, binding, pin, profile=profile,
                         executable=_codex_path(explicit_executable, profiles, root),
-                        language=language, timeout_seconds=timeout,
+                        language=language, timeout_seconds=timeout, current_session=current_session,
                     )
                     require_current(call)
-                    token = current_call.set(call)
-                    try:
-                        yield call
-                    finally:
-                        current_call.reset(token)
-            finally:
-                pin.close()
+                token = current_call.set(call)
+                try:
+                    yield call
+                finally:
+                    current_call.reset(token)
 
         async def request_outline(
             request: OutlineRequest, *, observer: Callable[[str, dict[str, object]], None] | None = None,
@@ -346,6 +382,9 @@ class WritingSession:
             take_history_warnings=lambda: history.take_warnings(group_id=group_id),
             restore=restore, persistence=persistence,
             invalidate_provider=self._plot_conversation.invalidate,
+            provider_lease=self._plot_conversation.host_turn,
+            capture_execution=capture_execution,
+            host_commit=current_session,
         )
         return self._outline_help
 
@@ -829,9 +868,11 @@ class _OutlineCallRecording:
         self, recording: HistoryRecording, persistence: OutlineGuidePersistence,
         binding: SessionArtifactBinding, pin: SessionArtifactGenerationPin, *,
         profile: AgentExecutionProfile, executable: Path | None, language: str | None, timeout_seconds: float,
+        current_session: Callable[[], AbstractContextManager[None]],
     ) -> None:
         self._recording, self._persistence = recording, persistence
         self._binding, self._pin = binding, pin
+        self._current_session = current_session
         self.profile, self.executable = profile, executable
         self.language, self.timeout_seconds = language, timeout_seconds
 
@@ -850,11 +891,12 @@ class _OutlineCallRecording:
         self._recording.finish(status, response=response)
 
     def require_current(self) -> None:
-        self._persistence.require_active()
-        try:
-            self._binding.require_generation_pin(self._pin)
-        except SessionArtifactBindingError:
-            raise OutlineUnavailable("The outline worktree generation changed.") from None
+        with self._current_session():
+            self._persistence.require_active()
+            try:
+                self._binding.require_generation_pin(self._pin)
+            except SessionArtifactBindingError:
+                raise OutlineUnavailable("The outline worktree generation changed.") from None
 
     def generation_provenance(self) -> str:
         return self._binding.generation_provenance()

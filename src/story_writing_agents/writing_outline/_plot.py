@@ -100,6 +100,7 @@ _LARGE_ENUM_THRESHOLD = 250
 _MAX_LARGE_ENUM_CHARS = 15_000
 _NONBLANK_NON_NUL = NONBLANK_TEXT_PATTERN.replace("[^", r"[^\u0000", 1)
 _GUIDE_TEXT_PATTERN = r"^[^\u0000]*" + _NONBLANK_NON_NUL + r"[^\u0000]*\z"
+_NON_NUL_TEXT_PATTERN = r"^[^\u0000]*\z"
 _NULL = {"type": "null"}
 _SUPPORT = {
     OutlinePhase.GUIDE: (
@@ -1571,7 +1572,8 @@ def edit_request(units: tuple[SourceUnit, ...], directive: str) -> OutlineReques
     selectable = tuple(unit for unit in units if unit.kind != "heading")
     schema = _object(
         message=_text(), edit=_nullable(_object(
-            source_id=_enum(unit.id for unit in selectable), replacement=_text(8192, empty=True),
+            source_id=_enum(unit.id for unit in selectable),
+            replacement={**_text(8192, empty=True), "pattern": _NON_NUL_TEXT_PATTERN},
         )) if selectable else _NULL,
     )
     return _request(OutlinePhase.EDIT, {"directive": directive, "source": _source_payload(units)}, schema,
@@ -1673,6 +1675,15 @@ def _valid_guide_text(value: object) -> bool:
     return True
 
 
+def _valid_json_scalars(value: object) -> bool:
+    """Check the returned value independently of any provider wire decoder."""
+    try:
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8", errors="strict")
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        return False
+    return True
+
+
 def _valid_current_author_quote(
     evidence: str, author_input: str | None, *, independent_of: tuple[str, ...] = (),
 ) -> bool:
@@ -1716,7 +1727,8 @@ def _valid_evaluation_request(value: dict[str, str], author_input: str | None) -
 
 
 def quality_response_error(request: OutlineRequest, response: object) -> str | None:
-    if request.phase is not OutlinePhase.REVIEW or type(response) is not dict:
+    if (request.phase is not OutlinePhase.REVIEW or type(response) is not dict
+            or not _valid_json_scalars(response)):
         return None
     evaluation = response.get("evaluation")
     if type(evaluation) is not dict or evaluation.get("coverage") != "complete":
@@ -1733,7 +1745,12 @@ def quality_response_error(request: OutlineRequest, response: object) -> str | N
 
 
 def validate_response(request: OutlineRequest, response: object) -> None:
-    if (type(response) is not dict
+    if type(response) is not dict or not _valid_json_scalars(response):
+        raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
+    edit = response.get("edit") if request.phase is OutlinePhase.EDIT else None
+    invalid_replacement = (type(edit) is dict and type(edit.get("replacement")) is str
+                           and "\0" in edit["replacement"])
+    if (invalid_replacement
             or (request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW) and not _valid_guide_text(response))
             or diagnose_value(response, request.output_schema)):
         if message := quality_response_error(request, response):

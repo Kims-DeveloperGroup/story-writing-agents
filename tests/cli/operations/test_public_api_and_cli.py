@@ -3604,7 +3604,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(invoke(lobby, "open-session", name="proof")["session"], "proof")
 
     def _assert_graphical_editor_bridge(self, root: Path) -> None:
-        from story_writing_agents import writing_advice, writing_desktop as desktop
+        from story_writing_agents import writing_desktop as desktop
+        from story_writing_agents.advisory_native_read import codex as advice_codex
         from story_writing_agents.workspace.session_resources import require_ready_session_resources
 
         def frame(identifier: str, bridge_action: str, /, **data: object) -> bytes:
@@ -3639,7 +3640,7 @@ class CliTests(unittest.TestCase):
             mock.patch("story_writing_agents.writing_desktop_auth._find_codex", return_value=None) as find_codex,
             mock.patch("story_writing_agents.writing_advice_catalog.find_story_codex", return_value=None),
             contextlib.closing(desktop._DesktopLobby(unopened, None)) as lobby,
-            mock.patch.object(writing_advice, "run_codex_native_advice") as provider,
+            mock.patch.object(advice_codex, "run_codex_native_advice") as provider,
         ):
             initial, = exchange(frame("initial", "state"))
             self.assertEqual((initial["state"]["workspace"]["kind"], initial["state"]["timeoutSeconds"]),
