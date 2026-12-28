@@ -52,14 +52,14 @@ class AcpPrompt:
 class _AcpClient:
     """Own the ACP v1 stream and the single session admitted for a review."""
 
-    def __init__(self, process: asyncio.subprocess.Process, *, whole_review: bool = False) -> None:
+    def __init__(self, process: asyncio.subprocess.Process, *, review_response_budget: bool = False) -> None:
         if process.stdin is None or process.stdout is None:
             raise RuntimeError("AGY ACP process has no stdio")
         self._input, self._output = process.stdin, process.stdout
         self._received_bytes = 0
         self._received_events = 0
         self._review_chunks = 0
-        self._whole_review = whole_review
+        self._review_response_budget = review_response_budget
         self.session_id: str | None = None
         self._profile: dict[str, str] = {}
 
@@ -96,7 +96,7 @@ class _AcpClient:
         params = event.get("params")
         update = params.get("update") if type(params) is dict else None
         if (
-            self._whole_review and event.get("method") == "session/update"
+            self._review_response_budget and event.get("method") == "session/update"
             and type(update) is dict and update.get("sessionUpdate") == "agent_message_chunk"
         ):
             self._review_chunks += 1
@@ -275,6 +275,7 @@ async def run_acp_turn(
     on_submit: Callable[[], None] | None = None,
     require_citations: bool = False,
     whole_review: bool = False,
+    review_response_budget: bool = False,
 ) -> AntigravityAcpAdviceResult:
     """Own ACP configuration, one submitted turn, process shutdown and evidence publication."""
     if type(model) is not str or not model or type(effort) is not str or not effort:
@@ -293,7 +294,7 @@ async def run_acp_turn(
                     stderr=asyncio.subprocess.DEVNULL, limit=_MAX_RPC_BYTES, umask=0o077,
                 )
                 try:
-                    client = _AcpClient(process, whole_review=whole_review)
+                    client = _AcpClient(process, review_response_budget=whole_review or review_response_budget)
                     model, effort = await client.configure(launch.cwd, model, effort)
                     assert client.session_id is not None
                     stage = "prepare"

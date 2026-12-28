@@ -63,6 +63,7 @@ class AdvisoryProviderThread(Protocol):
         effort: str | None = None,
         observer: AdvisoryObserver | None = None,
         whole_review: bool = False,
+        review_response_budget: bool = False,
     ) -> AdvisoryProviderResult: ...
 
     def abort(self) -> None: ...
@@ -75,6 +76,8 @@ class AdvisoryProvider(Protocol):
 
     ``provider_id`` is stable across compatible uses of the implementation and
     distinct between providers. It is part of each retained connection scope.
+    ``whole_review`` identifies a whole-outline evaluation. Providers may use
+    ``review_response_budget`` to accommodate longer responses for any review.
     """
 
     provider_id: str
@@ -97,6 +100,7 @@ class AdvisoryProvider(Protocol):
         effort: str | None = None,
         observer: AdvisoryObserver | None = None,
         whole_review: bool = False,
+        review_response_budget: bool = False,
         required_source_ids: tuple[str, ...] = (),
     ) -> AdvisoryProviderResult:
         """Run one turn, with any mandatory source IDs selected by the feature host."""

@@ -38,6 +38,7 @@ class AntigravityAcpAdvisoryProvider:
         effort: str | None = None,
         observer: AdvisoryObserver | None = None,
         whole_review: bool = False,
+        review_response_budget: bool = False,
         required_source_ids: tuple[str, ...] = (),
     ) -> AntigravityAcpAdviceResult:
         try:
@@ -48,6 +49,7 @@ class AntigravityAcpAdvisoryProvider:
                     invocation, executable=executable, model=model, effort=effort,
                     timeout_seconds=timeout_seconds, instructions=instructions, user_request=user_request,
                     output_schema=output_schema, whole_review=whole_review, observer=observer, on_submit=on_submit,
+                    review_response_budget=review_response_budget,
                 )
             if whole_review:
                 raise AdvisoryProviderUnavailable("AGY whole-outline review requires virtual Plot sources.")

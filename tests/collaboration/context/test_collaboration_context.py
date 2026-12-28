@@ -3212,8 +3212,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
     async def _exercise_webkit_item_review(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
 
-        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint
+        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint, transport
 
         text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
                 "## 주제 및 기획 의도\n\nListen carefully.\n\n"
@@ -3238,6 +3241,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         helper.enable_item_review()
         view = helper.open_preview(helper.view().revision)
         view = await helper.reevaluate(view.revision, view.state_revision)
+        whole_review_request = calls[-1]
         whole_digest = view.evaluated_sha256
         initial_revisions = {item.assessment.section: item.reviewed_revision for item in view.review.scope_reviews}
         todo = next(item for item in view.todos if item.scope == "overall")
@@ -3255,6 +3259,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             },
         ))
         view = await helper.start_todo(view.revision, view.state_revision, todo.id)
+        guide_request = calls[-1]
         proposal_id = view.proposed_edit.id
         context_before_review = view.working_context
         self.assertEqual(tuple(idea.text for idea in context_before_review.ideas), (idea_text,))
@@ -3294,6 +3299,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         responses.append(adopted)
         view = helper.apply_edit(view.revision, proposal_id, state_revision=view.state_revision, item_review=True)
         view = await helper.review_items(view.revision, view.state_revision, mode="current", proposal_id=proposal_id)
+        fresh = SimpleNamespace(provider_id="antigravity", supports_plot=True, supports_retained_plot=False,
+                                plot_evidence="acp_same_turn", run_once=AsyncMock(
+                                    return_value=SimpleNamespace(response={}, receipts=())))
+        with patch.object(transport, "resolve_advisory_provider", return_value=fresh):
+            for request, expected in ((whole_review_request, (True, True)), (guide_request, (False, False)),
+                                      (calls[-1], (False, True))):
+                await transport.run_plot_outline(
+                    request, provider="antigravity", executable=Path("fixture-agy"), model="gemini-4-hydrogen",
+                    effort="low", language=None, timeout_seconds=30,
+                )
+                flags = fresh.run_once.await_args.kwargs
+                self.assertEqual((flags["whole_review"], flags["review_response_budget"]), expected)
         self.assertEqual(view.text.count(proposed_line), 1)
         self.assertEqual(view.working_context, context_before_review)
         first_result = view.review.item_review_results[-1].id

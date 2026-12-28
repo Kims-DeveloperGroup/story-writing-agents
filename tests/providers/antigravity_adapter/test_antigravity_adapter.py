@@ -1031,10 +1031,28 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
 
     async def _check_plot_read_witness(self) -> None:
         from story_writing_agents.advisory_native_read import NativeReadInvocation, NativeVirtualSnapshot
+        from story_writing_agents.advisory_native_read import _antigravity_acp as acp
         from story_writing_agents.advisory_native_read._antigravity_acp import AcpPrompt, _submit_turn
         from story_writing_agents.advisory_native_read._antigravity_acp_plot import _PlotReads
         from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpWitness, AntigravityAcpError
         from story_writing_agents.writing_artifacts import ArtifactLineRange
+
+        def update(kind):
+            return {"method": "session/update", "params": {"update": {"sessionUpdate": kind}}}
+
+        process = SimpleNamespace(stdin=object(), stdout=object())
+        message = update("agent_message_chunk")
+        with mock.patch.multiple(acp, _MAX_EVENTS=1, MAX_REVIEW_CHUNKS=2):
+            extended = acp._AcpClient(process, review_response_budget=True)
+            extended._count_event(message)
+            extended._count_event(message)
+            with self.assertRaisesRegex(AntigravityAcpError, "event stream exceeded"):
+                extended._count_event(message)
+            for event in (update("tool_call"), update("agent_thought_chunk"), {"id": 1, "result": {}}):
+                extended = acp._AcpClient(process, review_response_budget=True)
+                extended._count_event({"id": 2, "result": {}})
+                with self.assertRaisesRegex(AntigravityAcpError, "event stream exceeded"):
+                    extended._count_event(event)
 
         content = "다섯\n여섯\n일곱\n여덟\n".encode()
         unapproved = b"one\ntwo\nthree\nfour\n"

@@ -260,6 +260,7 @@ async def run_antigravity_acp_plot(
     user_request: str,
     output_schema: Mapping[str, object],
     whole_review: bool,
+    review_response_budget: bool = False,
     observer: ExchangeObserver | None = None,
     on_submit: Callable[[], None] | None = None,
 ) -> AntigravityAcpAdviceResult:
@@ -285,5 +286,5 @@ async def run_antigravity_acp_plot(
         invocation, executable=executable, model=model, effort=effort, timeout_seconds=timeout_seconds,
         instructions=instructions, user_request=user_request, request_label="Plot request",
         output_schema=output_schema, prepare_prompt=prepare_prompt, observer=observer,
-        on_submit=on_submit, whole_review=whole_review,
+        on_submit=on_submit, whole_review=whole_review, review_response_budget=review_response_budget,
     )

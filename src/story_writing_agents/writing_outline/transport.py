@@ -493,7 +493,8 @@ class PlotConversation:
                     invocation, executable=executable, model=model, effort=effort,
                     timeout_seconds=timeout_seconds, instructions=_session_instructions(),
                     user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                    output_schema=schema, observer=observe, whole_review=_uses_review_response_budget(payload),
+                    output_schema=schema, observer=observe, whole_review=payload["purpose"] == OutlinePhase.REVIEW,
+                    review_response_budget=_uses_review_response_budget(payload),
                 )
             result = await turn
             current = _current_delivery(invocation, result)
@@ -624,6 +625,7 @@ async def run_plot_outline(
         invocation, executable=executable, model=model, effort=effort,
         timeout_seconds=timeout_seconds, instructions=plot_instructions(request.phase),
         user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        output_schema=request.output_schema, observer=observer, whole_review=_uses_review_response_budget(payload),
+        output_schema=request.output_schema, observer=observer, whole_review=request.phase == OutlinePhase.REVIEW,
+        review_response_budget=_uses_review_response_budget(payload),
     )
     return OutlineProviderResult(result.response, _current_delivery(invocation, result, evidence=adapter.plot_evidence))
