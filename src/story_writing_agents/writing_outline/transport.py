@@ -41,6 +41,14 @@ def _cancel_worker_task(task: asyncio.Task[OutlineProviderResult]) -> None:
         task.cancel()
 
 
+def _uses_review_response_budget(payload: dict[str, object]) -> bool:
+    purpose = payload["purpose"]
+    action = payload.get("action")
+    return purpose == OutlinePhase.REVIEW or (
+        purpose == OutlinePhase.GUIDE and isinstance(action, dict) and action.get("kind") == "review_items"
+    )
+
+
 def _capture(request: OutlineRequest, observer: _Observer | None) -> NativeReadInvocation:
     return NativeReadInvocation.capture_virtual(
         tuple(NativeVirtualSnapshot(
@@ -483,7 +491,7 @@ class PlotConversation:
                     invocation, executable=executable, model=model, effort=effort,
                     timeout_seconds=timeout_seconds, instructions=_session_instructions(),
                     user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                    output_schema=schema, observer=observe, whole_review=payload["purpose"] == OutlinePhase.REVIEW,
+                    output_schema=schema, observer=observe, whole_review=_uses_review_response_budget(payload),
                 )
             result = await turn
             current = _current_delivery(invocation, result)
@@ -614,6 +622,6 @@ async def run_plot_outline(
         invocation, executable=executable, model=model, effort=effort,
         timeout_seconds=timeout_seconds, instructions=plot_instructions(request.phase),
         user_request=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-        output_schema=request.output_schema, observer=observer, whole_review=request.phase == OutlinePhase.REVIEW,
+        output_schema=request.output_schema, observer=observer, whole_review=_uses_review_response_budget(payload),
     )
     return OutlineProviderResult(result.response, _current_delivery(invocation, result))
