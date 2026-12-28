@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from .advisory_native_read import NativeReadInvocation, NativeReadReceipt
 
@@ -104,6 +104,7 @@ class AdvisoryProvider(Protocol):
     def open_thread(self, *, virtual_sources_only: bool = False) -> AdvisoryProviderThread: ...
 
 
+@runtime_checkable
 class BrowserAuthenticationProvider(Protocol):
     """Optional browser sign-in separate from any admitted model turn."""
 

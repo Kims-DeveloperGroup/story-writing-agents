@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from .advisory_provider import AdvisoryProviderAuthenticationRequired
+from .advisory_provider import AdvisoryProviderAuthenticationRequired, BrowserAuthenticationProvider
 from .advisory_provider_selection import resolve_advisory_provider
 from .agents import PLOT_ARCHITECT, ROSTER
 from .config import ConfigManager
@@ -369,19 +369,36 @@ class WritingSession:
                 response = await run()
             except AdvisoryProviderAuthenticationRequired as error:
                 adapter = resolve_advisory_provider(call.profile.provider)
-                browser_login = getattr(adapter, "browser_login", None)
                 executable = call.executable
                 outline = self._outline_help
-                if browser_login is None or executable is None or outline is None:
+                if not isinstance(adapter, BrowserAuthenticationProvider) or executable is None or outline is None:
                     raise OutlineUnavailable(str(error)) from None
                 view = outline.view()
                 expected = (view.revision, view.state_revision, view.draft_sha256)
                 try:
                     resumed = await request_browser_authentication(
-                        call.profile.provider, lambda: browser_login(executable, open_browser=open_login_browser),
+                        call.profile.provider, lambda: adapter.browser_login(executable, open_browser=open_login_browser),
                     )
                 except (OSError, RuntimeError) as failure:
-                    raise OutlineUnavailable("Google 로그인을 완료하지 못했습니다. 기존 개요를 보존했습니다.") from failure
+                    messages = {
+                        "google_denied": "Google 인증이 취소되거나 거절되었습니다.",
+                        "token_exchange": "Google 승인으로 AGY 자격을 발급받지 못했습니다.",
+                        "credential_write": "AGY가 비공개 로그인 자격을 저장하지 못했습니다.",
+                        "account_access": "Google 계정의 AGY 이용 권한을 확인하지 못했습니다.",
+                        "invalid_callback": "브라우저에서 유효한 인증 결과가 돌아오지 않았습니다.",
+                        "network": "Google 인증 서버에 연결하지 못했습니다.",
+                        "restricted_operation": "격리된 로그인 프로세스가 인증 작업을 완료하지 못했습니다.",
+                        "additional_interaction": "Google 로그인에 추가 확인이 필요합니다.",
+                        "browser_open": "Google 로그인 페이지를 열지 못했습니다.",
+                        "missing_credential": "Google 인증 뒤 AGY 자격 파일이 만들어지지 않았습니다.",
+                        "local_storage": "AGY의 비공개 로그인 저장소를 사용할 수 없습니다.",
+                        "timeout": "Google 로그인 대기 시간이 끝났습니다.",
+                    }
+                    code = getattr(failure, "code", "")
+                    code = code if type(code) is str and code in messages else "native_exit"
+                    call.observe("outcome", {"status": "failed", "stage": "provider_authentication", "reason": code})
+                    notice = messages.get(code, "Google 로그인을 완료하지 못했습니다.")
+                    raise OutlineUnavailable(notice + " 기존 개요를 보존했습니다.") from None
                 if not resumed:
                     raise OutlineUnavailable(str(error)) from None
                 require_current(call)

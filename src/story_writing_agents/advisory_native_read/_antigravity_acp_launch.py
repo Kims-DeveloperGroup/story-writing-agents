@@ -41,6 +41,10 @@ class _AcpLaunch:
     environment: dict[str, str]
 
 
+class AntigravityLoginFileMissing(OSError):
+    """Native login finished without writing its file-backed credential."""
+
+
 @dataclass(frozen=True, slots=True)
 class BrowserLoginLaunch:
     """Own one empty HOME for the native loopback OAuth process."""
@@ -51,7 +55,7 @@ class BrowserLoginLaunch:
 
     def publish(self) -> None:
         if not self.credentials.publish(self.token_directory):
-            raise OSError("AGY exited without writing a private OAuth token.")
+            raise AntigravityLoginFileMissing("AGY exited without writing a private OAuth token.")
 
 
 def _filter(kind: str, path: str | Path) -> str:
