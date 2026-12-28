@@ -588,7 +588,10 @@ def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
     for event in detail.events:
         content = event.content
         source = content.get("source")
-        if event.kind == "thread_configuration" and source in ("thread/start", "thread/settings/updated"):
+        if event.kind == "thread_configuration" and (
+            source in ("thread/start", "thread/settings/updated")
+            or (source == "session/set_config_option" and event.content.get("model_provider") == "antigravity")
+        ):
             provenance = source + (", 상속됨" if content.get("inherited") is True else "")
             for key in reported:
                 value = content.get(key)
