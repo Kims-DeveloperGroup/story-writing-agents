@@ -156,6 +156,9 @@ def command_message(message: str | None, status: str | None = None) -> str:
     """Translate exact host-authored notices, preserving unfamiliar diagnostic details."""
     if not message:
         return ""
+    first, separator, detail = message.partition("\n")
+    if separator and first in _COMMAND_MESSAGES:
+        return f"{_COMMAND_MESSAGES[first]}\n{detail}"
     localized = display_notice(message)
     if localized != message or status == "completed":
         return localized

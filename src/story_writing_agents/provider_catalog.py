@@ -141,11 +141,16 @@ class ProviderCatalog:
 
 @dataclass(frozen=True, slots=True)
 class ProviderCatalogDiscovery:
-    """One provider's safe catalog or fixed content-free failure state."""
+    """One catalog, optionally bound to its physical discovery executable.
+
+    Executable identity does not establish account access or catalog completeness.
+    """
 
     provider: str
     state: ProviderCatalogState
     catalog: ProviderCatalog | None = None
+    executable_identity: tuple[Path, int, int] | None = None
+    executable_digest: str | None = None
 
     def __post_init__(self) -> None:
         _require_provider(self.provider)
@@ -158,6 +163,19 @@ class ProviderCatalogDiscovery:
                 raise ValueError("discovery catalog provider must match")
         elif self.catalog is not None:
             raise ValueError("non-ready discovery must not carry a catalog")
+        identity = self.executable_identity
+        if identity is not None and (
+            self.state is not ProviderCatalogState.READY or type(identity) is not tuple or len(identity) != 3
+            or not isinstance(identity[0], Path) or not identity[0].is_absolute()
+            or type(identity[1]) is not int or type(identity[2]) is not int
+            or identity[1] < 0 or identity[2] < 0
+        ):
+            raise ValueError("catalog executable identity must be an absolute physical file identity")
+        if self.executable_digest is not None and (
+            identity is None or type(self.executable_digest) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", self.executable_digest) is None
+        ):
+            raise ValueError("catalog executable digest requires a physical identity and SHA-256")
 
     @property
     def ready(self) -> bool:

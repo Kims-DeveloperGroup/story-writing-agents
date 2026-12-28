@@ -19,6 +19,7 @@ or subsystem. Register durable documents in this index. The
 - [완료 응답 실행 정보 요구사항](../requirements/agent-response-metadata.md)과 [기술 설계](session-agent-history.md#spec-8-완료-응답-실행-정보)
 - [Agent response waiting design](agent-response-waiting.md)
 - [Story Advice response timeout requirements](../requirements/story-advice-settings.md)
+- [Writing provider settings and restoration design](writing-provider-preferences.md)
 - [Overall outline assistance core design](overall-outline-assistance.md)
 - [Continuous Plot collaboration requirements](../requirements/plot-todo-creative-guide.md) and [technical design](plot-todo-creative-guide.md)
 - [Agent reference-based access requirements](../requirements/agent-reference-access.md) and [technical design](agent-reference-access.md)

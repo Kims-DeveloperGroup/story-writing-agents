@@ -117,6 +117,7 @@ class OutlineGuidance:
 _plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
     "outline_plot_responses", default=None,
 )
+_plot_execution: ContextVar[OutlineHelp | None] = ContextVar("outline_plot_execution", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2188,7 +2189,8 @@ class OutlineHelp:
             self._reader = object()
             self._evaluating = evaluating
         try:
-            yield
+            with self._plot_execution_scope():
+                yield
         finally:
             with self._guard:
                 self._reader = None
@@ -2204,7 +2206,8 @@ class OutlineHelp:
                 raise OutlineBusy("Wait for the current Plot request before starting another.")
             self._writer = object()
         try:
-            yield
+            with self._plot_execution_scope():
+                yield
         finally:
             with self._guard:
                 self._writer = None
@@ -2228,12 +2231,34 @@ class OutlineHelp:
         finally:
             _plot_responses.reset(token)
 
+    def capture_plot_execution(self) -> Callable[[], AbstractContextManager[None]]:
+        """Capture one UI job's execution values before transferring it to a worker."""
+        context = self._capture_execution() if self._capture_execution is not None else nullcontext()
+
+        @contextmanager
+        def bind() -> Iterator[None]:
+            token = _plot_execution.set(self)
+            try:
+                with context:
+                    yield
+            finally:
+                _plot_execution.reset(token)
+
+        return bind
+
+    @contextmanager
+    def _plot_execution_scope(self) -> Iterator[None]:
+        if _plot_execution.get() is self:
+            yield
+        else:
+            with self.capture_plot_execution()():
+                yield
+
     @asynccontextmanager
     async def _receive(
         self, request: OutlineRequest, *, admitted: Callable[[str | None], None] | None = None,
     ) -> AsyncIterator[_OutlineResult]:
-        execution = self._capture_execution() if self._capture_execution is not None else nullcontext()
-        with execution:
+        with self._plot_execution_scope():
             lease = self._provider_lease() if self._provider_lease is not None else nullcontext()
             async with lease:
                 async with self._receive_admitted(request, admitted=admitted) as result:
