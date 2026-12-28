@@ -2139,7 +2139,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             return CodexNativeAdviceResult(response, invocation.receipts)
 
         boundary = "story_writing_agents.writing_advice.run_antigravity_acp_advice"
-        cited_indexes = (1,)
+        cited_indexes = (1, 1)
         with mock.patch(boundary, side_effect=deliver) as api:
             result = asyncio.run(service.advise(review))
             self.assertEqual(result.response_text, "Consider pacing.")
@@ -2163,9 +2163,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         from story_writing_agents.advisory_native_read import run_antigravity_acp_advice
         from story_writing_agents.advisory_native_read._antigravity_acp_witness import AntigravityAcpError
         from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
 
         async def exercise(cwd, fault):
-            invocation = NativeReadInvocation.capture(self.repository, (target,), max_output_utf8_bytes=1024)
+            invocation = NativeReadInvocation.capture(
+                self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
+            )
+            schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
             process = mock.Mock(returncode=None)
             process.stdin.is_closing.return_value = False
             process.stdin.drain = mock.AsyncMock()
@@ -2205,7 +2209,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     }}
                 if fault == "uncorrelated_prompt":
                     yield {"id": 7, "result": {"stopReason": "end_turn"}}
-                frame, = cwd.glob("*.txt")
+                frame = cwd / "r01.txt"
                 tool = {"toolCallId": "call-0", "name": "read_file", "rawInput": {"Path": str(frame)}}
                 yield {"method": "session/update", "params": {
                     "sessionId": _AGY_CONVERSATION,
@@ -2228,7 +2232,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     "sessionId": _AGY_CONVERSATION, "update": {
                         "sessionUpdate": "agent_message_chunk", "messageId": "step-3",
                         "content": {"type": "text", "text": json.dumps({
-                            "response_text": "Consider pacing.", "cited_read_ids": [frame.stem],
+                            "response_text": "Consider pacing.", "cited_read_ids": [frame.stem, frame.stem],
                         })},
                     },
                 }}
@@ -2261,13 +2265,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     return run_antigravity_acp_advice(
                         invocation, executable=executable, model=choices["model"], effort=choices["thought_level"],
                         timeout_seconds=0.01 if fault == "timeout" else 5, instructions="Review the excerpt.",
-                        user_request="{}", output_schema={"type": "object"}, required_sources=(target,),
+                        user_request="{}", output_schema=schema, required_sources=(target,),
                         on_submit=lambda: submissions.append(True),
                     )
 
                 if fault is None:
                     result = await run()
-                    self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01"]})
+                    self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
                     receipt, = result.receipts
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()

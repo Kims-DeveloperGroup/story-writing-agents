@@ -313,8 +313,8 @@ async def _review(
     if diagnose_value(response, schema):
         raise AntigravityAcpError("response", "AGY advisory response violates the Story schema")
     citation_ids = response.get("cited_read_ids")
-    if type(citation_ids) is not list or not citation_ids or len(set(citation_ids)) != len(citation_ids):
-        raise AntigravityAcpError("read_output", "AGY did not provide distinct current source citations")
+    if type(citation_ids) is not list or not citation_ids:
+        raise AntigravityAcpError("read_output", "AGY did not provide current source citations")
     witness.qualify_reads()
     observe_exchange(observer, "outcome", {**fields, "status": "completed", "stage": "turn"})
     return response
