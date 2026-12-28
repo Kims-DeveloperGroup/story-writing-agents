@@ -2221,6 +2221,10 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         def mouse_click(column, row):
             return _mouse_report(0, column, row) + _mouse_report(0, column, row, "m")
 
+        def open_manuscript(event, text):
+            select(event, "[한 번 무시] <1>")
+            select(b"1", text)
+
         def ask_feedback(report, marker):
             mark = process.output_mark()
             process.send_bytes(report)
@@ -2275,13 +2279,13 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
         select(b"\x07", "원고")
         select(b"5", "Esc 뒤로")
         select(b"\x1b", "Esc 닫기")
-        select(b"5\x1b[H\r", "FIRST-COPY")
-        select(b"\x1b[Z\x1b[6~" + last_key, "DRAFT! SECOND-COPY")
+        open_manuscript(b"5\x1b[H\r", "FIRST-COPY")
+        open_manuscript(b"\x1b[Z\x1b[6~" + last_key, "DRAFT! SECOND-COPY")
         select(b"\x7f" * 6, "SECOND-COPY")
         process.wait_for_text("", readiness=lambda: _cell_text("저장됨") in rows()[0])
         self.assertNotIn("DRAFT!", "\n".join(rows()))
         self.assertEqual((first_path.read_bytes(), last_path.read_bytes()), (b"FIRST-COPY\n", "SECOND-COPY 한글\n".encode()))
-        select(b"\x1b[Z\x1b[5~" + first_key, "FIRST-COPY")
+        open_manuscript(b"\x1b[Z\x1b[5~" + first_key, "FIRST-COPY")
         select(mouse_click(2, 9), "123ABC")
 
         # A release after a resize must not activate a button in the new layout.

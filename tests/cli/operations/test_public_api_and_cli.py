@@ -4397,7 +4397,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(review["review_target"], {
                 "path": path, "line_range": {"start": 1, "end": 2}, "expected_sha256": saved,
             })
+            review_warning = poll(review, "awaiting_decision")
+            self.assertFalse(review_warning["accepted"])
+            review_pending = review_warning["outcome"]["pending_id"]
+            self.assertNotEqual(review_pending, warning["outcome"]["pending_id"])
+            request("editor-advice-decide", request_id=review["request_id"], pending_id=review_pending, choice="ignore")
             reviewed = poll(review, "completed")
+            self.assertTrue(reviewed["accepted"])
             self.assertEqual(reviewed["outcome"]["advice"]["response_text"], "Fixture saved review.")
         return first["request_id"], named["request_id"]
 
