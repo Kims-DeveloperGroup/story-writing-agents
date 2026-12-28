@@ -958,14 +958,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         class NativeAdvice:
             is_open = False
 
+            def __init__(inner, *, virtual_sources_only=False):
+                self.assertIs(type(virtual_sources_only), bool)
+                inner._virtual_sources_only = virtual_sources_only
+
             def abort(self):
                 self.is_open = False
 
-            async def run(self, invocation, *, user_request, on_submit, model, timeout_seconds, effort=None, observer=None, **_):
-                self.is_open = True
+            async def run(inner, invocation, *, user_request, on_submit, model, timeout_seconds, effort=None, observer=None, **_):
+                self.assertFalse(inner._virtual_sources_only)
+                inner.is_open = True
                 request = json.loads(user_request)
                 question = request.get("question")
-                observed.append((self, invocation.call_id, request, model, effort))
+                observed.append((inner, invocation.call_id, request, model, effort))
                 conversation_timeouts.append(timeout_seconds)
                 on_submit()
                 first_loss = question == "Lost" and sum(call[2].get("question") == "Lost" for call in observed) == 1
@@ -1209,7 +1214,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         response = {"response_text": "Saved source advice.", "cited_read_ids": [r.read_id for r in receipts]}
                     return CodexNativeAdviceResult(response, receipts)
 
-                with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
+                with patch("story_writing_agents.advisory_native_read.codex.run_codex_native_advice", one_shot):
                     question = commands.AskSpecialist(PLOT_ARCHITECT, "Ordinary question")
                     ordinary_outcome = await first.submit(question)
                     self.assertIs(ordinary_outcome.result.status, status.COMPLETED)
@@ -1361,7 +1366,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 original = first.load_document(outline_path)
                 first.update_advice_settings(None, None, timeout_seconds=300)
                 question = commands.AskSpecialist(PLOT_ARCHITECT, "Deadline probe")
-                with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
+                with patch("story_writing_agents.advisory_native_read.codex.run_codex_native_advice", one_shot):
                     expired = await first.submit(question)
                     self.assertIs(expired.result.status, status.FAILED)
                     self.assertIsNone(expired.response_metadata)
@@ -1469,7 +1474,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertFalse(isolated.list_history().has_records)
                     with self.assertRaises(ValueError):
                         isolated.read_history(review_entry.record_id)
-                    with patch("story_writing_agents.writing_advice.run_codex_native_advice", one_shot):
+                    with patch("story_writing_agents.advisory_native_read.codex.run_codex_native_advice", one_shot):
                         self.assertIs((await isolated.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Old generation"))).result.status,
                                       status.COMPLETED)
                         self.assertEqual(ordinary_timeouts[-1], 60)
@@ -1537,7 +1542,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         self.assertTrue(previous_connection.is_open)
                         observed_before_overlap = len(observed)
                         history_before_overlap = configured.list_history().entries
-                        with patch("story_writing_agents.writing_advice.run_codex_native_advice",
+                        with patch("story_writing_agents.advisory_native_read.codex.run_codex_native_advice",
                                    side_effect=AssertionError("Overlapping advice reached the provider")) as overlapping:
                             ordinary = await asyncio.wait_for(configured.submit(
                                 commands.AskSpecialist(PLOT_ARCHITECT, "Overlap ordinary"),
@@ -1572,7 +1577,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         configured, NativeAdvice, outline_path, part_path, missing_ending, completed_outline.text,
                     )
 
-        boundary = "story_writing_agents.writing_advisory_continuation.CodexNativeAdviceThread"
+        boundary = "story_writing_agents.advisory_native_read.codex.CodexNativeAdviceThread"
         with TemporaryDirectory() as directory, patch(boundary, NativeAdvice), workspace_git_identity():
             root = Path(directory).resolve() / "advisory"
             initialize_writing_workspace(root)
@@ -1780,7 +1785,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 await asyncio.sleep(0.01)
             self.fail(f"Expected {state}, observed {current.state}: {current.error}")
 
-        with patch("story_writing_agents.writing_advice.run_codex_native_advice", fake_provider), patch.object(
+        with patch("story_writing_agents.advisory_native_read.codex.run_codex_native_advice", fake_provider), patch.object(
             native_class, "run", fake_named,
         ):
             first = start("First independent question")
@@ -2018,10 +2023,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 phase=payload["purpose"], output_schema=output_schema), reply), invocation.receipts)
 
         async def native_thread_turn(_thread, invocation, **kwargs):
+            self.assertTrue(_thread._virtual_sources_only)
             return await native_turn(invocation, **kwargs)
 
-        with patch("story_writing_agents.writing_outline.codex.run_codex_native_advice", native_turn), patch(
-            "story_writing_agents.writing_outline.codex.CodexNativeAdviceThread.run", native_thread_turn
+        with patch("story_writing_agents.advisory_native_read.codex.run_codex_native_advice", native_turn), patch(
+            "story_writing_agents.advisory_native_read.codex.CodexNativeAdviceThread.run", native_thread_turn
         ):
             session.update_advice_settings(None, None, timeout_seconds=60)
             attached = session.open_outline_help(unsaved)
@@ -2129,6 +2135,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             resumed = session.open_outline_help(edited)
             self.assertEqual(resumed.view().text, edited)
             resumed.discard(resumed.view().revision)
+
+        await self._exercise_plot_host_rejection_recovery(guide, judgment, session)
 
         # Run the existing multi-step Plot workflows through the real session host so their
         # separate physical requests also exercise the shared history grouping.
@@ -2622,6 +2630,508 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         provider_patch.stop()
         self.assertFalse(responses)
 
+    async def _exercise_plot_host_rejection_recovery(self, guide, judgment, session) -> None:
+        """A host rejection retires the actual port/native process and delivery ledger."""
+        import asyncio
+        import sys
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest import mock
+        from story_writing_agents.advisory_native_read import _codex_app_server as native
+        from story_writing_agents.advisory_native_read import NativeReadRequest
+        from story_writing_agents.advisory_native_read._codex_executor import CodexReadExecutor
+        from story_writing_agents.structured_output_validation import diagnose_value
+        from story_writing_agents.writing_outline import OutlineError, OutlineHelp, OutlinePreset
+        from story_writing_agents.writing_outline import _help, transport
+        from story_writing_agents.writing_outline._assembly import source_units
+        from story_writing_agents.writing_outline._plot import edit_request
+
+        text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+                "## 경험 또는 관찰\n\n관찰한 장면입니다.\n")
+        current = None
+        calls, processes, pipes = [], [], []
+
+        # Lease waiters are cancellable and cannot enter before host acceptance.
+        lease = transport.PlotConversation()
+        entered = []
+
+        async def waiting(label):
+            async with lease.host_turn():
+                entered.append(label)
+
+        try:
+            async with lease.host_turn():
+                cancelled = asyncio.create_task(waiting("cancelled"))
+                survivor = asyncio.create_task(waiting("survivor"))
+                await asyncio.sleep(0)
+                self.assertEqual(entered, [])
+                cancelled.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(cancelled, 5)
+            await asyncio.wait_for(survivor, 5)
+            self.assertEqual(entered, ["survivor"])
+            # Cancellation after grant must release ownership for the next caller.
+            async with lease.host_turn():
+                granted = asyncio.create_task(waiting("grant-race"))
+                await asyncio.sleep(0)
+            granted.cancel()
+            try:
+                await asyncio.wait_for(granted, 5)
+            except asyncio.CancelledError:
+                pass
+            await asyncio.wait_for(waiting("after-race"), 5)
+            self.assertEqual(entered[-1], "after-race")
+            async with lease.host_turn():
+                closed = asyncio.create_task(waiting("closed"))
+                await asyncio.sleep(0)
+                lease.close()
+                from story_writing_agents.writing_outline import OutlineUnavailable
+                with self.assertRaises(OutlineUnavailable):
+                    await asyncio.wait_for(closed, 5)
+            self.assertNotIn("closed", entered)
+        finally:
+            lease.close()
+
+        from story_writing_agents.writing_outline import OutlineUnavailable
+        closing = transport.PlotConversation()
+        async with closing.host_turn():
+            with self.assertRaises(OutlineUnavailable):
+                async with closing.host_turn():
+                    self.fail("same-task reentry entered")
+            first = asyncio.create_task(self._observe_plot_lease(closing, entered, "closed-grant"))
+            second = asyncio.create_task(self._observe_plot_lease(closing, entered, "closed-queued"))
+            await asyncio.sleep(0)
+        # No await between grant and close: the granted task has not resumed.
+        closing.close()
+        for task in (first, second):
+            with self.assertRaises(OutlineUnavailable):
+                await asyncio.wait_for(task, 5)
+        self.assertNotIn("closed-grant", entered)
+        self.assertNotIn("closed-queued", entered)
+
+        from concurrent.futures import Future
+        from threading import Event
+        scheduled = transport.PlotConversation()
+        worker_loop = scheduled._start_worker()
+        worker = scheduled._worker
+        arrived, resume = Event(), Event()
+        completion = Future()
+        calls_to_provider = []
+        scheduled._active = completion
+
+        async def forbidden_provider():
+            calls_to_provider.append(True)
+            raise AssertionError("stopped worker entered provider")
+
+        def delayed_launch():
+            arrived.set()
+            if not resume.wait(5):
+                completion.set_exception(AssertionError("worker barrier timed out"))
+                return
+            scheduled._launch(forbidden_provider, completion)
+
+        worker_loop.call_soon_threadsafe(delayed_launch)
+        try:
+            self.assertTrue(await asyncio.to_thread(arrived.wait, 5))
+            scheduled.stop_admissions()
+            with self.assertRaises(OutlineUnavailable):
+                scheduled.require_admissions()
+            resume.set()
+            with self.assertRaises(OutlineUnavailable):
+                await asyncio.wait_for(asyncio.wrap_future(completion), 5)
+            self.assertEqual(calls_to_provider, [])
+        finally:
+            resume.set()
+            await asyncio.wait_for(asyncio.to_thread(scheduled.close), 5)
+        self.assertFalse(worker.is_alive())
+
+        cancellation = transport.PlotConversation()
+        loop = cancellation._start_worker()
+        cancellation_seen, unwind = Event(), Event()
+        count = []
+        settled = Future()
+        cancellation._active = settled
+
+        async def cancellation_cleanup():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                count.append(True)
+                asyncio.current_task().uncancel()
+                cancellation_seen.set()
+                while not unwind.is_set():
+                    await asyncio.sleep(0.001)
+                raise
+
+        loop.call_soon_threadsafe(cancellation._launch, cancellation_cleanup, settled)
+        try:
+            async def worker_started():
+                while cancellation._task is None:
+                    await asyncio.sleep(0)
+            await asyncio.wait_for(worker_started(), 5)
+            cancellation.stop_admissions()
+            self.assertTrue(await asyncio.to_thread(cancellation_seen.wait, 5))
+            closing_task = asyncio.create_task(asyncio.to_thread(cancellation.close))
+            await asyncio.sleep(0)
+            unwind.set()
+            await asyncio.wait_for(closing_task, 5)
+            self.assertEqual(count, [True])
+        finally:
+            unwind.set()
+            await asyncio.wait_for(asyncio.to_thread(cancellation.close), 5)
+
+        # An unresponsive worker produces a bounded diagnostic, then can still
+        # finish its queued teardown once the observation barrier is released.
+        timed = transport.PlotConversation()
+        timed_loop = timed._start_worker()
+        timed_worker = timed._worker
+        timeout_ready, timeout_release = Event(), Event()
+
+        def hold_worker():
+            timeout_ready.set()
+            if not timeout_release.wait(5):
+                raise AssertionError("cleanup timeout barrier was not released")
+
+        timed_loop.call_soon_threadsafe(hold_worker)
+        try:
+            self.assertTrue(await asyncio.to_thread(timeout_ready.wait, 5))
+            with mock.patch.object(transport, "_WORKER_CLEANUP_SECONDS", 0.01):
+                with self.assertRaisesRegex(OutlineUnavailable, "cleanup timed out"):
+                    await asyncio.wait_for(asyncio.to_thread(timed.close), 5)
+            self.assertTrue(timed._closed)
+            with self.assertRaises(OutlineUnavailable):
+                timed.require_admissions()
+        finally:
+            timeout_release.set()
+            await asyncio.wait_for(asyncio.to_thread(timed_worker.join, 5), 6)
+        self.assertFalse(timed_worker.is_alive())
+
+        units = source_units(text, sentences=False)
+        edit_schema = edit_request(units, "관찰을 다듬어 주세요.").output_schema
+        selected = next(unit for unit in units if unit.kind != "heading")
+        for replacement in ("", "한글 🙂\n原文を保つ。\n", "가" * 8192):
+            reply = {"message": "원문을 보존합니다.", "edit": {"source_id": selected.id, "replacement": replacement}}
+            self.assertFalse(diagnose_value(reply, edit_schema))
+            probe = OutlineHelp(text, mock.AsyncMock())
+            try:
+                probe._record_edit(text, units, reply)
+                self.assertEqual(probe.view().text, text)
+                self.assertIsNotNone(probe.view().proposed_edit)
+            finally:
+                probe.close()
+        nul_reply = {"message": "거절해야 합니다.", "edit": {"source_id": selected.id, "replacement": "앞\x00뒤"}}
+        self.assertTrue(diagnose_value(nul_reply, edit_schema))
+        probe = OutlineHelp(text, mock.AsyncMock())
+        try:
+            before = probe.view()
+            with self.assertRaises(OutlineError):
+                probe._record_edit(text, units, nul_reply)
+            self.assertEqual(probe.view(), before)
+        finally:
+            probe.close()
+
+        async def launch(*_):
+            process = mock.Mock(returncode=None, wait=mock.AsyncMock(return_value=0))
+            pipe = mock.Mock()
+            processes.append(process)
+            pipes.append(pipe)
+            return process, pipe
+
+        async def turn(_thread_id, prompt, schema, invocation, _executor, **_):
+            self.assertEqual(schema, current.output_schema)
+            payload = json.loads(json.loads(prompt)["user_request"])
+            calls.append(payload)
+            for ordinal, (read_id, proof) in enumerate(zip(invocation.read_ids, invocation.source_proofs)):
+                request = NativeReadRequest(read_id, proof.source.source_id, proof.line_range)
+                returned = invocation.serve(request)
+                execution = f"recovery-read-{ordinal}"
+                invocation._observe_completion(request, execution, returned, success=True)
+                self.assertIsNotNone(invocation._observe_model_delivery(invocation.call_id, execution, returned.encode()))
+            if current.phase == "edit":
+                source_id = next(key for key, unit in current.payload["source"].items() if unit["kind"] != "heading")
+                reply = {"message": "관찰을 다듬습니다.", "edit": {"source_id": source_id, "replacement": "다국어 🙂 관찰입니다.\n"}}
+            elif current.phase == "placement":
+                reply = {"placements": {key: {"section": "experience", "detail": None}
+                                         for key in current.payload["answers"]}}
+            elif current.phase == "transform":
+                reply = {"units": {key: {"action": "keep", "section": None, "detail": None,
+                                          "replacement": None, "merge_into": None}
+                                    for key in current.payload["source"]}}
+            else:
+                reply = plot_fixture_reply(current, guide({
+                    "intent": judgment(None), "experience": judgment("관찰한 장면입니다."),
+                    "reflection": judgment(None),
+                }, todo_dispositions={key: None if current.phase == "guide" and {"type": "null"} in spec.get("anyOf", ())
+                    else {"disposition": "continuing", "reason": "Retain existing work.", "evidence": None}
+                    for key, spec in schema["properties"]["todo_dispositions"]["properties"].items()}))
+            self.assertFalse(diagnose_value(reply, schema))
+            return reply
+
+        connection = mock.Mock(open=mock.AsyncMock(return_value="recovery-thread"),
+                               rebind=mock.AsyncMock(), turn=turn)
+        listener = mock.MagicMock()
+        listener.__aenter__.return_value = ("http://fixture", "fixture-token")
+        with (
+            mock.patch.object(native, "_validate_launch", return_value=Path(sys.executable)),
+            mock.patch.object(native, "TemporaryDirectory", side_effect=lambda **_: TemporaryDirectory()),
+            mock.patch.object(native, "_launch_thread_process", side_effect=launch),
+            mock.patch.object(native, "_AppServer", return_value=connection),
+            mock.patch.object(CodexReadExecutor, "listen", return_value=listener),
+        ):
+            for phase, assembler in (("edit", "edited_source"), ("placement", "append_to_section"),
+                                     ("transform", "assemble_conversion")):
+                conversation = transport.PlotConversation()
+                cleanup_failures = []
+
+                def retire():
+                    conversation.invalidate()
+                    if cleanup_failures:
+                        raise cleanup_failures.pop()
+
+                async def provider(request):
+                    nonlocal current
+                    current = request
+                    return await transport.run_plot_outline(request, provider="codex", executable=Path(sys.executable),
+                        model=None, effort=None, language=None, timeout_seconds=30,
+                        conversation=conversation, scope=("host-rejection", phase))
+
+                helper = OutlineHelp(text, provider, invalidate_provider=retire, provider_lease=conversation.host_turn)
+                try:
+                    view = helper.open_preview(helper.view().revision)
+                    view = await helper.reevaluate(view.revision, view.state_revision)
+                    view = await helper.discuss(view.revision, view.state_revision, "작가가 남긴 관찰입니다.")
+                    self.assertTrue(conversation._ledger)
+                    self.assertIsNotNone(conversation._connection)
+                    before = helper.view()
+                    launch_count = len(processes)
+                    original = ValueError(f"Fixture {phase} assembly rejected")
+                    if phase == "edit":
+                        cleanup_failures.append(OSError("Fixture provider cleanup failure"))
+                    with mock.patch.object(_help, assembler, side_effect=original):
+                        with self.assertRaisesRegex(OutlineError, str(original)) as rejected:
+                            if phase == "edit":
+                                await helper.propose_edit(before.revision, "관찰을 다듬어 주세요.")
+                            elif phase == "placement":
+                                await helper.add_answers(before.revision, (before.answers[-1].id,))
+                            else:
+                                await helper.transform(before.revision, OutlinePreset.NOVEL)
+                    self.assertIs(type(rejected.exception), OutlineError)
+                    self.assertEqual(str(rejected.exception), str(original))
+                    if phase == "edit":
+                        self.assertIn("Plot conversation cleanup failed: OSError", rejected.exception.__notes__)
+                    self.assertEqual(cleanup_failures, [])
+                    after = helper.view()
+                    self.assertEqual((after.text, after.assessment, after.evaluated_sha256, after.todos,
+                                      after.proposed_edit, after.answers, after.working_context),
+                                     (before.text, before.assessment, before.evaluated_sha256, before.todos,
+                                      before.proposed_edit, before.answers, before.working_context))
+                    self.assertIsNone(conversation._connection)
+                    self.assertEqual((conversation._ledger, conversation._last_call, conversation._last_manifest,
+                                      conversation._last_working_context), ((), None, (), None))
+                    pipes[-1].close.assert_called_once()
+                    processes[-1].wait.assert_awaited_once()
+                    self.assertEqual(len(processes), launch_count)
+                    await helper.reevaluate(after.revision, after.state_revision)
+                    self.assertEqual(len(processes), launch_count + 1)
+                    self.assertNotIn("previous_plot_call_id", calls[-1])
+                    self.assertNotIn("previously_delivered", calls[-1])
+                    self.assertTrue(conversation._ledger)
+                    self.assertEqual(helper.view().text, text)
+                finally:
+                    helper.close()
+                    conversation.close()
+
+            # Observation wrappers preserve both the actual native path and the
+            # original generation check, pausing only A's post-native host check.
+            from threading import Event, get_ident
+            from story_writing_agents import writing_session as session_module
+            from story_writing_agents.writing_outline import OutlineError
+            ready, release = Event(), Event()
+            owner, checks = [], []
+            original_check = session_module._OutlineCallRecording.require_current
+            original_run = session_module.run_plot_outline
+
+            def check(recording):
+                if owner and get_ident() == owner[0]:
+                    checks.append(recording)
+                    if len(checks) == 3:
+                        ready.set()
+                        if not release.wait(5):
+                            raise AssertionError("A host barrier was not released")
+                return original_check(recording)
+
+            admitted_options = []
+
+            async def observe_request(request, **options):
+                nonlocal current
+                current = request
+                admitted_options.append((options["model"], options["effort"], options["timeout_seconds"]))
+                return await original_run(request, **options)
+
+            old = session.open_outline_help(text)
+
+            def run_old():
+                owner.append(get_ident())
+                view = old.view()
+                return asyncio.run(old.reevaluate(view.revision, view.state_revision))
+
+            with mock.patch.object(session_module._OutlineCallRecording, "require_current", check), mock.patch.object(
+                session_module, "run_plot_outline", observe_request,
+            ):
+                pending_old = asyncio.create_task(asyncio.to_thread(run_old))
+                pending_new = None
+                newer = None
+                try:
+                    self.assertTrue(await asyncio.to_thread(ready.wait, 5))
+                    launches_before = len(processes)
+                    old.close()
+                    from story_writing_agents.agents import PLOT_ARCHITECT
+                    c_profile = replace(session._profiles[PLOT_ARCHITECT], model="snapshot-C", effort="low")
+                    d_profile = replace(c_profile, model="snapshot-D", effort="high")
+                    session.update_advice_settings({PLOT_ARCHITECT: c_profile}, None, timeout_seconds=60)
+                    newer = session.open_outline_help(text)
+                    view = newer.view()
+                    pending_new = asyncio.create_task(newer.reevaluate(view.revision, view.state_revision))
+                    await asyncio.sleep(0)
+                    self.assertFalse(pending_new.done())
+                    self.assertEqual(len(processes), launches_before)
+                    session.update_advice_settings({PLOT_ARCHITECT: d_profile}, None, timeout_seconds=173)
+                    release.set()
+                    with self.assertRaises(OutlineError):
+                        await asyncio.wait_for(pending_old, 5)
+                    result = await asyncio.wait_for(pending_new, 5)
+                    self.assertFalse(pending_new.cancelled())
+                    self.assertEqual(result.text, text)
+                    self.assertGreater(len(processes), launches_before)
+                    self.assertTrue(session._plot_conversation._ledger)
+                    self.assertNotIn("previous_plot_call_id", calls[-1])
+                    self.assertNotIn("previously_delivered", calls[-1])
+                    self.assertEqual(admitted_options[-1], ("snapshot-C", "low", 60))
+                    entry = session.list_history(activity="outline_review").entries[0]
+                    self.assertEqual((entry.model, entry.effort, entry.timeout_seconds), ("snapshot-C", "low", 60))
+                    view = newer.view()
+                    await newer.reevaluate(view.revision, view.state_revision)
+                    self.assertEqual(admitted_options[-1], ("snapshot-D", "high", 173))
+                finally:
+                    release.set()
+                    for task in (pending_old, pending_new):
+                        if task is not None and not task.done():
+                            task.cancel()
+                            await asyncio.gather(task, return_exceptions=True)
+                    if newer is not None:
+                        newer.discard(newer.view().revision)
+                    old.close()
+
+            # Close after native completion but before the real host commit
+            # guard acquires authority. The wrapper only controls scheduling.
+            from contextlib import contextmanager
+            from story_writing_agents import WritingSession
+            stopped = WritingSession.create(session.root, "host-close-boundary", codex_executable=Path(sys.executable))
+            host = stopped.open_outline_help(text)
+            draft = text + "\nLast author draft.\n"
+            view = host.open_preview(host.view().revision)
+            host.edit(view.revision, draft, state_revision=view.state_revision)
+            original_commit = host._host_commit
+            host_ready, host_release = Event(), Event()
+            call_count = len(calls)
+
+            @contextmanager
+            def observed_commit():
+                if len(calls) > call_count:
+                    host_ready.set()
+                    if not host_release.wait(5):
+                        raise AssertionError("host commit barrier timed out")
+                with original_commit():
+                    yield
+
+            host._host_commit = observed_commit
+            async def invoke_host():
+                view = host.view()
+                return await host.reevaluate(view.revision, view.state_revision)
+
+            with mock.patch.object(session_module, "run_plot_outline", observe_request):
+                pending_host = asyncio.create_task(asyncio.to_thread(lambda: asyncio.run(invoke_host())))
+                try:
+                    self.assertTrue(await asyncio.to_thread(host_ready.wait, 5))
+                    await asyncio.wait_for(asyncio.to_thread(stopped.close), 5)
+                    self.assertTrue(stopped._closed)
+                    self.assertEqual(host.view().text, draft)
+                finally:
+                    host_release.set()
+                with self.assertRaises(OutlineError):
+                    await asyncio.wait_for(pending_host, 5)
+            with WritingSession(session.root, "host-close-boundary", codex_executable=Path(sys.executable)) as reopened:
+                recovered = reopened.open_outline_help(text)
+                self.assertEqual(recovered.view().text, draft)
+                self.assertTrue(any(entry.status == "failed" for entry in reopened.list_history().entries))
+                recovered.discard(recovered.view().revision)
+
+            # Hold the real common-Git directory lock. Observe the original
+            # flock call only after record_call has entered admission.
+            import fcntl
+            import os
+            locked_session = WritingSession.create(session.root, "locked-admission", codex_executable=Path(sys.executable))
+            locked_help = locked_session.open_outline_help(text)
+            original_record = locked_help._record_call
+            real_flock = fcntl.flock
+            admission_waiting = Event()
+            in_record = []
+
+            @contextmanager
+            def observe_record(request):
+                in_record.append(get_ident())
+                try:
+                    with original_record(request) as recording:
+                        yield recording
+                finally:
+                    in_record.clear()
+
+            def observe_flock(descriptor, operation):
+                if in_record and get_ident() == in_record[0] and operation == fcntl.LOCK_EX:
+                    admission_waiting.set()
+                return real_flock(descriptor, operation)
+
+            locked_help._record_call = observe_record
+            descriptor = os.open(session.root / ".git", os.O_RDONLY)
+            real_flock(descriptor, fcntl.LOCK_EX)
+            pending_admission = None
+            pending_close = None
+            calls_before_lock = len(calls)
+
+            def request_while_locked():
+                view = locked_help.view()
+                return asyncio.run(locked_help.reevaluate(view.revision, view.state_revision))
+
+            with mock.patch.object(fcntl, "flock", observe_flock):
+                try:
+                    pending_admission = asyncio.create_task(asyncio.to_thread(request_while_locked))
+                    self.assertTrue(await asyncio.to_thread(admission_waiting.wait, 5))
+                    pending_close = asyncio.create_task(asyncio.to_thread(locked_session.close))
+                    async def stop_signalled():
+                        while not locked_session._plot_conversation._stopping:
+                            await asyncio.sleep(0.001)
+                    await asyncio.wait_for(stop_signalled(), 5)
+                    self.assertFalse(pending_close.done())
+                    self.assertEqual(len(calls), calls_before_lock)
+                    with self.assertRaises(OutlineUnavailable):
+                        locked_session._plot_conversation.require_admissions()
+                finally:
+                    real_flock(descriptor, fcntl.LOCK_UN)
+                    os.close(descriptor)
+                try:
+                    with self.assertRaises(OutlineError):
+                        await asyncio.wait_for(pending_admission, 5)
+                    await asyncio.wait_for(pending_close, 5)
+                    self.assertTrue(locked_session._closed)
+                    self.assertEqual(len(calls), calls_before_lock)
+                    self.assertEqual(locked_help.view().text, text)
+                finally:
+                    await asyncio.wait_for(asyncio.to_thread(locked_session.close), 5)
+
+    async def _observe_plot_lease(self, conversation, entered, label):
+        async with conversation.host_turn():
+            entered.append(label)
+
     async def _exercise_webkit_item_review(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio
 
@@ -2645,7 +3155,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             "importance": "improvement", "task": "Describe the shopkeeper.",
             "reason": "Make the observed actor clear.", "evidence": quotes["experience"],
         }]))
-        helper = OutlineHelp(text, provider)
+        invalidations = []
+        helper = OutlineHelp(text, provider, invalidate_provider=lambda: invalidations.append(True))
         helper.enable_item_review()
         view = helper.open_preview(helper.view().revision)
         view = await helper.reevaluate(view.revision, view.state_revision)
@@ -2769,12 +3280,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         newer = edited.replace("It opens early.", "A quiet crowd gathers.")
         try:
             helper.edit(during.revision, newer, state_revision=during.state_revision)
+            newer_state = helper.view()
+            invalidations_before_stale = len(invalidations)
         finally:
             release.set()
         with self.assertRaises(OutlineStale):
             await turn
         view = helper.view()
         self.assertEqual(view.text, newer)
+        self.assertEqual((view.todos, view.working_context, view.answers, view.proposed_edit, view.evaluated_sha256),
+                         (newer_state.todos, newer_state.working_context, newer_state.answers,
+                          newer_state.proposed_edit, newer_state.evaluated_sha256))
+        self.assertGreater(len(invalidations), invalidations_before_stale)
 
         async def unchecked_task(request):
             return scoped(request, ("experience",), covered=("experience",), omit=True)
@@ -6428,7 +6945,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                          for number in range(1, 9))
         dialogue += ({"role": "plot", "text": "What did the visitor notice?"},)
         request = _plot.guide_request(structure, source, dialogue, "experience", ())
-        from story_writing_agents.writing_outline.codex import _source_changes, _source_manifest
+        from story_writing_agents.writing_outline.transport import _source_changes, _source_manifest
         switched = _plot.guide_request(structure, source, dialogue, "reflection", ())
         self.assertEqual(_source_changes(_source_manifest(request), _source_manifest(switched)), [])
         changed_source = source.replace("빵 냄새.", "고소한 빵 냄새.")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
-from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
@@ -13,9 +13,9 @@ from uuid import uuid4
 
 import json
 
-from ..errors import AdvisoryResponseTimeout
+from ..errors import AdvisoryResponseTimeout, AdvisoryReviewSchemaError
 from ..writing_response_metadata import ResponseMetadata
-from ..advisory_native_read import CodexNativeReviewSchemaError, NativeVirtualSnapshot
+from ..advisory_native_read import NativeVirtualSnapshot
 from ..writing_artifacts import ArtifactReference, MAX_VIEWER_UTF8_BYTES
 from ..writing_artifacts.selection import (
     ArtifactReferenceSelection, ArtifactSelectionAccess, ArtifactSelectionCapture, ArtifactSelectionStatus,
@@ -316,6 +316,9 @@ class OutlineHelp:
         restore: OutlineRestore | None = None,
         persistence: OutlinePersistence | None = None,
         invalidate_provider: Callable[[], None] | None = None,
+        provider_lease: Callable[[], AbstractAsyncContextManager[None]] | None = None,
+        capture_execution: Callable[[], AbstractContextManager[None]] | None = None,
+        host_commit: Callable[[], AbstractContextManager[None]] | None = None,
         reference_access: ArtifactSelectionAccess | None = None,
     ) -> None:
         _validate_text(buffer)
@@ -325,6 +328,9 @@ class OutlineHelp:
         self._take_history_warnings = take_history_warnings
         self._persistence = persistence
         self._invalidate_provider = invalidate_provider
+        self._provider_lease = provider_lease
+        self._capture_execution = capture_execution
+        self._host_commit = host_commit
         self._reference_access = reference_access
         self._reference_selections: tuple[ArtifactReferenceSelection, ...] = ()
         self._reference_statuses: tuple[ArtifactSelectionStatus, ...] = ()
@@ -662,6 +668,15 @@ class OutlineHelp:
         if self._invalidate_provider is not None:
             self._invalidate_provider()
 
+    def _commit_guard(self) -> AbstractContextManager[None]:
+        return self._host_commit() if self._host_commit is not None else nullcontext()
+
+    def _retire_failed_provider(self, error: BaseException) -> None:
+        try:
+            self._retire_provider()
+        except BaseException as cleanup:
+            error.add_note(f"Plot conversation cleanup failed: {type(cleanup).__name__}")
+
     def _proposal_problem(self, record: OutlineProposalRecord) -> str | None:
         if record.historical or record.status != "pending" or record.candidate is None:
             return record.reason or "이전 제안을 적용할 수 없습니다. 현재 작업에서 새 제안을 요청하세요."
@@ -867,6 +882,13 @@ class OutlineHelp:
                         self._persistence_notices.pop("checkpoint", None)
                     self._persistence_notices[notice.area] = notice
 
+    def _checkpoint_if_open(self) -> None:
+        try:
+            with self._commit_guard():
+                self._checkpoint()
+        except OutlineUnavailable:
+            pass
+
     def persistence_notices(self) -> tuple[OutlinePersistenceNotice, ...]:
         with self._guard:
             return tuple(self._persistence_notices.values())
@@ -884,7 +906,7 @@ class OutlineHelp:
         """Discuss one topic and evaluate an unchanged working draft."""
         with self._read(revision, state_revision=state_revision, evaluating=_reevaluate):
             before = self.view().required_remaining
-            with self._guard:
+            with self._commit_guard(), self._guard:
                 review = self._review or OutlineReviewState()
                 restored = False
                 if not _reevaluate and _action is None and answer is None:
@@ -899,7 +921,7 @@ class OutlineHelp:
             if pending is not None:
                 directed = await self._resume_transition(revision, latest_state, pending)
             elif restored:
-                self._checkpoint()
+                self._checkpoint_if_open()
                 return self.view()
             else:
                 directed = await self._guide(revision, answer, focus=focus, state_revision=state_revision,
@@ -920,7 +942,7 @@ class OutlineHelp:
         captured = None
         directed = None
         try:
-            with self._guard:
+            with self._commit_guard(), self._guard:
                 self._check(revision, state_revision=state_revision)
                 required_before = self.view().required_remaining
                 if focus is not None and not is_current_scope(focus, self._structure):
@@ -982,7 +1004,7 @@ class OutlineHelp:
                 self._checkpoint(frame)
 
             async with self._receive(request, admitted=admitted) as result:
-                with self._guard:
+                with self._commit_guard(), self._guard:
                     self._check(revision, state_revision=captured)
                     routing = None if reevaluate else result.response["work_transition"]
                     if routing is None:
@@ -1013,10 +1035,8 @@ class OutlineHelp:
                             None if routing is None else routing["continuation_input"],
                         )
         except OutlineStale:
-            self._retire_provider()
             raise
         except OutlineUnavailable as error:
-            self._retire_provider()
             if not reevaluate or isinstance(error.__cause__, AdvisoryResponseTimeout):
                 self._record_evaluation_failure(revision, captured, str(error), action=action)
                 raise
@@ -1026,12 +1046,11 @@ class OutlineHelp:
         except ValueError as error:
             if captured is None:
                 raise
-            self._retire_provider()
             message = f"{error} {_MANUAL_REVIEW_MESSAGE}" if reevaluate else str(error)
             self._record_evaluation_failure(revision, captured, message, action=action)
-            raise OutlineError(message) from None
+            raise _outline_rejection(error, message) from None
         finally:
-            self._checkpoint()
+            self._checkpoint_if_open()
         return directed
 
     async def reevaluate(self, revision: int, state_revision: int) -> OutlineView:
@@ -1063,7 +1082,7 @@ class OutlineHelp:
         work_key = directed.transition_work_key
         assert work_key is not None and directed.answer_id is not None
         kind, _, identity = work_key.partition(":")
-        with self._guard:
+        with self._commit_guard(), self._guard:
             self._check(revision, state_revision=directed.state_revision)
             if kind == "todo":
                 self._select_todo_work(identity)
@@ -1089,7 +1108,7 @@ class OutlineHelp:
                 self._pending_transitions[work_key] = pending
             self._notice = "작업을 전환했습니다."
             selected_state = self._state_revision
-        self._checkpoint()
+        self._checkpoint_if_open()
         if not should_continue or pending is None:
             return replace(directed, state_revision=selected_state, transition_work_key=None)
         return await self._resume_transition(revision, selected_state, pending)
@@ -1097,7 +1116,7 @@ class OutlineHelp:
     async def _resume_transition(
         self, revision: int, state_revision: int, pending: OutlineTransition,
     ) -> _GuideDirection | None:
-        with self._guard:
+        with self._commit_guard(), self._guard:
             self._check(revision, state_revision=state_revision)
             kind, _, identity = pending.work_key.partition(":")
             assert pending.work_key == self._work_key()
@@ -1202,7 +1221,7 @@ class OutlineHelp:
 
     async def follow_up(self, revision: int, state_revision: int, *, proposal_id: str | None = None) -> OutlineView:
         with self._read(revision, state_revision=state_revision):
-            with self._guard:
+            with self._commit_guard(), self._guard:
                 feedback = self._feedback_for_current() if proposal_id is None else next(
                     (item for item in self._active_feedback() if item.proposal_id == proposal_id), None)
                 if feedback is None or self._work_paused:
@@ -1213,20 +1232,23 @@ class OutlineHelp:
                 self._state_revision += 1
                 captured = self._state_revision
                 current_focus = self._review.current_section if self._review is not None else None
-            self._checkpoint()
+            self._checkpoint_if_open()
             try:
                 await self._guide(revision, focus=current_focus or feedback.scope, state_revision=captured,
                                   action={"kind": feedback.action, "proposal_id": feedback.proposal_id,
                                           "reason": feedback.reason, "todo_id": feedback.todo_id,
                                           "required_scopes": self._feedback_scopes(feedback)})
             except BaseException:
-                with self._guard:
-                    if feedback.proposal_id in self._pending_feedback:
-                        self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
-                        self._state_revision += 1
-                self._checkpoint()
+                try:
+                    with self._commit_guard(), self._guard:
+                        if feedback.proposal_id in self._pending_feedback:
+                            self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
+                            self._state_revision += 1
+                except OutlineUnavailable:
+                    pass
+                self._checkpoint_if_open()
                 raise
-            with self._guard:
+            with self._commit_guard(), self._guard:
                 self._check(revision)
                 if feedback.proposal_id in self._pending_feedback:
                     if self._last_feedback_valid:
@@ -1237,7 +1259,7 @@ class OutlineHelp:
                         if feedback.action == "applied" and feedback.required_before == 1:
                             self._notice += " " + _MANUAL_REVIEW_MESSAGE
                     self._state_revision += 1
-            self._checkpoint()
+            self._checkpoint_if_open()
             if feedback.action == "applied":
                 await self._maybe_complete(revision, feedback.required_before)
         return self.view()
@@ -1252,7 +1274,7 @@ class OutlineHelp:
             feedback = None
             captured = state_revision
             try:
-                with self._guard:
+                with self._commit_guard(), self._guard:
                     previous = self._review or OutlineReviewState()
                     applied: tuple[str, ...] = ()
                     self._item_review_enabled = True
@@ -1308,7 +1330,7 @@ class OutlineHelp:
                     self._checkpoint()
 
                 async with self._receive(request, admitted=admitted) as response:
-                    with self._guard:
+                    with self._commit_guard(), self._guard:
                         self._check(revision, state_revision=captured)
                         updated, _ = reconcile_item_review(
                             previous, self._structure, self._text, response.response,
@@ -1350,55 +1372,61 @@ class OutlineHelp:
                     ))
             except BaseException as error:
                 if not isinstance(error, (OutlineBusy, OutlineStale)):
-                    with self._guard:
-                        if not self._closed and revision == self._revision and captured == self._state_revision:
-                            if feedback is not None and feedback.proposal_id in self._pending_feedback:
-                                self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
-                                self._state_revision += 1
-                            self._notice = "항목 검토를 완료하지 못했습니다. 변경한 초안을 유지하고 검토만 다시 할 수 있습니다."
+                    try:
+                        with self._commit_guard(), self._guard:
+                            if not self._closed and revision == self._revision and captured == self._state_revision:
+                                if feedback is not None and feedback.proposal_id in self._pending_feedback:
+                                    self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
+                                    self._state_revision += 1
+                                self._notice = "항목 검토를 완료하지 못했습니다. 변경한 초안을 유지하고 검토만 다시 할 수 있습니다."
+                    except OutlineUnavailable:
+                        pass
                 if isinstance(error, ValueError) and not isinstance(error, OutlineError):
-                    raise OutlineError(str(error)) from None
+                    raise _outline_rejection(error) from None
                 raise
             finally:
-                self._checkpoint()
+                self._checkpoint_if_open()
         return self.view()
 
     async def _maybe_complete(
         self, revision: int, before: int, *, requested: _GuideDirection | None = None,
     ) -> None:
-        with self._guard:
-            if self._closed or self._revision != revision or self._work_paused:
-                return
-            if requested is not None and requested.state_revision != self._state_revision:
-                return
-            kind = requested.evaluation_kind if requested is not None else "none"
-            current = self.view()
-            if kind == "confirm_completion" and self._evaluation_state() == "current":
-                self._notice = ("현재 전체 개요 평가에서 필수 작성 조건의 충족을 확인했습니다." if current.complete
-                                else "현재 유효한 전체 개요 평가에서 아직 해결해야 할 작성 조건을 확인했습니다.")
-                return
-            if kind == "none":
-                # A transition can have two independently assessed turns. Only
-                # a genuine 1→0 event in one turn qualifies, never a count drop
-                # in one combined with unrelated verification in the other.
-                resolved_last = (requested.resolved_last_required if requested is not None else
-                                 self._last_local_verified and before == 1)
-                if before == 1 and current.required_remaining == 0 and (
-                    not resolved_last or current.actual_required_unmet
-                ) and self._evaluation_state() != "current":
-                    reason = ("실제 필수 작성 조건이 남아 있습니다." if current.actual_required_unmet
-                              else "마지막 필수 작업의 해결 근거가 확인되지 않았습니다.")
-                    self._notice = " ".join(filter(None, (self._notice, reason, _MANUAL_REVIEW_MESSAGE)))
-                if (not resolved_last or current.required_remaining != 0 or current.actual_required_unmet
-                        or self._evaluation_state() == "current"):
+        try:
+            with self._commit_guard(), self._guard:
+                if self._closed or self._revision != revision or self._work_paused:
                     return
-                action = {"kind": "completion"}
-            else:
-                # The validated GUIDE supplies the current writer's explicit
-                # intent. The actual whole review is a separate invocation.
-                action = {"kind": kind, "source": "author"}
-            captured = self._state_revision
-            self._evaluating = True
+                if requested is not None and requested.state_revision != self._state_revision:
+                    return
+                kind = requested.evaluation_kind if requested is not None else "none"
+                current = self.view()
+                if kind == "confirm_completion" and self._evaluation_state() == "current":
+                    self._notice = ("현재 전체 개요 평가에서 필수 작성 조건의 충족을 확인했습니다." if current.complete
+                                    else "현재 유효한 전체 개요 평가에서 아직 해결해야 할 작성 조건을 확인했습니다.")
+                    return
+                if kind == "none":
+                    # A transition can have two independently assessed turns. Only
+                    # a genuine 1→0 event in one turn qualifies, never a count drop
+                    # in one combined with unrelated verification in the other.
+                    resolved_last = (requested.resolved_last_required if requested is not None else
+                                     self._last_local_verified and before == 1)
+                    if before == 1 and current.required_remaining == 0 and (
+                        not resolved_last or current.actual_required_unmet
+                    ) and self._evaluation_state() != "current":
+                        reason = ("실제 필수 작성 조건이 남아 있습니다." if current.actual_required_unmet
+                                  else "마지막 필수 작업의 해결 근거가 확인되지 않았습니다.")
+                        self._notice = " ".join(filter(None, (self._notice, reason, _MANUAL_REVIEW_MESSAGE)))
+                    if (not resolved_last or current.required_remaining != 0 or current.actual_required_unmet
+                            or self._evaluation_state() == "current"):
+                        return
+                    action = {"kind": "completion"}
+                else:
+                    # The validated GUIDE supplies the current writer's explicit
+                    # intent. The actual whole review is a separate invocation.
+                    action = {"kind": kind, "source": "author"}
+                captured = self._state_revision
+                self._evaluating = True
+        except OutlineUnavailable:
+            return
         try:
             await self._guide(revision, state_revision=captured, reevaluate=True, action=action)
         except OutlineError:
@@ -1572,7 +1600,7 @@ class OutlineHelp:
                             text = append_structured_answer(text, placement["section"], placement["detail"], raw)
                         else:
                             text = append_to_section(text, destination(placement), raw)
-                    with self._guard:
+                    with self._commit_guard(), self._guard:
                         self._check(revision, state_revision=captured)
                         self._replace(text)
                         self._applied.update(answer_ids)
@@ -1583,7 +1611,7 @@ class OutlineHelp:
                 raise
             except ValueError as error:
                 self._record_rejection(revision, error)
-        self._checkpoint()
+        self._checkpoint_if_open()
         return self.view()
 
     async def propose_edit(
@@ -1616,7 +1644,7 @@ class OutlineHelp:
 
             try:
                 async with self._receive(proposal_request, admitted=admitted) as result:
-                    with self._guard:
+                    with self._commit_guard(), self._guard:
                         self._check(revision, state_revision=captured)
                         self._record_edit(original, units, result.response, history_record_id=result.record_id)
                         if result.record_id is not None:
@@ -1634,7 +1662,7 @@ class OutlineHelp:
             except ValueError as error:
                 self._record_rejection(revision, error)
             finally:
-                self._checkpoint()
+                self._checkpoint_if_open()
         return self.view()
 
     def _require_proposal(self, proposal_id: str) -> tuple[OutlineEdit, str]:
@@ -1731,7 +1759,7 @@ class OutlineHelp:
                     converted = assemble_conversion(source, preset, plan)
                     if self._structure.structured:
                         converted = upgrade_outline(converted)
-                    with self._guard:
+                    with self._commit_guard(), self._guard:
                         self._check(revision, state_revision=captured)
                         self._replace(converted)
                         self._preview = True
@@ -1745,11 +1773,14 @@ class OutlineHelp:
                 raise
             except ValueError as error:
                 self._record_rejection(revision, error)
-            self._checkpoint()
+            self._checkpoint_if_open()
             # Keep the conversion lease through the follow-up evaluation so an
             # author edit cannot interleave between the two phases.
-            with self._guard:
-                self._evaluating = True
+            try:
+                with self._commit_guard(), self._guard:
+                    self._evaluating = True
+            except OutlineUnavailable:
+                return self.view()
             try:
                 await self._guide(converted_revision, reevaluate=True)
             except OutlineError:
@@ -2192,6 +2223,17 @@ class OutlineHelp:
     async def _receive(
         self, request: OutlineRequest, *, admitted: Callable[[str | None], None] | None = None,
     ) -> AsyncIterator[_OutlineResult]:
+        execution = self._capture_execution() if self._capture_execution is not None else nullcontext()
+        with execution:
+            lease = self._provider_lease() if self._provider_lease is not None else nullcontext()
+            async with lease:
+                async with self._receive_admitted(request, admitted=admitted) as result:
+                    yield result
+
+    @asynccontextmanager
+    async def _receive_admitted(
+        self, request: OutlineRequest, *, admitted: Callable[[str | None], None] | None = None,
+    ) -> AsyncIterator[_OutlineResult]:
         if not request.writer_task.get("work_id"):
             request = replace(request, writer_task={**request.writer_task, "work_id": self._provider_work_id})
         context = self._record_call(request) if self._record_call is not None else nullcontext(None)
@@ -2199,59 +2241,73 @@ class OutlineHelp:
             with context as recording:
                 record_id = getattr(recording, "record_id", None)
                 if admitted is not None:
-                    admitted(record_id)
+                    with self._commit_guard():
+                        admitted(record_id)
                 try:
-                    if recording is None:
-                        response = await self._provider(request)
-                    else:
-                        response = await self._provider(request, observer=recording.observe)
-                except AdvisoryResponseTimeout:
-                    raise
-                except (OSError, RuntimeError, ValueError) as error:
-                    if isinstance(error, OutlineUnavailable):
+                    try:
+                        if recording is None:
+                            response = await self._provider(request)
+                        else:
+                            response = await self._provider(request, observer=recording.observe)
+                    except AdvisoryResponseTimeout:
                         raise
-                    if isinstance(error, CodexNativeReviewSchemaError):
-                        if message := quality_response_error(request, error.candidate):
-                            raise OutlineUnavailable(message) from None
-                    raise OutlineUnavailable("Plot could not complete the request. You can continue editing.") from None
-                delivered = ()
-                if isinstance(response, OutlineProviderResult):
-                    delivered = response.delivered
-                    response = response.response
-                validate_response(request, response)
-                request.reference_index.validate_delivered(delivered)
-                require_current = getattr(recording, "require_current", None)
-                if callable(require_current):
-                    require_current()
-                wire_response = None
-                if request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW):
-                    wire_response = response
-                    response = dict(response)
-                    if request.phase is OutlinePhase.GUIDE:
-                        response["continuity_basis"] = continuity_keys(response["continuity_basis"])
-                    else:
-                        evaluation = dict(response["evaluation"])
-                        assessments = evaluation.pop("scope_assessments")
-                        response["evaluation"] = evaluation
-                        response["scope_assessments"] = [] if assessments is None else [
-                            dict(row, section=scope) for scope, row in assessments.items()]
-                result = _OutlineResult(response, record_id=record_id, wire_response=wire_response)
-                yield result
+                    except (OSError, RuntimeError, ValueError) as error:
+                        if isinstance(error, OutlineUnavailable):
+                            raise
+                        message = None
+                        if isinstance(error, AdvisoryReviewSchemaError):
+                            message = quality_response_error(request, error.candidate)
+                        unavailable = OutlineUnavailable(
+                            message or "Plot could not complete the request. You can continue editing."
+                        )
+                        _copy_failure_notes(error, unavailable)
+                        raise unavailable from None
+                    delivered = ()
+                    if isinstance(response, OutlineProviderResult):
+                        delivered = response.delivered
+                        response = response.response
+                    validate_response(request, response)
+                    request.reference_index.validate_delivered(delivered)
+                    require_current = getattr(recording, "require_current", None)
+                    if callable(require_current):
+                        require_current()
+                    wire_response = None
+                    if request.phase in (OutlinePhase.GUIDE, OutlinePhase.REVIEW):
+                        wire_response = response
+                        response = dict(response)
+                        if request.phase is OutlinePhase.GUIDE:
+                            response["continuity_basis"] = continuity_keys(response["continuity_basis"])
+                        else:
+                            evaluation = dict(response["evaluation"])
+                            assessments = evaluation.pop("scope_assessments")
+                            response["evaluation"] = evaluation
+                            response["scope_assessments"] = [] if assessments is None else [
+                                dict(row, section=scope) for scope, row in assessments.items()]
+                    result = _OutlineResult(response, record_id=record_id, wire_response=wire_response)
+                    yield result
+                except BaseException as error:
+                    # The thread may already contain this failed turn. Its
+                    # delivery ledger cannot be reused by the next request.
+                    self._retire_failed_provider(error)
+                    raise
                 if recording is not None:
                     recording.finish("completed", response=result.history_response())
                 displayed = result.displayed
                 if displayed is not None and displayed.response_metadata is not None:
                     metadata = getattr(recording, "response_metadata", None)
-                    with self._guard:
-                        updated = replace(
-                            displayed, response_metadata=metadata or displayed.response_metadata,
-                            response_record_id=result.record_id, response_id=result.record_id or uuid4().hex,
-                        )
-                        if self._guidance is displayed:
-                            self._guidance = updated
-                        key = self._work_key()
-                        if self._work_guidance.get(key) is displayed:
-                            self._work_guidance[key] = updated
+                    try:
+                        with self._commit_guard(), self._guard:
+                            updated = replace(
+                                displayed, response_metadata=metadata or displayed.response_metadata,
+                                response_record_id=result.record_id, response_id=result.record_id or uuid4().hex,
+                            )
+                            if self._guidance is displayed:
+                                self._guidance = updated
+                            key = self._work_key()
+                            if self._work_guidance.get(key) is displayed:
+                                self._work_guidance[key] = updated
+                    except OutlineUnavailable:
+                        return
                     captured = _plot_responses.get()
                     if captured is not None and captured[0] is self:
                         captured[1].append((request.phase.value, updated))
@@ -2261,33 +2317,42 @@ class OutlineHelp:
     def _record_evaluation_failure(
         self, revision: int, state: int | None, message: str, *, action: dict[str, object] | None,
     ) -> None:
-        with self._guard:
-            if not self._closed and revision == self._revision and state == self._state_revision:
-                # Admission already made the evaluation pending. A later
-                # author decision must not be overwritten by this failure.
-                self._notice = message
-                feedback = self._pending_feedback.get(action.get("proposal_id")) if action is not None and action.get("kind") == "applied" else None
-                if feedback is not None and feedback.required_before == 1 and not self._work_paused:
-                    self._notice = "반영 후 필수 작업의 해결을 확인하지 못했습니다. " + _MANUAL_REVIEW_MESSAGE
-                if self._evaluating and self._review is not None:
-                    failed = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
-                    if failed != self._review:
-                        self._review = failed
-                        self._state_revision += 1
+        try:
+            with self._commit_guard(), self._guard:
+                if not self._closed and revision == self._revision and state == self._state_revision:
+                    # Admission already made the evaluation pending. A later
+                    # author decision must not be overwritten by this failure.
+                    self._notice = message
+                    feedback = self._pending_feedback.get(action.get("proposal_id")) if action is not None and action.get("kind") == "applied" else None
+                    if feedback is not None and feedback.required_before == 1 and not self._work_paused:
+                        self._notice = "반영 후 필수 작업의 해결을 확인하지 못했습니다. " + _MANUAL_REVIEW_MESSAGE
+                    if self._evaluating and self._review is not None:
+                        failed = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
+                        if failed != self._review:
+                            self._review = failed
+                            self._state_revision += 1
+        except OutlineUnavailable:
+            pass
 
     def _record_rejection(self, revision: int, error: ValueError) -> NoReturn:
-        with self._guard:
-            if not self._closed and revision == self._revision:
-                self._notice = str(error)
-        raise OutlineError(str(error)) from None
+        try:
+            with self._commit_guard(), self._guard:
+                if not self._closed and revision == self._revision:
+                    self._notice = str(error)
+        except OutlineUnavailable:
+            pass
+        raise _outline_rejection(error) from None
 
     def _record_unavailable(self, revision: int, error: OutlineUnavailable) -> None:
-        with self._guard:
-            if not self._closed and revision == self._revision:
-                self._notice = (
-                    str(error) if isinstance(error.__cause__, AdvisoryResponseTimeout)
-                    else "Plot could not complete the request. You can continue editing."
-                )
+        try:
+            with self._commit_guard(), self._guard:
+                if not self._closed and revision == self._revision:
+                    self._notice = (
+                        str(error) if isinstance(error.__cause__, AdvisoryResponseTimeout)
+                        else "Plot could not complete the request. You can continue editing."
+                    )
+        except OutlineUnavailable:
+            pass
 
     def _record_edit(self, original: str, units: tuple[SourceUnit, ...], reply: dict[str, object],
                      *, history_record_id: str | None = None) -> None:
@@ -2577,6 +2642,17 @@ class OutlineHelp:
         ):
             return None
         return OutlinePresetSuggestion(preset, proposal["reason"], uuid4().hex), identity
+
+
+def _outline_rejection(error: ValueError, message: str | None = None) -> OutlineError:
+    rejection = OutlineError(str(error) if message is None else message)
+    _copy_failure_notes(error, rejection)
+    return rejection
+
+
+def _copy_failure_notes(error: BaseException, target: BaseException) -> None:
+    for note in getattr(error, "__notes__", ()):
+        target.add_note(note)
 
 
 def _digest(text: str) -> str:
