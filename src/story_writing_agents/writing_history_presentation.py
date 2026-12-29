@@ -769,11 +769,17 @@ def outline_dialogue_turn(
     timeout = next((event.content.get("message") for event in reversed(detail.events)
                     if event.kind == "outcome" and event.content.get("outcome") == "timeout"), None)
     displayed_response = "\n".join(filter(None, (message, question))) or None
+    response_metadata = _displayed_response_metadata(detail, message, question)
+    output_work_key = work_key if (
+        plot_accepted is True and response_metadata is not None and work_key is not None
+        and work_key.startswith(("todo:", "scope:")) and work_key != "scope:overall"
+    ) else None
     return {
         "id": detail.entry.record_id, "work_key": work_key,
+        "output_work_key": output_work_key,
         "text": author if isinstance(author, str) else None,
         "response": displayed_response,
-        "response_metadata": _displayed_response_metadata(detail, message, question),
+        "response_metadata": response_metadata,
         "message": message, "question": question,
         "error": display_notice(timeout) if isinstance(timeout, str) else None,
         "accepted": detail.entry.acceptance == "accepted" or plot_accepted is True,

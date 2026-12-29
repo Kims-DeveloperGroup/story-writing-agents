@@ -6983,6 +6983,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual((writer["work_key"], response["work_key"]),
                              ("scope:reflection", "scope:reflection"))
             self.assertIsNone(writer["response"])
+            self.assertIsNone(writer["output_work_key"])
+            self.assertEqual(response["output_work_key"], "scope:reflection")
+            live_reflection, = outline("view")["settled_request"]["responses"]
+            self.assertEqual(live_reflection["work_key"], "scope:reflection")
             self.assertFalse(any(routing_message in (turn["response"] or "") for turn in turns))
 
             phase_start = len(outline_phases)

@@ -117,6 +117,7 @@ class OutlineGuidance:
     response_metadata: ResponseMetadata | None = field(default=None, compare=False)
     response_record_id: str | None = field(default=None, compare=False)
     response_id: str | None = field(default=None, compare=False)
+    work_key: str | None = field(default=None, compare=False)
 
 
 _plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
@@ -476,6 +477,7 @@ class OutlineHelp:
                 guidance = OutlineGuidance(
                     turn.plot_message, turn.plot_question, response_metadata=turn.response_metadata,
                     response_record_id=ref.record_id, response_id=ref.record_id,
+                    work_key=ref.work_key if turn.response_metadata is not None and ref.work_key != "scope:overall" else None,
                 )
                 if ref.work_key is None:
                     legacy_guidance = guidance
@@ -2894,10 +2896,11 @@ class OutlineHelp:
             label = scope_label(proposal[0].section or "overall", structured=self._structure.structured)
             question_kind = "proposal_guide"
             question_text = f"{label}의 다른 표현을 보고 싶거나 직접 쓴 문장이 있다면 보내 주세요."
+        work_key = self._work_key()
         self._guidance = OutlineGuidance(
             message, question_text, destination_, ResponseMetadata() if provider_text else None,
+            work_key=work_key if provider_text and work_key != "scope:overall" else None,
         )
-        work_key = self._work_key()
         if not basis_overflow:
             self._work_guidance[work_key] = self._guidance
             self._continuations[work_key] = OutlineContinuation(work_key, history_record_id, question_kind,

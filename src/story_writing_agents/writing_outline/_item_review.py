@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Iterable
 
 from ._catalog import FIELD_SPEC_REVISION
-from ._document import OutlineStructure, substantive_evidence, within_scope
+from ._document import OutlineStructure, scope_label, substantive_evidence, within_scope
 from ._review import (
     OutlineItemReview, OutlineItemReviewFinding, OutlineItemReviewResult,
     OutlineReviewState, OutlineScopeReview, OutlineTodo, evaluation_rule_current, omitted_optional_scopes,
@@ -382,13 +382,28 @@ def reconcile_item_review(
         replace(item, coverage="insufficient", summary="관련 작업의 검토 결과나 근거를 확인하지 못했습니다.")
         if item.scope in rejected else item for item in findings
     ]
+    relationship_complete = relationship is not None and relationship.coverage == "complete"
+    work_key = None
+    if plan.current_todo_id and (relationship_complete or _overlap(complete, plan.current)):
+        work_key = "todo:" + plan.current_todo_id
+    elif (plan.current_todo_id is None and review.current_section not in (None, "overall")
+          and _under(review.current_section, complete)):
+        work_key = "scope:" + review.current_section
+    completed_task = None
     if review.current_todo_id == plan.current_todo_id and plan.current_todo_id and updated.current_todo_id is None:
         updated = replace(updated, current_section=None)
-    message = reply["message"] if complete or relationship is not None and relationship.coverage == "complete" else (
+        todo = next((item for item in updated.todos if item.id == plan.current_todo_id), None)
+        if (work_key is not None and todo is not None and todo_status(todo, structure) is OutlineTodoStatus.COMPLETED
+                and (relationship_complete or len(targets := _todo_scopes(todo)) == 1
+                     and todo.scope != "overall" and _under(targets[0], complete))):
+            completed_task = (scope_label(todo.scope, structured=structure.structured)
+                              if todo.id.startswith("structure:") else todo.task)
+    message = reply["message"] if complete or relationship_complete else (
         "검토를 완료하지 못했습니다. 근거가 확인되지 않은 항목을 다시 검토할 수 있습니다."
     )
     result = OutlineItemReviewResult(result_id, message, tuple(findings), plan.current, plan.current_todo_id,
-                                    relationship, plan.basis, FIELD_SPEC_REVISION)
+                                    relationship, plan.basis, FIELD_SPEC_REVISION,
+                                    work_key=work_key, completed_task=completed_task)
     premises = {key for item in reply["dependencies"] for key in item["requires"]}
     unavailable = {
         key for key in premises if key.startswith("idea:") or key in ("context_updates", "review_recommendation")

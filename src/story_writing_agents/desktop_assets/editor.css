@@ -1689,6 +1689,43 @@ pre.advice-copy { margin: 0; min-width: 0; }
 #outline-edit-label { color: var(--ink); }
 #outline-edit-target { color: var(--muted); font: 600 13px / 18px Inter, system-ui, sans-serif; }
 #outline-edit-reason { color: var(--muted); font-size: 13px; line-height: 19px; }
+.outline-work-transition {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font: 600 13px / 19px Inter, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.outline-work-transition::before, .outline-work-transition::after {
+  content: "";
+  flex: 1 0 12px;
+  border-top: 1px solid var(--line);
+}
+.outline-review-completion {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.outline-review-completion > span {
+  padding-inline: 6px;
+  border-radius: 6px;
+  background: var(--success-soft);
+  color: var(--success);
+}
+#outline-next-recommendation { gap: 4px; }
+#outline-next-recommendation-label { margin: 0; }
+#outline-next-recommendation-todo {
+  width: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#outline-next-recommendation-reason { color: var(--muted); }
 .outline-item-review-result details { padding-block: 6px; border-top: 1px solid var(--line); }
 .outline-item-review-result summary { cursor: pointer; font-weight: 600; }
 .outline-item-review-result details p { margin-top: 6px; }

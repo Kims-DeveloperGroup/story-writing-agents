@@ -339,10 +339,9 @@
         <div class="outline-work-heading">
           <p class="eyebrow" id="outline-focus" hidden></p>
           <p id="outline-selected-target" hidden></p>
+          <button type="button" class="quiet" data-outline-action="retry-start-todo" hidden>첫 응답 다시 요청</button>
           <p id="outline-recommended" hidden></p>
           <p id="outline-recommendation-reason" hidden></p>
-          <button type="button" class="quiet" data-outline-action="retry-start-todo" hidden>첫 응답 다시 요청</button>
-          <p id="outline-next-work" hidden></p>
           <p id="outline-review-recommendation" hidden></p>
           <p id="outline-work-paused" hidden>현재 작업을 마쳤습니다.</p>
         </div>
@@ -437,6 +436,13 @@
             <p id="outline-opinion-quote" class="outline-opinion-quote"></p>
             <p id="outline-opinion-error" class="error" role="status" hidden></p>
           </div>
+          <section id="outline-next-recommendation" class="outline-composer-context"
+                   aria-labelledby="outline-next-recommendation-label" hidden>
+            <h4 id="outline-next-recommendation-label" class="eyebrow">다음 추천 작업</h4>
+            <button type="button" id="outline-next-recommendation-todo"
+                    aria-describedby="outline-next-recommendation-reason"></button>
+            <p id="outline-next-recommendation-reason" hidden></p>
+          </section>
           <div class="editor-field outline-reply-field">
             <div class="outline-reply-heading">
               <label class="eyebrow" id="outline-reply-label" for="outline-reply">내 답변</label>

@@ -212,6 +212,21 @@ class OutlineItemReviewResult:
     basis: tuple[tuple[str, str], ...]
     rule_version: str
     response_metadata: ResponseMetadata | None = field(default=None, compare=False)
+    work_key: str | None = None
+    completed_task: str | None = None
+
+    @property
+    def output_work_key(self) -> str | None:
+        """Recover an exact review-output identity from older recorded scope evidence."""
+        if self.work_key is not None or self.current_todo_id is None:
+            return self.work_key
+        if self.relationship is not None and self.relationship.coverage == "complete" or any(
+            item.coverage == "complete" and any(
+                within_scope(item.scope, scope) or within_scope(scope, item.scope) for scope in self.current
+            ) for item in self.items
+        ):
+            return "todo:" + self.current_todo_id
+        return None
 
 
 @dataclass(frozen=True, slots=True)
