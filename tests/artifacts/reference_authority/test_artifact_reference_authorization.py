@@ -2468,6 +2468,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
 
+        from story_writing_agents import WritingSession, initialize_writing_workspace, writing_advisory_host
         from story_writing_agents.advisory_native_read import run_antigravity_acp_advice
         from story_writing_agents.advisory_native_read._antigravity_acp import _AcpClient
         from story_writing_agents.advisory_native_read.antigravity_capabilities import observe_antigravity_capabilities
@@ -2477,6 +2478,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         )
         from story_writing_agents.agents import LEAD_ORCHESTRATOR
         from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.provider_adapter import AgentExecutionProfile, ExecutionValueSource
         from story_writing_agents.structured_output_validation import diagnose_value
         from story_writing_agents.writing_advice import (
             AdviceFailure, AdviceProviderBinding, AdvicePurpose, AdviceSourceFailure, AdviceStale, WritingAdviceService,
@@ -2487,6 +2489,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         from story_writing_agents.writing_history import HistoryDetail, HistoryEntry, HistoryEvent
         from story_writing_agents.writing_history_presentation import detail_payload, event_payload
         from story_writing_agents.writing_response_metadata import ResponseObservations
+        from story_writing_agents.workspace.session_resources import require_ready_session_resources
+        from tests.helpers import workspace_git_identity
 
         large_source = ArtifactReference("manuscript/part-01/native-large.md")
         large_lines = tuple(f"Private page line {line}: {'x' * 4500}\r\n".encode() for line in range(1, 11))
@@ -2519,15 +2523,18 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             early_source_failure = fault == "early_source_failure"
             lazy = unreadable or optional_large or early_source_failure or fault in ("large_whole", "large_truncated")
             stale = fault == "stale_before_submit"
-            invocation = None if public or auth or lazy or stale or observing or checking_suffix else NativeReadInvocation.capture(
-                self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
-            )
+            duplicated = fault == "duplicate_terminal"
+            invocation = None
+            if not (public or auth or lazy or stale or observing or checking_suffix or duplicated):
+                invocation = NativeReadInvocation.capture(
+                    self.repository, (target, ArtifactReference(_CORE_PATH)), max_output_utf8_bytes=1024,
+                )
             process = mock.Mock(returncode=None)
             process.stdin.is_closing.return_value = False
             process.stdin.drain = mock.AsyncMock()
             process.wait = mock.AsyncMock()
             sent = []
-            duplicate_replies = []
+            terminal_output = asyncio.StreamReader()
             invalid_wire = []
             submissions = []
             resuming = False
@@ -2656,7 +2663,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 prompt = sent[-1]
                 self.assertEqual(prompt["method"], "session/prompt")
                 self.assertEqual(prompt["params"]["sessionId"], _AGY_CONVERSATION)
-                self.assertEqual(submissions, [] if public or lazy else [True])
+                self.assertEqual(submissions, [] if public or lazy or duplicated else [True])
                 if lazy:
                     text = prompt["params"]["prompt"][0]["text"]
                     self.assertNotIn("Private page line", text)
@@ -2767,7 +2774,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         "sessionId": _AGY_CONVERSATION,
                         "update": {"sessionUpdate": "config_option_update", "configOptions": options[:2]},
                     }}
-                frame = cwd / "r01.txt"
+                if duplicated:
+                    text = prompt["params"]["prompt"][0]["text"]
+                    approved, = json.loads(text.split("Approved source manifest: ", 1)[1].split("\n\n", 1)[0])
+                    self.assertEqual((approved["path"], approved["required"]), (role_path, True))
+                    frame = Path(approved["read_path"])
+                else:
+                    frame = cwd / "r01.txt"
                 if fault is None:
                     self.assertEqual(set(retired_events), set(retired_outputs))
                     for reason, output in retired_outputs.items():
@@ -2836,9 +2849,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     yield {**terminal, "id": prompt["id"] - 1}
                 if fault == "missing_terminal":
                     await asyncio.Event().wait()
-                if fault == "duplicate_terminal":
-                    duplicate_replies.append(terminal)
-                yield terminal
+                if duplicated:
+                    terminal_output.feed_data(wire(terminal) * 2)
+                    terminal_output.feed_eof()
+                else:
+                    yield terminal
 
             events = replies()
 
@@ -2848,8 +2863,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if fault == "cancel_after_read":
                         asyncio.current_task().cancel()
                     return await retired_outputs[fault].readline()
-                if event is None and duplicate_replies:
-                    event = duplicate_replies.pop()
+                if event is None and duplicated:
+                    return await terminal_output.readline()
                 return b"" if event is None else wire(event)
 
             async def wait():
@@ -3097,6 +3112,54 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(stop.await_args_list, [mock.call(process)] * 2)
                     return
 
+                if duplicated:
+                    root = Path(self.enterContext(TemporaryDirectory())) / "workspace"
+                    selection = ExecutionValueSource.LAUNCH_OVERRIDE
+                    profile = AgentExecutionProfile(
+                        EXECUTION_SPECIALIST, "antigravity", selection,
+                        choices["model"], selection, choices["thought_level"], selection,
+                    )
+                    with workspace_git_identity():
+                        initialize_writing_workspace(root)
+                        with mock.patch.object(writing_advisory_host, "find_story_antigravity",
+                                               return_value=SimpleNamespace(path=executable, current=lambda: True)):
+                            session = WritingSession.create(root, "proof", profiles={profile.agent_id: profile})
+                    with session:
+                        worktree = require_ready_session_resources(root, "proof").identity.worktree_root
+                        core_file = worktree / role_path
+                        rules = b"Private pacing fixture\n"
+                        core_file.write_bytes(rules)
+                        conversation = session.create_advisory_conversation(profile.agent_id, "Duplicate ACP reply")
+                        key = conversation.conversation_id
+                        request_id = "d" * 32
+                        ask = AskSpecialist(profile.agent_id, "Consider pacing.")
+                        finished = await session.submit_advisory_turn(key, ask, request_id=request_id)
+                        self.assertEqual(finished.result.status.value, "completed", finished.result)
+                        self.assertEqual(finished.advice.response_text, "Consider pacing.")
+                        replay = await session.submit_advisory_turn(key, ask, request_id=request_id)
+                        _, (turn,), pending = session.read_advisory_conversation(key)
+                        self.assertIsNone(pending)
+                        self.assertEqual((turn.request_id, turn.advice["text"]), (request_id, "Consider pacing."))
+                        self.assertEqual(replay.recorded_advice, turn)
+                        entry, = session.list_history(conversation_id=key).entries
+                        self.assertEqual((entry.request_id, entry.status, entry.record_id),
+                                         (request_id, "completed", finished.history_record_id))
+                        detail = session.read_history(entry.record_id)
+                        observed = [event for event in detail.events if event.kind in ("raw_response", "source_read", "outcome")]
+                        self.assertEqual([(event.kind, event.content.get("stage")) for event in observed],
+                                         [("raw_response", None), ("source_read", None), ("outcome", "turn"), ("outcome", None)])
+                        self.assertEqual(observed[1].content["path"], role_path)
+                        self.assertEqual(core_file.read_bytes(), rules)
+                    prompt, = (request for request in sent if request.get("method") == "session/prompt")
+                    self.assertEqual(await terminal_output.read(), wire({
+                        "id": prompt["id"], "result": {"stopReason": "end_turn"},
+                    }))
+                    request_launch.assert_called_once()
+                    process.stdin.close.assert_called_once_with()
+                    process.wait.assert_awaited_once_with()
+                    stop.assert_not_awaited()
+                    return
+
                 assert invocation is not None
                 schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, invocation.read_ids)
 
@@ -3116,13 +3179,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         on_submit=lambda: submissions.append(True), observer=observer,
                     )
 
-                if fault in (None, "duplicate_terminal", "default-profile", "default-effort", "no-effort", "late-effort"):
+                if fault in (None, "default-profile", "default-effort", "no-effort", "late-effort"):
                     result = await run()
                     self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
                     receipt, = result.receipts
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()
-                    if fault in (None, "duplicate_terminal"):
+                    if fault is None:
                         published = [(kind, body) for kind, body in (call.args for call in observer.call_args_list)
                                      if kind in ("raw_response", "source_read", "outcome")]
                         self.assertEqual([kind for kind, _ in published], ["raw_response", "source_read", "outcome"])
@@ -3140,8 +3203,6 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     if fault is None:
                         for reason, output in retired_outputs.items():
                             self.assertEqual(await output.read(), retired_events[reason])
-                    if fault == "duplicate_terminal":
-                        self.assertEqual(duplicate_replies, [{"id": prompt["id"], "result": {"stopReason": "end_turn"}}])
                     profile, = (call.args[1] for call in observer.call_args_list
                                 if call.args[0] == "thread_configuration" and call.args[1]["source"] != "session/update")
                     self.assertEqual(profile["source"], "session/set_config_option" if configure_defaults else "session/new")

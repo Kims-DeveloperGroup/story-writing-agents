@@ -109,6 +109,10 @@ class RequestAuthentication:
             if self.cancelled:
                 raise asyncio.CancelledError
             await start()
+            with self._guard:
+                if self._cancelled:
+                    raise asyncio.CancelledError
+                self._status = "authenticated"
         except BaseException:
             with self._guard:
                 self._status = "stopped"
@@ -116,8 +120,6 @@ class RequestAuthentication:
         finally:
             with self._guard:
                 self._decision = None
-        with self._guard:
-            self._status = "authenticated"
         return True
 
 
