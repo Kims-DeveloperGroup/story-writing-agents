@@ -7638,7 +7638,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(accepted["current_todo_id"], next_todo)
             self.assertEqual(accepted["guidance"]["question"], "다음에는 어떤 장면을 보았나요?")
             self.assertIsNone(accepted["auto_guide_retry_todo_id"])
-            self.assertEqual(auto_calls[calls_before_manual:], [("guide", None, None, author_answer)])
+            self.assertEqual(auto_calls[calls_before_manual:], [("guide", "guide", None, author_answer)])
             obsolete, = exchange(frame(
                 "obsolete-auto-guide-retry", "editor-outline", operation="retry-auto-guide",
                 arguments={**revisions(accepted), "todo_id": next_todo},
