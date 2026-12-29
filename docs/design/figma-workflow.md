@@ -276,6 +276,38 @@ their original scope.
 
 ## Verification scenarios
 
+### Terminal editor menu
+
+The canonical Terminal PTY case
+`InteractiveCliPtyTests.test_conversation_management_routes_controls_and_main_interrupt`
+checks the Tools popup from actual terminal output at 100×30 in Light and Dark
+and at 38×12 with `NO_COLOR`. It checks the joined menu border, active marker, and
+popup position, width, and four sides. The compact check repeats after paging
+forward and back. The [r09 wide frame](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=764-33456),
+[r09 compact frame](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=764-33548),
+and [approved cell comparison](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1304#issuecomment-7673710355)
+establish the menu and border rules. The test coordinates refer to the current
+Korean fixture following [#1401](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1401).
+
+| PTY fixture | Popup top row | Left column | Width |
+| --- | ---: | ---: | ---: |
+| 100×30, Light and Dark | 4 | 32 | 28 cells |
+| 38×12, `NO_COLOR`, both pages | 4 | 13 | 24 cells |
+
+Coordinates are zero-based. Text, shortcuts, and available columns affect
+popup width. When any of these inputs change, trace the affected criterion to
+its approved node and revision before changing the fixture expectation.
+
+In the Issue and PR Verification, link the exact Figma node and revision used
+for comparison, the applicable criterion, and the planned and observed cells.
+Record the measured candidate SHA, host, dimensions, and theme or `NO_COLOR`.
+For a design/UI delivery, link the candidate comparison from the independent
+design QA record. When official publication applies, include the published
+revision and affected official nodes in the completion evidence. A pending
+publication stays visible on the owning Issue until verified.
+
+### WebKit document rail and menus
+
 For the WebKit editor document rail and menus, run the native rendering check from the repository root on
 macOS with the Command Line Tools installed:
 
