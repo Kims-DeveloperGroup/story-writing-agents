@@ -321,11 +321,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return (s.view?.todos || []).filter(todo => s.showResolved || remaining(todo));
   }
 
-  const canChooseTodo = s => live(s) && !busy(s) && !conflict(s) && !s.pending &&
-    !s.referencePicker && !draftComposition(s) && !s.composingReply;
-
   function chooseTodo(s, todo) {
-    if (!canChooseTodo(s)) return;
+    if (!live(s) || busy(s) || conflict(s) || s.pending || s.referencePicker || draftComposition(s) || s.composingReply) return;
     const start = todo.actions?.includes("start");
     selectTodo(s, todo.id, true, !start);
     if (!start) return;
@@ -1916,19 +1913,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const focusDetail = view?.guidance?.focus?.section === focus ? view?.guidance?.focus?.detail : null;
     put("outline-focus", focus ? "현재 작업 · " +
       [sectionName(s, focus), activeTodo?.task || focusDetail].filter(Boolean).join(" › ") : "현재 작업 없음");
-    const nextRecommendation = !focus && recommended?.actions?.includes("start") && !recovering ? recommended : null;
-    const activeRecommendation = focus && recommended && recommended.id !== activeTodo?.id;
-    put("outline-recommended", activeRecommendation ?
-      "추천 · " + sectionName(s, recommended.scope) + " › " + recommended.task : "");
-    put("outline-recommendation-reason", activeRecommendation ? view.recommendation_reason : "");
-    const distinctSelection = selectedTodo && selectedTodo.id !== activeTodo?.id &&
-      selectedTodo.id !== nextRecommendation?.id;
+    const distinctSelection = selectedTodo && selectedTodo.id !== activeTodo?.id;
+    const distinctRecommendation = recommended && recommended.id !== activeTodo?.id;
     put("outline-selected-target", [distinctSelection && "선택한 할 일 · " + sectionName(s, selectedTodo.scope) + " › " + selectedTodo.task,
       selectedFocus && selectedFocus !== focus && "선택한 항목 · " + sectionName(s, selectedFocus)].filter(Boolean).join("\n"));
-    element("outline-next-recommendation").hidden = !nextRecommendation;
-    put("outline-next-recommendation-todo", nextRecommendation && [sectionName(s, recommended.scope), recommended.task].filter(Boolean).join(" › "));
-    put("outline-next-recommendation-reason", nextRecommendation ? view.recommendation_reason : "");
-    element("outline-next-recommendation-todo").disabled = !nextRecommendation || !canChooseTodo(s);
+    put("outline-recommended", distinctRecommendation ? "추천 · " + sectionName(s, recommended.scope) + " › " + recommended.task : "");
+    put("outline-recommendation-reason", distinctRecommendation ? view.recommendation_reason : "");
     put("outline-review-recommendation", view?.review_recommendation ? "전체 평가 권유 · " + view.review_recommendation : "");
     const activeRefs = (view?.history_refs || []).filter(ref => ref.work_key === "todo:" + activeTodo?.id);
     const failedFirstTurn = activeTodo && (s.failedTodoStarts.has(activeTodo.id) ||
@@ -3220,12 +3210,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.targetSerial++;
     }
     select("guide");
-  });
-  element("outline-next-recommendation-todo").addEventListener("click", () => {
-    const s = current;
-    if (!s?.view || s.view.current_todo_id || s.view.current_section) return;
-    const todo = s.view.todos.find(item => item.id === s.view.recommended_todo_id);
-    if (todo?.actions?.includes("start")) chooseTodo(s, todo);
   });
   controls["working-context"].addEventListener("click", () => select(current?.reader === "context" ? "draft" : "context"));
   controls.original.addEventListener("click", showOriginal);
