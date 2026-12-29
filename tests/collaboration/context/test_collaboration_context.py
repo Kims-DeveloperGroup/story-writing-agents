@@ -4463,7 +4463,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         responses.append(partial)
         view = await helper.review_items(view.revision, view.state_revision, mode="current")
-        self.assertEqual(view.current_todo_id, todo.id)
+        self.assertEqual((view.current_todo_id, view.review.item_review_results[-1].completed_task), (todo.id, None))
         self.assertFalse(next(item for item in view.todos if item.id == todo.id).resolved)
         checked = {item.assessment.section: item.reviewed_revision for item in view.review.scope_reviews}
         self.assertGreater(checked["intent"], checked["reflection"])
@@ -4475,7 +4475,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         responses.append(completed_relation)
         view = await helper.review_items(view.revision, view.state_revision, mode="current")
-        self.assertIsNone(view.current_todo_id)
+        self.assertEqual((view.current_todo_id, view.review.item_review_results[-1].completed_task), (None, todo.task))
         self.assertTrue(next(item for item in view.todos if item.id == todo.id).resolved)
         self.assertEqual(view.evaluated_sha256, whole_digest)
 
