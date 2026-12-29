@@ -102,6 +102,10 @@ final class RailCheck: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "status": "completed",
                 "document": ["path": path, "mode": mode, "text": "Visual check fixture", "sha256": "123456789"],
             ]
+        case "advice-provider":
+            guard let data = request["data"] as? [String: String],
+                  let agent = data["agent"], !agent.isEmpty else { exit(2) }
+            response["result"] = ["provider": "codex"]
         default:
             print("\(scenario.id): unexpected bridge request \(request["action"] ?? "(missing)")")
             finish(2)
