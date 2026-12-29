@@ -3876,7 +3876,7 @@ raise SystemExit(main())
         settled()
         self._assert_rejected_outline_proposal_pty(process, plot_text, "Connect purpose and experience.")
         self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
-        select(guide, "[플롯]")
+        self.assertIn(_cell_text("[플롯]"), rows()[3])
         select(b"Suggest a replacement.\r", "편집 제안")
         settled()
         # A direct edit invalidates the outstanding proposal even if the
