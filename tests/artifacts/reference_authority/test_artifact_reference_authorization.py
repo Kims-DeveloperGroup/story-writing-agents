@@ -1790,6 +1790,32 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             from story_writing_agents.writing_history_presentation import detail_payload
             from story_writing_agents.writing_outline._plot import guide_request, inspect_outline
 
+            def frame(method, **params):
+                return {"method": method, "params": {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN, **params}}
+
+            def outputs(batch):
+                return [{"type": "input_text", "text": json.dumps({
+                    "chunk_id": "df3a2b", "wall_time_seconds": 0.01, "exit_code": 0,
+                    "original_token_count": 47, "output": read.stdout,
+                })} for read in batch]
+
+            def tool_exchange(executor, batch, call_id, response_id, tool_input):
+                return (
+                    frame("rawResponseItem/completed", item={
+                        "type": "custom_tool_call", "name": "exec", "call_id": call_id,
+                        "input": tool_input,
+                    }),
+                    *(frame("item/completed", item={
+                        "type": "commandExecution", "id": read.execution_id, "cwd": executor.cwd,
+                        "command": f"/bin/zsh -c '{read.request.command}'", "status": "completed",
+                        "exitCode": 0, "aggregatedOutput": read.stdout,
+                    }) for read in batch),
+                    frame("rawResponseItem/completed", item={
+                        "type": "custom_tool_call_output", "call_id": call_id, "output": outputs(batch),
+                    }),
+                    frame("rawResponse/completed", responseId=response_id),
+                )
+
             # A later exec can recover within the same accepted Plot turn.
             history = []
             with NativeReadInvocation.capture_virtual(plot_batch, max_output_utf8_bytes=1024) as current:
@@ -1824,26 +1850,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         for read in batch:
                             executor._observe_tool_return(read, "process/output")
 
-                def frame(method, **params):
-                    return {"method": method, "params": {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN, **params}}
-
-                def outputs(batch):
-                    return [{"type": "input_text", "text": read.stdout} for read in batch]
-
-                first_exchange = (
-                    frame("rawResponseItem/completed", item={
-                        "type": "custom_tool_call", "name": "exec", "call_id": "mixed-reads",
-                        "input": "; ".join(read.request.command for read in reads[:3]),
-                    }),
-                    *(frame("item/completed", item={
-                        "type": "commandExecution", "id": read.execution_id, "cwd": executor.cwd,
-                        "command": f"/bin/zsh -c '{read.request.command}'", "status": "completed",
-                        "exitCode": 0, "aggregatedOutput": read.stdout,
-                    }) for read in reads[:3]),
-                    frame("rawResponseItem/completed", item={
-                        "type": "custom_tool_call_output", "call_id": "mixed-reads", "output": outputs(reads[:3]),
-                    }),
-                    frame("rawResponse/completed", responseId="mixed-response"),
+                first_exchange = tool_exchange(
+                    executor, reads[:3], "mixed-reads", "mixed-response",
+                    "; ".join(read.request.command for read in reads[:3]),
                 )
                 text = draft.content.decode()
                 question = "Compare the two authorized Pilot passages with the narrative rule."
@@ -1908,6 +1917,87 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             recovered_row, = [row for row in references if row["ordinal"] == deliveries[-1][0]]
             self.assertEqual((denied_row["label"], denied_row["evidence"]), ("도구 반환 · 거부됨", "unverified"))
             self.assertEqual((recovered_row["line_range"], recovered_row["evidence"]), ([8, 8], "model_delivery"))
+
+            # Use the same 10 KiB per-return bound as Plot and exceed the
+            # 256 KiB aggregate with a subsequent whole-line request.
+            history.clear()
+            lines = tuple(bytes([65 + index]) * 9800 + b"\n" for index in range(26))
+            snapshot = NativeVirtualSnapshot(pilot_path, b"".join(lines), writer_selected=True)
+            return_limit = 10 * 1024
+            with NativeReadInvocation.capture_virtual((snapshot,), max_output_utf8_bytes=return_limit) as current:
+                current._bind_stream()
+                executor = CodexReadExecutor(current, observer=record)
+                executor.bind_thread(_CODEX_THREAD)
+                approved_source, = current.approved_sources
+                reads = []
+                for index, read_id in enumerate(current.read_ids[:len(lines)], start=1):
+                    request = NativeReadRequest(read_id, approved_source.source_id, ArtifactLineRange(index, index))
+                    rpc = self._codex_read_rpc(executor, request)
+                    rpc["metadata"]["toolCallId"] = f"aggregate-execution-{index}"
+                    rpc["processId"] = f"aggregate-process-{index}"
+                    _, read = executor._dispatch("process/start", rpc, initializing=False)
+                    self.assertIsNotNone(read)
+                    reads.append(read)
+                accepted, denied = reads[:-1], reads[-1]
+                frame_lengths = [len(read.stdout.encode()) for read in accepted]
+                for read, frame_bytes, line in zip(accepted, frame_lengths, lines[:-1], strict=True):
+                    self.assertIsNone(read.error_code)
+                    self.assertLessEqual(frame_bytes, return_limit)
+                    self.assertEqual(read.stdout.split("\n", 1)[1].encode(), line)
+                remaining = MAX_REFERENCE_TOTAL_BYTES - sum(frame_lengths)
+                self.assertLess(0, remaining)
+                self.assertLess(remaining, len(lines[-1]))
+                self.assertEqual(denied.error_code, "aggregate_byte_limit")
+
+                def page_input(read):
+                    options = {"cmd": read.request.command, "max_output_tokens": 12000}
+                    return f"text(await tools.exec_command({json.dumps(options)}));"
+
+                calls = {f"aggregate-read-{index}": read for index, read in enumerate(accepted, start=1)}
+                earlier_exchanges = tuple(
+                    event
+                    for index, (call_id, read) in enumerate(calls.items(), start=1)
+                    for event in tool_exchange(
+                        executor, (read,), call_id, f"aggregate-delivered-{index}", page_input(read),
+                    )
+                )
+
+                def observe_aggregate(kind, data):
+                    record(kind, data)
+                    if kind == "tool_call":
+                        read = denied if data["call_id"] == "model-call" else calls[data["call_id"]]
+                        executor._observe_tool_return(read, "process/output")
+
+                await self._read_advisory_stdio(
+                    current, executor, denied, model_output=None, model_frames=outputs((denied,)),
+                    after_ack=earlier_exchanges, tool_input=page_input(denied),
+                    response_id="aggregate-denied", observer=observe_aggregate,
+                    response_schema=schema, final_answer={**answer, "message": "The first 25 lines were available."},
+                    prompt_text=_prompt("Read each approved line separately and report any blocked return.", current),
+                )
+                current._record_native_outcome(success=True)
+
+            failure, = [data for kind, data in history if kind == "tool_return" and data["status"] == "denied"]
+            self.assertEqual((failure["error"]["code"], failure["requested_range"]), ("aggregate_byte_limit", [26, 26]))
+            error_output, = [data for kind, data in history if kind == "tool_result" and data["call_id"] == "model-call"]
+            returned_error = json.loads(error_output["output"][0]["text"])["output"]
+            self.assertEqual(returned_error, denied.stdout)
+            header = json.loads(returned_error)
+            self.assertEqual((header["status"], header["error_code"], header["requested_range"]),
+                             ("error", "aggregate_byte_limit", [26, 26]))
+            self.assertNotIn(lines[-1].decode().rstrip(), json.dumps(history))
+            witnessed = [data for kind, data in history if kind == "source_read"]
+            deliveries = [data for kind, data in history if kind == "source_delivery"]
+            self.assertEqual([item["read_id"] for item in witnessed], [read.request.read_id for read in accepted])
+            self.assertLess(history.index(("source_delivery", deliveries[-1])), history.index(("tool_return", failure)))
+            for index, (delivery, receipt, read, line) in enumerate(
+                zip(deliveries, current.receipts, accepted, lines[:-1], strict=True), start=1,
+            ):
+                self.assertEqual((delivery["read_id"], receipt.read_id),
+                                 (read.request.read_id, read.request.read_id))
+                self.assertEqual((delivery["line_range"], delivery["selected_utf8_bytes"], delivery["selected_sha256"]),
+                                 ([index, index], len(line), hashlib.sha256(line).hexdigest()))
+                self.assertEqual(delivery["response_id"], f"aggregate-delivered-{index}")
         asyncio.run(indexed_wrapper_delivery())
 
         originator_override = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
