@@ -15,7 +15,9 @@ from .writing_commands import AskSpecialist
 from .writing_editor_canvas import EditorCanvas
 from .writing_history_presentation import WARNING_LABELS, warning_text
 from .writing_response_metadata import ResponseMetadata
-from .writing_ui_text import command_message, progress_label, response_metadata_payload, role_label, status_label
+from .writing_ui_text import (
+    ResponseUsageFooter, command_message, progress_label, response_metadata_payload, role_label, status_label,
+)
 
 
 def cell_width(text: str) -> int:
@@ -69,13 +71,6 @@ def split_cells(text: str, width: int, *, wrap_words: bool = False) -> list[str]
             used += size
         lines.append(line)
     return lines
-
-
-@dataclass(frozen=True, slots=True)
-class ResponseUsageFooter:
-    """A usage-only footer for a completed response in the History transcript."""
-
-    metadata: Mapping[str, object]
 
 
 AdviceTranscript = tuple[str | ResponseMetadata | ResponseUsageFooter, ...]

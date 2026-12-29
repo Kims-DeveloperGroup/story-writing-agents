@@ -1,6 +1,8 @@
-"""Korean labels for Story's human-readable presentation boundaries."""
+"""Shared values and Korean labels for Story's human-readable presentation."""
 
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 from .writing_response_metadata import ResponseMetadata, elapsed_label
 
@@ -195,6 +197,13 @@ def _token_count_label(count: int | None) -> str:
         return f"{count:,}"
     millions, thousandths = divmod(count // 1_000, 1_000)
     return f"{millions}.{thousandths:03d}M"
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseUsageFooter:
+    """A usage-only footer for a completed response in the History transcript."""
+
+    metadata: Mapping[str, object]
 
 
 def response_metadata_payload(metadata: ResponseMetadata | None) -> dict[str, str]:

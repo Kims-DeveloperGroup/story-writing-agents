@@ -7,11 +7,10 @@ from pathlib import PurePosixPath
 from typing import Protocol, runtime_checkable
 
 from .errors import StoryWritingAgentsError
-from .writing_editor_advice_panel import AdviceTranscript, ResponseUsageFooter
 from .writing_editor_view import WritingEditorView
 from .writing_commands import AuthoringTarget
 from .writing_history import HistoryDetail, HistoryPage
-from .writing_ui_text import role_label, status_label
+from .writing_ui_text import ResponseUsageFooter, role_label, status_label
 from .writing_history_presentation import (
     ACTIVITY_LABELS, AGENT_LABELS, SOURCE_EVIDENCE_LABELS, detail_payload, event_payload, page_payload,
 )
@@ -403,7 +402,7 @@ def _execution_text(payload: dict[str, object]) -> str:
     return "\n".join(f'{row["label"]} · {row["value"]}' for row in payload["execution_metadata"])
 
 
-def _detail_note(payload: dict[str, object]) -> str | AdviceTranscript:
+def _detail_note(payload: dict[str, object]) -> str | tuple[str | ResponseUsageFooter, ...]:
     entry = payload["entry"]
     facts = [f'{entry["started_label"]} · {entry["agent_label"]} · {entry["activity_label"]}',
              f'대화 · {entry["group_label"]}', f'결과 · {entry["status_label"]}',
