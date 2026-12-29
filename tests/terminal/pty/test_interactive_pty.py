@@ -3507,6 +3507,27 @@ raise SystemExit(main())
             )))
         process.wait_for_text("", readiness=idle)
 
+    def _page_plot_pty(self, process: PtyCliProcess, plot_text, key: bytes) -> None:
+        previous = plot_text()
+        mark = process.output_mark()
+        process.send_bytes(key)
+        process.wait_for_text("", after=mark, readiness=lambda: plot_text() != previous)
+
+    def _assert_rejected_outline_proposal_pty(self, process: PtyCliProcess, plot_text, reply: str) -> None:
+        self._wait_pty_pane(process, plot_text, "플롯 · 후속 검토", absent="[제안 적용]")
+        self.assertIn(reply, plot_text())
+        for pages_back in range(12):
+            if _cell_text("제안 거절됨") in plot_text():
+                break
+            self._page_plot_pty(process, plot_text, b"\x1b[5~")
+        else:
+            self.fail(f"Rejected proposal was not reachable in the Plot transcript: {plot_text()}")
+        self.assertNotIn(_cell_text("[제안 적용]"), plot_text())
+        for _ in range(pages_back):
+            self._page_plot_pty(process, plot_text, b"\x1b[6~")
+        self.assertIn(_cell_text("플롯 · 후속 검토"), plot_text())
+        self.assertIn(reply, plot_text())
+
     def _exercise_outline_help_pty(self, process: PtyCliProcess, document: Path, gate: Path) -> None:
         """Drive Outline Help through the existing editor, including one Undo."""
         original = document.read_bytes()
@@ -3782,12 +3803,9 @@ raise SystemExit(main())
         self.assertIn("Connect purpose and experience.", plot_text())
         self.assertNotIn("Last Plot paragraph.", plot_text())
         for _ in range(12):
-            previous = plot_text()
-            if "Warm bread." in previous:
+            if "Warm bread." in plot_text():
                 break
-            mark = process.output_mark()
-            process.send_bytes(b"\x1b[6~")
-            process.wait_for_text("", after=mark, readiness=lambda: plot_text() != previous)
+            self._page_plot_pty(process, plot_text, b"\x1b[6~")
         self.assertIn("Warm bread.", plot_text())
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))
@@ -3854,10 +3872,10 @@ raise SystemExit(main())
         self._wait_pty_pane(process, outline_text, "Bread scent.", absent="Warm bread.")
         self._choose_outline_action_pty("제안 거절", "제안 거절 사유", wait=wait, select=select, rows=rows)
         wait("사유 없이 거절")
-        select(b"\r", "제안 거절됨")
-        self._wait_pty_pane(process, plot_text, "제안 거절됨", absent="[제안 적용]")
-        self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
+        select(b"\r", "제안을 거절했습니다.")
         settled()
+        self._assert_rejected_outline_proposal_pty(process, plot_text, "Connect purpose and experience.")
+        self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
         select(guide, "[플롯]")
         select(b"Suggest a replacement.\r", "편집 제안")
         settled()
@@ -4099,6 +4117,10 @@ raise SystemExit(main())
         mark = process.output_mark()
         process.resize(100, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+
+        def plot_text():
+            return "\n".join(row[63:] for row in rows())
+
         process.wait_for_text("UTF-8", after=mark, readiness=lambda: "UTF-8" in rows()[29] and rows()[29][98] == "┘")
         select(b"\x1b[19~", "전체 개요 작성")
         click("전체 개요 작성", "필수 1")
@@ -4122,18 +4144,16 @@ raise SystemExit(main())
         select(b"\x1b[B" * 3, "미작성 · 필수 내용 미충족")
         select(b"\r", "[플롯]")
         select(b"Suggest an intention.\r", "편집 제안")
-        process.wait_for_text("[제안 적용]", readiness=lambda: all(_cell_text(label) in "\n".join(row[63:] for row in rows()) for label in ("Reflect on the walk.", "[제안 적용]")))
+        process.wait_for_text("[제안 적용]", readiness=lambda: all(_cell_text(label) in plot_text() for label in ("Reflect on the walk.", "[제안 적용]")))
         self._choose_outline_action_pty("제안 거절", "제안 거절 사유", wait=wait, select=select, rows=rows)
         wait("사유 없이 거절")
-        select(b"\r", "제안 거절됨")
+        select(b"\r", "제안을 거절했습니다.")
         self._wait_outline_feedback_idle_pty(process, rows)
+        self._assert_rejected_outline_proposal_pty(process, plot_text, "Develop the intention.")
         click("항목과 할 일", "[할 일]")
         select(b"\r", "할 일 작업")
         mark = process.output_mark()
         click("시작", "[플롯]")
-        def plot_text():
-            return "\n".join(row[63:] for row in rows())
-
         process.wait_for_text("Develop the intention.", after=mark, readiness=lambda:
                               "Develop the intention." in plot_text()
                               and _cell_text("[보내기]") in plot_text()
