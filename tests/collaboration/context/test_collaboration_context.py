@@ -7252,7 +7252,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(view.review.scope_reviews, prior.review.scope_reviews)
             self.assertIsNone(view.proposed_edit)
             self.assertNotEqual(view.recommended_todo_id, req.id)
-            displayed_message = advice + "\n\n" + view.notice
+            displayed_message = advice + "\n\n원문 또는 현재 작업에 적용할 수 없는 결과: overall\n\n" + view.notice
             self.assertEqual((view.guidance.message, view.guidance.question), (displayed_message, question))
             for label in ("근거", "아이디어 변경", "항목 판정", "작업 변경", "작성안", "보류 상태"):
                 self.assertIn(label, view.notice)
