@@ -966,6 +966,8 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-pane-tabs { display: none; }
 .outline-header [aria-pressed="true"] { background: var(--paper); border-color: var(--focus); }
 .outline-footer {
+  /* Reserve space for 작업 중인 개요 and for 편집기에 적용 with its shortcut. */
+  --outline-footer-button-width: 9.5rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -981,8 +983,13 @@ pre.advice-copy { margin: 0; min-width: 0; }
   flex-wrap: wrap;
   gap: 8px;
 }
-.outline-footer-end { margin-inline-start: auto; }
+.outline-footer-end { flex-wrap: nowrap; margin-inline-start: auto; }
 .outline-more-wrap { position: relative; }
+:is(.outline-footer-tools, .outline-footer-end, .outline-more-wrap) > button {
+  inline-size: var(--outline-footer-button-width);
+  padding-inline: 8px;
+  white-space: nowrap;
+}
 .outline-more-menu {
   position: absolute;
   z-index: 2;
@@ -1782,11 +1789,17 @@ pre.advice-copy { margin: 0; min-width: 0; }
   .outline-pane-tabs [data-outline-view="guide"] { min-width: 72px; }
   .outline-pane-tabs [data-outline-view="todo"] { min-width: 78px; }
   .outline-pane-tabs [data-outline-view="context"] { min-width: 94px; }
-  .outline-footer { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; }
+  .outline-footer {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, var(--outline-footer-button-width)));
+    gap: 8px;
+  }
   .outline-footer-tools, .outline-footer-end { display: contents; }
   .outline-more-wrap { grid-column: 1; }
   .outline-footer [data-outline-action="close"] { grid-column: 2; }
-  .outline-footer [data-outline-action="apply"] { grid-column: 3; justify-self: end; }
+  .outline-footer [data-outline-action="apply"] { grid-column: 3; }
+  :is(.outline-footer-end, .outline-more-wrap) > button { inline-size: 100%; padding-inline: 4px; }
+  :is(.outline-footer-end, .outline-more-wrap) > button[data-story-shortcut]::after { margin-inline-start: 4px; }
   .outline-discard-confirmation { grid-column: 1 / -1; grid-row: 2; }
   #outline-help[data-todos] .outline-layout { grid-template-columns: minmax(0, 1fr); }
   .outline-guide, .outline-todo { border: 0; padding-inline: 22px; }

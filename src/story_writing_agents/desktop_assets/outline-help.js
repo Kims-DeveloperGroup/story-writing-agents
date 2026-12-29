@@ -1796,6 +1796,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const draftReader = s.reader === "draft";
     const isContext = s.reader === "context";
     const isOriginal = s.reader === "original";
+    const contextButton = controls["working-context"];
+    const contextButtonLabel = isContext ? "작업 중인 개요" : "작업 맥락";
+    if (contextButton.textContent !== contextButtonLabel) contextButton.textContent = contextButtonLabel;
     put("outline-document-title", recovering ? "개요 복구" : isContext ? "작업 맥락" :
       isOriginal ? "원본 개요" : "작업 중인 개요");
     const storageWarning = s.recoveryWarning || s.reviewWarning;
@@ -3170,7 +3173,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     select("guide");
   });
-  controls["working-context"].addEventListener("click", () => select("context"));
+  controls["working-context"].addEventListener("click", () => select(current?.reader === "context" ? "draft" : "context"));
   controls.original.addEventListener("click", showOriginal);
   controls["more-original"].addEventListener("click", () => { showMore(current, false); showOriginal(); });
   controls["return-draft"].addEventListener("click", () => select("draft"));
