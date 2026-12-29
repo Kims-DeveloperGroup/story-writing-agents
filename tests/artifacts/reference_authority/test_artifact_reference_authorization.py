@@ -2477,6 +2477,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         )
         from story_writing_agents.agents import LEAD_ORCHESTRATOR
         from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.structured_output_validation import diagnose_value
         from story_writing_agents.writing_advice import (
             AdviceFailure, AdviceProviderBinding, AdvicePurpose, AdviceSourceFailure, AdviceStale, WritingAdviceService,
             _response_schema,
@@ -2493,9 +2494,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         large_sha256 = hashlib.sha256(large_content).hexdigest()
         unreadable_source = ArtifactReference("manuscript/part-01/native-unreadable.md")
         role_path = "core_documents/narrative_rules.md"
-        retired_output = asyncio.StreamReader()
-        retired_events = b""
+        retired_outputs = {fault: asyncio.StreamReader() for fault in ("cancel_after_read", "timeout_after_read")}
+        retired_events = {}
         retired_completion = None
+        invalid_schema_fields = {
+            "schema-whitespace": "$.response_text: expected pattern",
+            "schema-overlength": "$.response_text: expected at most 2000 characters, got 2001",
+            "schema-extra": "$: contains 1 unexpected properties",
+            "schema-unlisted": "$.cited_read_ids[1]: expected one of",
+        }
 
         async def exercise(cwd, fault):
             observing = fault is not None and fault.startswith("observe-")
@@ -2521,6 +2528,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             process.wait = mock.AsyncMock()
             sent = []
             duplicate_replies = []
+            invalid_wire = []
             submissions = []
             resuming = False
             opening_resumed_session, allow_resumed_session = asyncio.Event(), asyncio.Event()
@@ -2587,7 +2595,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 return json.dumps({"jsonrpc": "2.0", **event}).encode("utf-8") + b"\n"
 
             async def replies():
-                nonlocal retired_completion, retired_events
+                nonlocal retired_completion
                 yield {"id": 1, "result": {"protocolVersion": 1}}
                 if auth and not resuming:
                     yield {"id": 2, "error": {"code": -32000, "message": "sign in required"}}
@@ -2761,9 +2769,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     }}
                 frame = cwd / "r01.txt"
                 if fault is None:
-                    self.assertTrue(retired_events)
-                    retired_output.feed_data(retired_events)
-                    retired_output.feed_eof()
+                    self.assertEqual(set(retired_events), set(retired_outputs))
+                    for reason, output in retired_outputs.items():
+                        output.feed_data(retired_events[reason])
+                        output.feed_eof()
                     yield answer_chunk("Reading the approved excerpt.", message_id="progress")
                 if fault == "response_before_reading":
                     early = json.dumps({"response_text": "An early assessment.", "cited_read_ids": [frame.stem]})
@@ -2799,9 +2808,21 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     yield event
 
                 response = {"response_text": "Consider pacing.", "cited_read_ids": [frame.stem, frame.stem]}
+                if fault in invalid_schema_fields:
+                    supplied = json.loads(prompt["params"]["prompt"][0]["text"].rsplit("Expected response schema: ", 1)[1])
+                    self.assertEqual(diagnose_value(response, supplied), ())
+                    response.update({
+                        "schema-whitespace": {"response_text": "\u00a0\u3000"},
+                        "schema-overlength": {"response_text": "가" * 2001},
+                        "schema-extra": {"unauthorized_action": True},
+                        "schema-unlisted": {"cited_read_ids": [frame.stem, "r99"]},
+                    }[fault])
+                    issue, = diagnose_value(response, supplied)
+                    self.assertTrue(issue.startswith(invalid_schema_fields[fault]), (fault, issue))
+                    invalid_wire.append(response)
                 terminal = {"id": prompt["id"], "result": {"stopReason": "end_turn"}}
-                if fault == "cancel_after_read":
-                    retired_events = wire(answer({**response, "response_text": "Retired advice."})) + wire(terminal)
+                if fault in retired_outputs:
+                    retired_events[fault] = wire(answer({**response, "response_text": "Retired advice."})) + wire(terminal)
                     return
                 if fault is None:
                     payload = json.dumps(response)
@@ -2823,9 +2844,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
             async def readline():
                 event = await anext(events, None)
-                if event is None and fault == "cancel_after_read":
-                    asyncio.current_task().cancel()
-                    return await retired_output.readline()
+                if event is None and fault in retired_outputs:
+                    if fault == "cancel_after_read":
+                        asyncio.current_task().cancel()
+                    return await retired_outputs[fault].readline()
                 if event is None and duplicate_replies:
                     event = duplicate_replies.pop()
                 return b"" if event is None else wire(event)
@@ -2859,9 +2881,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             launch = SimpleNamespace(cwd=cwd, command=(str(executable), "acp"), environment={},
                                      authorization_generation="a" * 64)
             owner = "story_writing_agents.advisory_native_read._antigravity_acp"
-            has_deadline = fault in ("timeout", "missing_terminal")
+            deadline = {"timeout": 0.01, "missing_terminal": 0.01, "timeout_after_read": 0.15}.get(fault, 5)
             expected = {
                 "cancel_after_read": asyncio.CancelledError,
+                "timeout_after_read": AdvisoryResponseTimeout,
                 "missing_terminal": AdvisoryResponseTimeout,
                 "timeout": AdvisoryResponseTimeout,
             }.get(fault, AntigravityAcpError)
@@ -3088,7 +3111,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         effort = choices["thought_level"]
                     return run_antigravity_acp_advice(
                         invocation, executable=executable, model=model, effort=effort,
-                        timeout_seconds=0.01 if has_deadline else 5, instructions="Review the excerpt.",
+                        timeout_seconds=deadline, instructions="Review the excerpt.",
                         user_request="{}", output_schema=schema, required_sources=(target,),
                         on_submit=lambda: submissions.append(True), observer=observer,
                     )
@@ -3115,7 +3138,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                          (_AGY_CONVERSATION, prompt["id"], "step-3", "call-0", invocation.call_id))
                         self.assertEqual(published[2][1]["status"], "completed")
                     if fault is None:
-                        self.assertEqual(await retired_output.read(), retired_events)
+                        for reason, output in retired_outputs.items():
+                            self.assertEqual(await output.read(), retired_events[reason])
                     if fault == "duplicate_terminal":
                         self.assertEqual(duplicate_replies, [{"id": prompt["id"], "result": {"stopReason": "end_turn"}}])
                     profile, = (call.args[1] for call in observer.call_args_list
@@ -3179,6 +3203,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual(observer.call_args.args[0], "outcome")
                     if fault == "response_before_reading":
                         self.assertEqual(raised.exception.code, "read_output")
+                    if fault == "timeout_after_read":
+                        self.assertEqual(raised.exception.timeout_seconds, deadline)
+                        self.assertTrue(retired_events[fault])
                     boundary_failures = {
                         "changed_output": ("read_output", "AGY changed or truncated an approved source frame"),
                         "foreign_session": ("protocol", "AGY reported an unexpected ACP session"),
@@ -3188,10 +3215,17 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     }
                     if fault in boundary_failures:
                         self.assertEqual((raised.exception.code, str(raised.exception)), boundary_failures[fault])
+                    if fault in invalid_schema_fields:
+                        self.assertEqual((raised.exception.code, str(raised.exception)),
+                                         ("response", "AGY advisory response violates the Story schema"))
+                        raw = [json.loads(body["text"]) for kind, body in (call.args for call in observer.call_args_list)
+                               if kind == "raw_response"]
+                        self.assertEqual(raw, invalid_wire)
                     stop.assert_awaited_once_with(process)
                     self.assertEqual(invocation.receipts, (), fault)
                     self.assertFalse(any(
-                        kind in ("raw_response", "source_read") or (kind == "outcome" and body["status"] == "completed")
+                        kind == "source_read" or (kind == "raw_response" and fault not in invalid_schema_fields)
+                        or (kind == "outcome" and body["status"] == "completed")
                         for kind, body in (call.args for call in observer.call_args_list)
                     ), fault)
             if configure_defaults:
@@ -3208,8 +3242,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         large_path.write_bytes(large_content)
         unreadable_path.write_bytes(b"z" * 12_000 + b"\n")
         try:
-            for fault in ("cancel_after_read", None, "changed_output", "configuration", "profile_drift", "foreign_session",
+            for fault in ("cancel_after_read", "timeout_after_read", None, "changed_output", "configuration", "profile_drift", "foreign_session",
                           "previous_tool_completion", "uncorrelated_prompt", "progress_only", "missing_terminal", "duplicate_terminal",
+                          *invalid_schema_fields,
                           "response_before_reading", "timeout", "public_warning", "public_tool", "authentication",
                           "large_optional", "large_whole", "large_truncated", "early_source_failure",
                           "citation_overflow", "stale_before_submit",
