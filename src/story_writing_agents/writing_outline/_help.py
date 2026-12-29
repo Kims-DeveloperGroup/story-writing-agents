@@ -1036,7 +1036,7 @@ class OutlineHelp:
                         self._record_guidance(
                             reply, focus, answer, full=reevaluate, action=action, proposal=proposal,
                             history_record_id=result.record_id, held=held, admission_notice=admission_notice,
-                            invalid_effects=invalid,
+                            invalid_effects=invalid, entered_work=entered_work,
                             basis_overflow=not reevaluate and bool(request.payload["continuity"]["unavailable_overflow"]),
                         )
                         if not reevaluate:
@@ -1044,7 +1044,8 @@ class OutlineHelp:
                         if result.record_id is not None:
                             self._history_refs = [
                                 replace(ref, plot_accepted=True,
-                                        work_key="evaluation" if reevaluate else self._work_key())
+                                        work_key="evaluation" if reevaluate else self._work_key(),
+                                        output_work_key=self._guidance.work_key if self._guidance else None)
                                 if ref.record_id == result.record_id else ref
                                 for ref in self._history_refs
                             ]
@@ -2749,6 +2750,7 @@ class OutlineHelp:
         history_record_id: str | None = None, basis_overflow: bool = False,
         proposal: tuple[OutlineEdit, str] | None = None, held: frozenset[str] = frozenset(),
         admission_notice: str | None = None, invalid_effects: dict[str, str] | None = None,
+        entered_work: str = "scope:overall",
     ) -> None:
         requested_focus = focus
         self._discussion_restored = False
@@ -2897,9 +2899,10 @@ class OutlineHelp:
             question_kind = "proposal_guide"
             question_text = f"{label}의 다른 표현을 보고 싶거나 직접 쓴 문장이 있다면 보내 주세요."
         work_key = self._work_key()
+        output_work = work_key if entered_work == "scope:overall" else entered_work
         self._guidance = OutlineGuidance(
             message, question_text, destination_, ResponseMetadata() if provider_text else None,
-            work_key=work_key if provider_text and work_key != "scope:overall" else None,
+            work_key=output_work if provider_text and output_work != "scope:overall" else None,
         )
         if not basis_overflow:
             self._work_guidance[work_key] = self._guidance

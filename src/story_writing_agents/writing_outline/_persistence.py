@@ -53,6 +53,7 @@ class OutlineHistoryRef:
     applied: bool
     work_key: str | None = None
     historical_scope: str | None = None
+    output_work_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,7 +508,7 @@ def _declined(value: object) -> OutlineDeclinedPreset:
 
 def _history_ref(value: object) -> OutlineHistoryRef:
     item = _object(value, "record_id", "answer_id", "plot_accepted", "applied",
-                   *(key for key in ("work_key", "historical_scope") if type(value) is dict and key in value))
+                   *(key for key in ("work_key", "historical_scope", "output_work_key") if type(value) is dict and key in value))
     answer = item["answer_id"]
     if answer is not None:
         _text(answer, limit=128)
@@ -517,7 +518,8 @@ def _history_ref(value: object) -> OutlineHistoryRef:
     historical = item.get("historical_scope")
     return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied,
                              _optional_text(item.get("work_key")),
-                             None if historical is None else _scope(historical, overall=True))
+                             None if historical is None else _scope(historical, overall=True),
+                             _work_key(item["output_work_key"]) if "output_work_key" in item else None)
 
 
 def _work_key(value: object) -> str:
@@ -657,8 +659,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
                     del result[key]
     _omit_empty_review_fields(value["review"])
     for ref in value["history_refs"]:
-        if ref["historical_scope"] is None:
-            del ref["historical_scope"]
+        for key in ("historical_scope", "output_work_key"):
+            if ref[key] is None:
+                del ref[key]
     for proposal in value["proposal_history"]:
         if not proposal["historical"]:
             del proposal["historical"]

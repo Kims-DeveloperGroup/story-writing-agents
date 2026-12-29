@@ -146,7 +146,8 @@ class DesktopOutline:
             return None
         view = session.view()
         records: dict[str, dict[str, object]] = {
-            ref.record_id: {"work_key": ref.work_key, "plot_accepted": ref.plot_accepted}
+            ref.record_id: {"work_key": ref.work_key, "plot_accepted": ref.plot_accepted,
+                            "accepted_work_key": ref.output_work_key}
             for ref in view.history_refs
         }
         for proposal in view.proposal_history:

@@ -758,6 +758,7 @@ def _displayed_response_metadata(
 def outline_dialogue_turn(
     detail: HistoryDetail, *, work_key: str | None = None,
     plot_accepted: bool | None = None, proposal_id: str | None = None,
+    accepted_work_key: str | None = None,
 ) -> dict[str, object]:
     """Project one exact recorded outline turn without inferring proposal identity."""
     request, response = detail.request or {}, detail.response or {}
@@ -770,9 +771,10 @@ def outline_dialogue_turn(
                     if event.kind == "outcome" and event.content.get("outcome") == "timeout"), None)
     displayed_response = "\n".join(filter(None, (message, question))) or None
     response_metadata = _displayed_response_metadata(detail, message, question)
-    output_work_key = work_key if (
-        plot_accepted is True and response_metadata is not None and work_key is not None
-        and work_key.startswith(("todo:", "scope:")) and work_key != "scope:overall"
+    accepted_key = accepted_work_key or work_key
+    output_work_key = accepted_key if (
+        plot_accepted is True and response_metadata is not None and accepted_key is not None
+        and accepted_key.startswith(("todo:", "scope:")) and accepted_key != "scope:overall"
     ) else None
     return {
         "id": detail.entry.record_id, "work_key": work_key,

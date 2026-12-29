@@ -1235,7 +1235,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const todoId = workKey.startsWith("todo:") ? workKey.slice(5) : null;
     const todo = s.view?.todos.find(item => item.id === todoId);
     const scope = todo?.scope || (workKey.startsWith("scope:") ? workKey.slice(6) : null);
-    if (!scope || scope === "overall") return null;
+    if (!scope || (!todo && scope === "overall")) return null;
     const name = (todo && !todoId.startsWith("structure:") ?
       todo.task : sectionName(s, scope).split(" › ").at(-1))?.trim();
     if (!name) return null;
@@ -1310,11 +1310,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         }
         markDialogueItem(card, key);
       }
-      function appendProposal(record, correlated) {
+      function appendProposal(record, correlated, outputWorkKey) {
         seen.add(record.edit.id);
         const card = record.edit.id === activeId ? proposalCard : pastProposalCard(s, record, correlated);
         const key = "proposal:" + record.edit.id;
-        appendOutput(card, key, record.historical ? null : record.work_key);
+        appendOutput(card, key, record.historical ? null : outputWorkKey || record.work_key);
         return key;
       }
       const renderedReviews = new Set();
@@ -1371,7 +1371,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           markDialogueItem(node("p", turn.error || "요청 미완료", "error"), error);
         }
         const linked = records.find(record => record.edit.id === turn.proposal_id && record.history_record_id === turn.id);
-        if (linked && !seen.has(linked.edit.id)) entry.push(appendProposal(linked, true));
+        if (linked && !seen.has(linked.edit.id)) entry.push(appendProposal(linked, true, turn.output_work_key));
         if (entry.length) scroll.latest = entry;
       }
       const hasTurnStart = scroll.latest.length > 0;
