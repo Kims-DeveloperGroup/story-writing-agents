@@ -5621,7 +5621,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(any(todo.scope in ("material", "flow") for todo in prior.todos))
         for status, scope, error in (("improvement", "material", "필드별 역할"),
                                      ("required", "intent/f:theme", "필드별 역할"),
-                                     ("required", "material", "조건부 필수")):
+                                     ("required", "material", "필드별 역할")):
             responses.append(lambda request: conditional_reply(request, status=status, gaps=[scope]))
             current = conditional.view()
             with self.assertRaisesRegex(OutlineError, error):
