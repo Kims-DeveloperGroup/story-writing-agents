@@ -2029,10 +2029,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual((metadata.input_tokens, metadata.output_tokens), expected)
 
     def _assert_response_metadata_selection(self) -> None:
-        from story_writing_agents.writing_editor_advice_panel import cell_width, response_footer_lines
+        from story_writing_agents.writing_editor_advice_panel import cell_width, response_footer_lines, response_footer_rows
         from story_writing_agents.writing_response_metadata import (
             ResponseMetadata, ResponseObservations, decode_response_metadata, elapsed_label,
         )
+        from story_writing_agents.writing_ui_text import response_metadata_payload
         legacy = {"model": "stored", "effort": "low", "elapsed": 8.43}
         self.assertEqual(decode_response_metadata(legacy), ResponseMetadata("stored", "low", 8.43))
         self.assertEqual(decode_response_metadata({**legacy, "input_tokens": -1, "output_tokens": 0}),
@@ -2087,12 +2088,32 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(selected.finish(None), expected)
         self.assertEqual([elapsed_label(seconds) for seconds in (None, 0, 0.04, 8.43)],
                          ["미확인", "0초", "0.1초 미만", "8.4초"])
-        label = {"model": "gpt-5.4", "effort": "high", "elapsed": "8.4초"}
-        self.assertEqual(response_footer_lines(label, 21), [" gpt-5.4/high  8.4초"])
+        for input_tokens, output_tokens, expected in (
+            (None, 0, ("미확인", "0")),
+            (124_560, 999_999, ("124,560", "999,999")),
+            (1_000_000, 1_000_999, ("1.000M", "1.000M")),
+            (1_001_000, 1_234_999, ("1.001M", "1.234M")),
+        ):
+            payload = response_metadata_payload(ResponseMetadata(input_tokens=input_tokens, output_tokens=output_tokens))
+            self.assertEqual((payload["input_tokens"], payload["output_tokens"]), expected)
+        label = response_metadata_payload(ResponseMetadata("gpt-5.4", "high", 8.43, 124_560, 8_217))
+        usage = "(입력) 124,560 -> (출력) 8,217"
+        configuration = "gpt-5.4/high  8.4초"
+        wide = response_footer_lines(label, 100)
+        self.assertEqual(response_footer_rows(label, 100)[0].text, "─" * 99)
+        self.assertEqual(len(wide), 1)
+        self.assertEqual(wide[0].strip(), f"{usage} │ {configuration}")
+        self.assertEqual(cell_width(wide[0]), 99)
+        narrow = response_footer_lines(label, 38)
+        self.assertEqual([line.strip() for line in narrow], [configuration, usage])
+        self.assertEqual([cell_width(line) for line in narrow], [37, 37])
+        decorated = response_footer_rows(label, 38)
+        self.assertEqual([row.text for row in decorated], ["─" * 37, *narrow])
+        self.assertEqual([row.runs[-1][1] for row in decorated], ["line", "muted", "usage"])
         long_model = "regulated-example-long-model-release-2026"
         wrapped = response_footer_lines(label | {"model": long_model}, 38)
-        self.assertEqual("".join(line.lstrip() for line in wrapped[:-1]), f"{long_model}/high")
-        self.assertEqual((wrapped[-1].lstrip(), [cell_width(line) for line in wrapped]), ("8.4초", [37] * 3))
+        self.assertIn(long_model, "".join(line.strip() for line in wrapped))
+        self.assertTrue(all(cell_width(line) == 37 for line in wrapped))
 
     async def _exercise_availability_admission(self, session, native_class, text, *, refresh_only=False):
         import asyncio
@@ -3125,7 +3146,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         ))
         await empty.guide(empty.view().revision, second_answer, focus="experience")
         self.assertEqual(empty.view().guidance.question, "어떤 느낌이 남았나요?")
-        from story_writing_agents.writing_history_presentation import outline_dialogue_turn
+        from story_writing_agents.writing_history_presentation import detail_payload, outline_dialogue_turn
         entry = session.list_history(conversation_id=empty_group, activity="outline_guide", limit=1).entries[0]
         recorded_guide = session.read_history(entry.record_id)
         self.assertIsNotNone(outline_dialogue_turn(recorded_guide)["response_metadata"])
@@ -3141,10 +3162,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             "That section is deferred. Continue with another part of the outline.",
             "This optional target is intentionally omitted. Reopen its writing decision before developing it.",
         ):
-            legacy = replace(recorded_guide, response={"message": "Provider message.",
+            legacy = replace(recorded_guide, response={"message": "Provider message.", "text": notice,
                                                        "displayed": {"message": notice, "question": None}})
             projected = outline_dialogue_turn(legacy)
             self.assertEqual((projected["message"], projected["response_metadata"]), (notice, None))
+            self.assertFalse(any("response_metadata" in section for section in detail_payload(legacy)["transcript"]))
         self.assertIn("항목 판정", empty.view().notice)
         self.assertIn("reflection", recorded_guide.response["displayed"]["message"])
         self.assertNotEqual(empty.view().evaluation_state, "current")

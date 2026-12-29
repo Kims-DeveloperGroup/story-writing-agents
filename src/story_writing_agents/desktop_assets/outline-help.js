@@ -1010,7 +1010,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         card.append(disclosure);
       }
     }
-    card.append(responseMetadataFooter(result.response_metadata));
+    if (result.response_metadata) card.append(responseMetadataFooter(result.response_metadata));
     return card;
   }
 
@@ -1229,7 +1229,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const liveReply = byRecord.get(turn.id);
       if (!liveReply) return turn;
       pendingReplies.delete(liveReply.response_id);
-      const response_metadata = Object.fromEntries(["model", "effort", "elapsed"].map(field => {
+      const fields = ["model", "effort", "elapsed", "input_tokens", "output_tokens"];
+      const response_metadata = Object.fromEntries(fields.map(field => {
         const live = liveReply.response_metadata?.[field];
         return [field, live && live !== "미확인" ? live : turn.response_metadata?.[field] || "미확인"];
       }));

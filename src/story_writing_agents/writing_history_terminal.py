@@ -10,7 +10,7 @@ from .errors import StoryWritingAgentsError
 from .writing_editor_view import WritingEditorView
 from .writing_commands import AuthoringTarget
 from .writing_history import HistoryDetail, HistoryPage
-from .writing_ui_text import role_label, status_label
+from .writing_ui_text import ResponseUsageFooter, role_label, status_label
 from .writing_history_presentation import (
     ACTIVITY_LABELS, AGENT_LABELS, SOURCE_EVIDENCE_LABELS, detail_payload, event_payload, page_payload,
 )
@@ -402,7 +402,7 @@ def _execution_text(payload: dict[str, object]) -> str:
     return "\n".join(f'{row["label"]} · {row["value"]}' for row in payload["execution_metadata"])
 
 
-def _detail_note(payload: dict[str, object]) -> str:
+def _detail_note(payload: dict[str, object]) -> str | tuple[str | ResponseUsageFooter, ...]:
     entry = payload["entry"]
     facts = [f'{entry["started_label"]} · {entry["agent_label"]} · {entry["activity_label"]}',
              f'대화 · {entry["group_label"]}', f'결과 · {entry["status_label"]}',
@@ -420,9 +420,14 @@ def _detail_note(payload: dict[str, object]) -> str:
         facts.append(f'총괄 결정 · {status_label(decision["choice"])} · {status_label(decision["outcome"])} · {status_label(decision["command_status"])}')
     if payload["authoritative_state"] is not None:
         facts.append(f'대화 상태 · {status_label(payload["authoritative_state"])}')
-    return "\n".join(facts) + "\n\n" + "\n\n".join(
-        f'{item["label"]}\n{item["text"]}' for item in payload["transcript"]
-    )
+    segments: list[str | ResponseUsageFooter] = ["\n".join(facts)]
+    for item in payload["transcript"]:
+        segments.extend(("", f'{item["label"]}\n{item["text"]}'))
+        if (metadata := item.get("response_metadata")) is not None:
+            segments.append(ResponseUsageFooter(metadata))
+    if all(isinstance(segment, str) for segment in segments):
+        return "\n".join(segments)
+    return tuple(segments)
 
 
 def _issues_text(issues: list[dict[str, object]]) -> str:

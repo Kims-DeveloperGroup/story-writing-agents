@@ -1232,7 +1232,15 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
           () => openRecord(related.record_id, position(draw, related.record_id)))));
       }
       for (const section of data.transcript) {
-        items.push(eyebrow(section.label), node("p", section.text, "advice-copy"));
+        const copy = node("p", section.text, "advice-copy");
+        items.push(eyebrow(section.label));
+        if (section.response_metadata) {
+          const response = node("div", undefined, "history-transcript-response");
+          response.append(copy, responseMetadataFooter(section.response_metadata, { usageOnly: true }));
+          items.push(response);
+        } else {
+          items.push(copy);
+        }
       }
       drawPage("transcript", "대화 기록", items, back, focusKey);
     }

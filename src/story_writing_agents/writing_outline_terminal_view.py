@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from terminal_text_input import TextInput
 
 from .interactive_terminal import MenuTheme
-from .writing_editor_advice_panel import history_warning_lines, reasoning_summary_lines, response_footer_lines, split_cells
+from .writing_editor_advice_panel import history_warning_lines, reasoning_summary_lines, response_footer_rows, split_cells
 from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineEdit, OutlineView
 from .writing_ui_text import progress_label, response_metadata_payload, status_label as ui_status_label
@@ -289,14 +289,14 @@ class OutlinePresentation:
             if isinstance(question, str) and question:
                 lines += wrapped("플롯 · 질문", width, ink="accent", response_start=start)
                 lines += wrapped(question, width)
-            metadata = turn.get("response_metadata")
-            if isinstance(metadata, dict) and turn.get("state") == "completed" and (message or question):
-                lines.extend(OutlineLine(text, ink="muted") for text in response_footer_lines(metadata, width))
             proposal_id = turn.get("proposal_id")
             if isinstance(proposal_id, str) and proposal_id in records:
                 record = records[proposal_id]
                 shown.add(record.id)
                 lines += self._proposal_lines(view, width, record.edit, record.status, reason=record.reason, linked=True)
+            metadata = turn.get("response_metadata")
+            if isinstance(metadata, dict) and turn.get("state") == "completed" and (message or question):
+                lines.extend(OutlineLine(row.text, footer=row) for row in response_footer_rows(metadata, width))
             if turn.get("state") in ("failed", "cancelled", "interrupted"):
                 lines += wrapped("플롯 · 요청 " + ui_status_label(str(turn["state"])), width, ink="warning")
                 if isinstance(turn.get("error"), str):
@@ -316,7 +316,7 @@ class OutlinePresentation:
                 lines += wrapped(guidance.question, width)
             if guidance.response_metadata is not None:
                 metadata = response_metadata_payload(guidance.response_metadata)
-                lines.extend(OutlineLine(text, ink="muted") for text in response_footer_lines(metadata, width))
+                lines.extend(OutlineLine(row.text, footer=row) for row in response_footer_rows(metadata, width))
         elif self.submitted is None and not self.transcript and not self.dialogue and view.structure.blank:
             lines += wrapped("아이디어를 한 줄 입력해\n시작하세요.", width)
         for suggestion, label in ((view.preset_suggestion, "추천 유형"), (view.switch_suggestion, "유형 변경")):

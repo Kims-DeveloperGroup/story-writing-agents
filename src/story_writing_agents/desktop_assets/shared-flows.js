@@ -67,17 +67,38 @@ function renderWaitingSummary(node, text) {
   copy.scrollTop = copy.scrollHeight;
 }
 
-function responseMetadataFooter(metadata) {
+function responseMetadataFooter(metadata, { usageOnly = false } = {}) {
   const field = name => typeof metadata?.[name] === "string" && metadata[name] ? metadata[name] : "미확인";
   const footer = document.createElement("div");
   footer.className = "response-metadata";
   footer.setAttribute("role", "group");
-  footer.setAttribute("aria-label", "응답 실행 정보");
-  const configuration = document.createElement("span");
-  configuration.textContent = field("model") + "/" + field("effort");
-  const elapsed = document.createElement("span");
-  elapsed.textContent = field("elapsed");
-  footer.append(configuration, document.createTextNode("  "), elapsed);
+  footer.setAttribute("aria-label", usageOnly ? "응답 토큰 사용량" : "응답 실행 정보");
+  const row = document.createElement("div");
+  row.className = "response-metadata-row";
+  const usage = document.createElement("span");
+  usage.className = "response-metadata-usage";
+  const input = document.createElement("span");
+  input.textContent = "(입력) " + field("input_tokens");
+  const output = document.createElement("span");
+  output.textContent = " -> (출력) " + field("output_tokens");
+  usage.append(input, output);
+  row.append(usage);
+  if (!usageOnly) {
+    const execution = document.createElement("span");
+    execution.className = "response-metadata-execution";
+    const separator = document.createElement("span");
+    separator.className = "response-metadata-separator";
+    separator.setAttribute("aria-hidden", "true");
+    separator.textContent = "│";
+    const configuration = document.createElement("span");
+    configuration.textContent = field("model") + "/" + field("effort");
+    const elapsed = document.createElement("span");
+    elapsed.className = "response-metadata-time";
+    elapsed.textContent = field("elapsed");
+    execution.append(separator, configuration, elapsed);
+    row.append(execution);
+  }
+  footer.append(row);
   return footer;
 }
 

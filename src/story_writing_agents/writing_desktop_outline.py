@@ -547,7 +547,9 @@ class DesktopOutline:
                     "changed": list(changed), "current": list(current), "current_todo_id": view.current_todo_id,
                     "results": [
                         {"id": item.id, "message": item.message, "current": list(item.current),
-                         "response_metadata": response_metadata_payload(item.response_metadata),
+                         "response_metadata": response_metadata_payload(item.response_metadata)
+                         if (item.response_metadata is not None or any(row.coverage == "complete" for row in item.items)
+                             or item.relationship is not None and item.relationship.coverage == "complete") else None,
                          "current_todo_id": item.current_todo_id,
                          "items": [{"scope": row.scope, "coverage": row.coverage, "summary": row.summary,
                                     "source_current": review_sources.get((item.id, row.scope))}

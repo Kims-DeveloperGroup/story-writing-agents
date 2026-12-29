@@ -1868,7 +1868,7 @@ from story_writing_agents.writing_commands import (
     WarningCode, WritingWarning,
 )
 from story_writing_agents.writing_editor import WritingEditor
-from story_writing_agents.writing_editor_advice_panel import advice_text_lines
+from story_writing_agents.writing_editor_advice_panel import ResponseFooterRow, advice_text_rows
 
 PATH = AuthoringTarget.GLOBAL_OUTLINE.value
 SOURCE = ArtifactReference(PATH, ArtifactLineRange(1, 3))
@@ -1945,9 +1945,11 @@ expected_body = [
     "인용 근거", outline_receipt,
 ]
 assert history[0].splitlines() == expected_body
-transcript = advice_text_lines(history, 180)
-assert transcript[:-2] == [expected_body[0], "가나마다라?", *expected_body[2:]]
-assert (transcript[-2].lstrip(), transcript[-1]) == ("미확인/미확인  미확인", "")
+transcript = [row.text if isinstance(row, ResponseFooterRow) else row for row in advice_text_rows(history, 180)]
+assert transcript[:-3] == [expected_body[0], "가나마다라?", *expected_body[2:]]
+assert transcript[-3] == "─" * 179
+assert transcript[-2].lstrip() == "(입력) 미확인 -> (출력) 미확인 │ 미확인/미확인  미확인"
+assert transcript[-1] == ""
 theme = MenuTheme.LIGHT if os.environ.get("STORY_TEST_INLINE_ADVICE") else None
 editor.open(terminal, theme=theme)
 assert editor.session.text == EDITED and not editor.session.dirty
@@ -2089,6 +2091,31 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             self.assertEqual(probe.raw_bytes.count(b"\x1b[?1049l"), 2)
         finally:
             probe.close()
+
+        footer_source = """\
+import sys
+from story_writing_agents.interactive_terminal import MenuTheme, build_stream_terminal
+from story_writing_agents.writing_editor_view import WritingEditorView
+from story_writing_agents.writing_response_metadata import ResponseMetadata
+
+terminal = build_stream_terminal(input, sys.stdin, sys.stdout)
+view = WritingEditorView(terminal, MenuTheme.LIGHT, can_commit=False)
+view.page("Fixture response", ("Fixture body", ResponseMetadata("gpt-5.4", "high", 8.43, 124560, 8217)))
+"""
+        usage = "(입력) 124,560 -> (출력) 8,217"
+        for color in (False, True):
+            probe = self._spawn_python(footer_source, environment_overrides={"TERM": "xterm-256color", "COLORTERM": ""},
+                                       terminal_columns=38, decorative_color=color)
+            try:
+                _, _, _, rows = self._v3_pty_controls(probe, columns=38)
+                output = probe.wait_for_text(usage, readiness=lambda: any(_cell_text(usage) in line for line in rows()))
+                body = [line.strip() for line in rows()]
+                self.assertLess(body.index(_cell_text("gpt-5.4/high  8.4초").strip()), body.index(_cell_text(usage)))
+                self.assertEqual(";38;5;242;48;5;255m" + usage in output, color)
+                probe.send_bytes(b"\x1b")
+                self.assertEqual(probe.wait_for_exit(), 0)
+            finally:
+                probe.close()
 
     def _v3_pty_controls(self, process: PtyCliProcess, *, columns: int = 112, height: int = 24):
         from tests._external_view_support import PortableTerminalScreen
@@ -2535,7 +2562,7 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
     if observer is not None:
         if arguments.question == "Archive probe":
             observer("instructions", {"text": "Role instructions supplied", "inherited": False})
-        observer("turn_submit_attempt", {"thread_id": "fixture-thread"})
+        observer("turn_submit_attempt", {"thread_id": "fixture-thread", "call_id": "pty-advice-call"})
         observer("prompt", {"text": arguments.question})
         observer("turn_started", {"thread_id": "fixture-thread", "turn_id": "fixture-turn"})
         observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
@@ -2543,6 +2570,9 @@ async def fixture_advise(self, arguments, *, observer=None, **_):
         observer("model_rerouted", {"source": "model/rerouted", "thread_id": "fixture-thread", "turn_id": "fixture-turn",
                                    "from_model": "model-seen", "to_model": "fallback"})
         if arguments.question == "Archive probe":
+            observer("response_usage", {"provider": "codex", "call_id": "pty-advice-call",
+                     "thread_id": "fixture-thread", "turn_id": "fixture-turn",
+                     "input_tokens": 120, "output_tokens": 0})
             observer("agent_message_delta", {"item_id": "answer", "text": '{"message":', "partial": True})
             observer("agent_message_delta", {"item_id": "answer", "text": '"Stored advice"}', "partial": True})
             observer("raw_response", {"item_id": "answer", "text": '{"message":"Stored advice"}'})
@@ -3477,6 +3507,27 @@ raise SystemExit(main())
             )))
         process.wait_for_text("", readiness=idle)
 
+    def _page_plot_pty(self, process: PtyCliProcess, plot_text, key: bytes) -> None:
+        previous = plot_text()
+        mark = process.output_mark()
+        process.send_bytes(key)
+        process.wait_for_text("", after=mark, readiness=lambda: plot_text() != previous)
+
+    def _assert_rejected_outline_proposal_pty(self, process: PtyCliProcess, plot_text, reply: str) -> None:
+        self._wait_pty_pane(process, plot_text, "플롯 · 후속 검토", absent="[제안 적용]")
+        self.assertIn(reply, plot_text())
+        for pages_back in range(12):
+            if _cell_text("제안 거절됨") in plot_text():
+                break
+            self._page_plot_pty(process, plot_text, b"\x1b[5~")
+        else:
+            self.fail(f"Rejected proposal was not reachable in the Plot transcript: {plot_text()}")
+        self.assertNotIn(_cell_text("[제안 적용]"), plot_text())
+        for _ in range(pages_back):
+            self._page_plot_pty(process, plot_text, b"\x1b[6~")
+        self.assertIn(_cell_text("플롯 · 후속 검토"), plot_text())
+        self.assertIn(reply, plot_text())
+
     def _exercise_outline_help_pty(self, process: PtyCliProcess, document: Path, gate: Path) -> None:
         """Drive Outline Help through the existing editor, including one Undo."""
         original = document.read_bytes()
@@ -3752,12 +3803,9 @@ raise SystemExit(main())
         self.assertIn("Connect purpose and experience.", plot_text())
         self.assertNotIn("Last Plot paragraph.", plot_text())
         for _ in range(12):
-            previous = plot_text()
-            if "Warm bread." in previous:
+            if "Warm bread." in plot_text():
                 break
-            mark = process.output_mark()
-            process.send_bytes(b"\x1b[6~")
-            process.wait_for_text("", after=mark, readiness=lambda: plot_text() != previous)
+            self._page_plot_pty(process, plot_text, b"\x1b[6~")
         self.assertIn("Warm bread.", plot_text())
         wide = next(row for row in rows() if _cell_text("항목과 할 일") in row and _cell_text("작업 개요") in row)
         self.assertEqual((wide.index(_cell_text("항목과 할 일")), wide.index(_cell_text("작업 개요")), wide.index(_cell_text("플롯"))), (1, 23, 63))
@@ -3824,11 +3872,11 @@ raise SystemExit(main())
         self._wait_pty_pane(process, outline_text, "Bread scent.", absent="Warm bread.")
         self._choose_outline_action_pty("제안 거절", "제안 거절 사유", wait=wait, select=select, rows=rows)
         wait("사유 없이 거절")
-        select(b"\r", "제안 거절됨")
-        self._wait_pty_pane(process, plot_text, "제안 거절됨", absent="[제안 적용]")
-        self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
+        select(b"\r", "제안을 거절했습니다.")
         settled()
-        select(guide, "[플롯]")
+        self._assert_rejected_outline_proposal_pty(process, plot_text, "Connect purpose and experience.")
+        self.assertNotIn(_cell_text("[제안 적용]"), pane_text())
+        self.assertIn(_cell_text("[플롯]"), rows()[3])
         select(b"Suggest a replacement.\r", "편집 제안")
         settled()
         # A direct edit invalidates the outstanding proposal even if the
@@ -4069,6 +4117,10 @@ raise SystemExit(main())
         mark = process.output_mark()
         process.resize(100, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=100, height=30)
+
+        def plot_text():
+            return "\n".join(row[63:] for row in rows())
+
         process.wait_for_text("UTF-8", after=mark, readiness=lambda: "UTF-8" in rows()[29] and rows()[29][98] == "┘")
         select(b"\x1b[19~", "전체 개요 작성")
         click("전체 개요 작성", "필수 1")
@@ -4092,18 +4144,16 @@ raise SystemExit(main())
         select(b"\x1b[B" * 3, "미작성 · 필수 내용 미충족")
         select(b"\r", "[플롯]")
         select(b"Suggest an intention.\r", "편집 제안")
-        process.wait_for_text("[제안 적용]", readiness=lambda: all(_cell_text(label) in "\n".join(row[63:] for row in rows()) for label in ("Reflect on the walk.", "[제안 적용]")))
+        process.wait_for_text("[제안 적용]", readiness=lambda: all(_cell_text(label) in plot_text() for label in ("Reflect on the walk.", "[제안 적용]")))
         self._choose_outline_action_pty("제안 거절", "제안 거절 사유", wait=wait, select=select, rows=rows)
         wait("사유 없이 거절")
-        select(b"\r", "제안 거절됨")
+        select(b"\r", "제안을 거절했습니다.")
         self._wait_outline_feedback_idle_pty(process, rows)
+        self._assert_rejected_outline_proposal_pty(process, plot_text, "Develop the intention.")
         click("항목과 할 일", "[할 일]")
         select(b"\r", "할 일 작업")
         mark = process.output_mark()
         click("시작", "[플롯]")
-        def plot_text():
-            return "\n".join(row[63:] for row in rows())
-
         process.wait_for_text("Develop the intention.", after=mark, readiness=lambda:
                               "Develop the intention." in plot_text()
                               and _cell_text("[보내기]") in plot_text()
@@ -4153,17 +4203,30 @@ raise SystemExit(main())
         process.resize(112, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=112, height=30)
         wait("<Ctrl+S>")
+        usage = {_cell_text("(입력) 120"), _cell_text("-> (출력) 0")}
 
         def check_response() -> None:
             wait("! 이력")
-            if not any("Stored advice" in line for line in rows()):
-                wait("<PgDn>")
-                select(b"\x1b[6~", "Stored advice")
-            self.assertTrue(any("Stored advice" in line for line in rows()))
             self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), _cell_text('! 이력.*불완전'))
             elapsed = r"[0-9]+(?:\.[0-9])?" + _cell_text("초") + "|" + re.escape(_cell_text("0.1초 미만"))
             footer = re.compile(re.escape(_cell_text("fallback/low  ")) + f"(?:{elapsed})[ │┃]*$")
-            self.assertEqual(sum(footer.search(line) is not None for line in rows()), 1, "\n".join(rows()))
+            body_seen = configuration_seen = False
+            usage_seen: set[str] = set()
+            for _ in range(4):
+                frame = rows()
+                body_seen |= any("Stored advice" in line for line in frame)
+                text = "\n".join(frame)
+                usage_counts = {label: text.count(label) for label in usage}
+                configuration_count = sum(footer.search(line) is not None for line in frame)
+                self.assertLessEqual(max(configuration_count, *usage_counts.values()), 1, frame)
+                usage_seen.update(label for label, count in usage_counts.items() if count)
+                configuration_seen |= configuration_count == 1
+                if body_seen and usage_seen == usage and configuration_seen:
+                    break
+                self.assertTrue(any("<PgDn>" in row for row in frame), frame)
+                process.send_bytes(b"\x1b[6~")
+                process.wait_for_text("", readiness=lambda: rows() != frame)
+            self.assertTrue(body_seen and usage_seen == usage and configuration_seen)
 
         select(b"HISTORY-DRAFT", "수정됨")
         select(b"\x1bOS", "전문가에게 질문")
@@ -4180,6 +4243,7 @@ raise SystemExit(main())
             pending("전송 중")
             self.assertIn("Archive probe", "\n".join(rows()))
             self.assertNotIn("fallback/", "\n".join(line[87:] for line in rows()))
+            self.assertTrue(all(label not in "\n".join(rows()) for label in usage))
             self.assertNotIn(_cell_text("추론 확인됨"), "\n".join(rows()))
             self.assertIn(_cell_text("입력 잠김"), "\n".join(rows()))
             accepted.touch()
@@ -4243,6 +4307,22 @@ raise SystemExit(main())
         self.assertNotIn("Archive probe", "\n".join(row[87:] for row in rows()))
         select(b"\x1b[6~", "Archive probe")
         click("Archive probe", "대화 기록")
+        self.assertTrue(all(label not in "\n".join(rows()) for label in usage))
+        select(b"\r", "대화 기록 읽기")
+        usage_seen: set[str] = set()
+        for _ in range(8):
+            frame = rows()
+            text = "\n".join(frame)
+            counts = {label: text.count(label) for label in usage}
+            self.assertLessEqual(max(counts.values()), 1, frame)
+            usage_seen.update(label for label, count in counts.items() if count)
+            if usage_seen == usage:
+                break
+            self.assertTrue(any("<PgDn>" in row for row in frame), frame)
+            process.send_bytes(b"\x1b[6~")
+            process.wait_for_text("", readiness=lambda: rows() != frame)
+        self.assertEqual(usage_seen, usage)
+        select(b"\x1b", "대화 기록")
         select(b"\x1b[B" * 2 + b"\r", "실행 정보")
         select(b"\r", "응답 제한 시간")
         process.wait_for_text("", readiness=lambda: "<PgDn>" in rows()[22])
@@ -4260,6 +4340,7 @@ raise SystemExit(main())
         self.assertIn(_cell_text("출력 · 응답 원문"), "\n".join(rows()))
         select(b"\r", '"message": "Stored')
         self.assertNotIn(_cell_text("기록된 이벤트"), "\n".join(rows()))
+        self.assertTrue(all(label not in "\n".join(rows()) for label in usage))
         select(b"\x1b[20~", '{"message":"Stored')
         self.assertNotIn(_cell_text("응답 조각"), "\n".join(rows()))
         select(b"\x1b", '"message": "Stored')

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from terminal_text_input import TextInput, input_text_units
 
-from .writing_editor_advice_panel import split_cells
+from .writing_editor_advice_panel import ResponseFooterRow, split_cells
 from .writing_editor_canvas import EditorCanvas, cells, clean
 from .writing_outline import OutlineView
 
@@ -55,6 +55,7 @@ class OutlineLine:
     ink: str = "ink"
     actions: tuple[tuple[str, str], ...] = ()
     response_start: str | None = None
+    footer: ResponseFooterRow | None = None
 
 
 @dataclass(slots=True)
@@ -134,6 +135,8 @@ class OutlineFrame:
                 left = pane.left
                 for target, label in line.actions:
                     left = self.control(row, left, label, target, right=pane.right)
+            elif line.footer is not None:
+                line.footer.paint(self.canvas, row, pane.left)
             else:
                 self.canvas.put(row, pane.left, line.text, pane.width, ink=line.ink)
                 if line.target is not None:
