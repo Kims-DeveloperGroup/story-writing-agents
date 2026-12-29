@@ -1020,7 +1020,7 @@ class OutlineHelp:
             async with self._receive(request, admitted=admitted) as result:
                 with self._commit_guard(), self._guard:
                     self._check(revision, state_revision=captured)
-                    reply, held, proposal = (result.response, frozenset(), None) if reevaluate else (
+                    reply, held, proposal, invalid = (result.response, frozenset(), None, {}) if reevaluate else (
                         self._admit_guide_result(result.response, request, units)
                     )
                     routing = None if reevaluate else reply["work_transition"]
@@ -1031,6 +1031,7 @@ class OutlineHelp:
                         self._record_guidance(
                             reply, focus, answer, full=reevaluate, action=action, proposal=proposal,
                             history_record_id=result.record_id, held=held, admission_notice=admission_notice,
+                            invalid_effects=invalid,
                             basis_overflow=not reevaluate and bool(request.payload["continuity"]["unavailable_overflow"]),
                         )
                         if not reevaluate:
@@ -1370,7 +1371,7 @@ class OutlineHelp:
                         refused = frozenset()
                         result_id = response.record_id or uuid4().hex
                         while True:
-                            reply, held, _ = self._admit_guide_result(response.response, request, (), refused)
+                            reply, held, _, _ = self._admit_guide_result(response.response, request, (), refused)
                             updated, accepted_review, unavailable = reconcile_item_review(
                                 previous, self._structure, self._text, reply,
                                 plan, revision=self._state_revision, result_id=result_id,
@@ -2506,13 +2507,14 @@ class OutlineHelp:
     def _admit_guide_result(
         self, raw: dict[str, object], request: OutlineRequest, units: tuple[SourceUnit, ...],
         additional_refused: frozenset[str] = frozenset(),
-    ) -> tuple[dict[str, object], frozenset[str], tuple[OutlineEdit, str] | None]:
+    ) -> tuple[dict[str, object], frozenset[str], tuple[OutlineEdit, str] | None, dict[str, str]]:
         previous = self._review or OutlineReviewState()
         working = previous.working_context
         author_input = request.payload["author_input"]
         protected = frozenset(idea.id for idea in working.ideas if idea.status != "pending")
         refused = set(additional_refused | invalid_idea_effects(raw["context_updates"], author_input, protected))
-        refused.update(invalid_guide_findings(previous, self._structure, self._text, raw))
+        invalid = invalid_guide_findings(previous, self._structure, self._text, raw)
+        refused.update(invalid)
         premises = {key for item in raw["dependencies"] for key in item["requires"]}
         effect = "suggested_preset" if self._structure.preset is None else "proposal"
         dependencies: dict[str, frozenset[str]] = {}
@@ -2587,11 +2589,11 @@ class OutlineHelp:
                 # origin findings. Other results cannot support that operation.
                 failures = premises - retained - {"work_transition", "evaluation_request"} - refused
                 if not failures:
-                    return admitted, held, None
+                    return admitted, held, None, invalid
                 refused.update(failures)
                 continue
             if proposal is None and not can_recommend and not verify_basis:
-                return admitted, held, None
+                return admitted, held, None, invalid
             projected, skipped = update_review(
                 previous, self._structure, self._text, admitted, author_input,
                 requested_focus=requested_focus, revision=self._state_revision,
@@ -2608,7 +2610,7 @@ class OutlineHelp:
             if can_recommend and not guide_recommendation_matches(admitted["recommendation"], previous, projected):
                 failures.add("recommendation")
             if not failures:
-                return admitted, held, proposal
+                return admitted, held, proposal, invalid
             refused.update(failures)
 
     def _foreign_proposal_sections(self, replacement: OutlineStructure) -> frozenset[str]:
@@ -2735,16 +2737,19 @@ class OutlineHelp:
         *, full: bool = False, action: dict[str, object] | None = None,
         history_record_id: str | None = None, basis_overflow: bool = False,
         proposal: tuple[OutlineEdit, str] | None = None, held: frozenset[str] = frozenset(),
-        admission_notice: str | None = None,
+        admission_notice: str | None = None, invalid_effects: dict[str, str] | None = None,
     ) -> None:
         requested_focus = focus
         self._discussion_restored = False
         previous = self._review or OutlineReviewState()
+        invalid_effects = invalid_effects or {}
+        preflight_scopes = tuple(invalid_effects.values())
         review, skipped = update_review(
             previous, self._structure, self._text, reply, answer, requested_focus=requested_focus,
             full=full, revision=self._state_revision,
+            unconfirmed_impacts=(scope for effect, scope in invalid_effects.items() if effect.startswith("impact:")),
         )
-        review_skipped = skipped
+        review_skipped = (*skipped, *preflight_scopes)
         if full:
             self._review = review
             message = reply["message"]
@@ -2864,8 +2869,9 @@ class OutlineHelp:
             proposal = None
         self._expire_proposals()
         self._store_proposal(proposal, history_record_id=history_record_id, continuity_basis=basis)
-        if skipped:
-            self._notice = "원문 또는 현재 작업에 적용할 수 없는 결과: " + ", ".join(dict.fromkeys(skipped))
+        all_skipped = tuple(dict.fromkeys((*skipped, *preflight_scopes)))
+        if all_skipped:
+            self._notice = "원문 또는 현재 작업에 적용할 수 없는 결과: " + ", ".join(all_skipped)
             message += "\n\n" + self._notice
         admission_notices = tuple(dict.fromkeys(filter(None, (
             admission_notice, held_results_notice(held) if held else None,

@@ -1718,47 +1718,48 @@ def _local_todo_evidence(
     _reconcile_semantic(todo, judgment, structure, draft)
 
 
+def _retains_todo_evidence(todo: OutlineTodo, judgment: dict[str, object]) -> bool:
+    return (judgment["disposition"] == "continuing" and judgment.get("evidence") is None
+            and not todo.resolved and not todo.withdrawn)
+
+
 def invalid_guide_findings(
     previous: OutlineReviewState, structure: OutlineStructure, draft: str, reply: dict[str, object],
-) -> frozenset[str]:
-    """Check exact evidence of findings that are premises for other Guide results."""
-    premises = {key for item in reply["dependencies"] for key in item["requires"]}
-    if not any(key.startswith(("assessment:", "impact:", "todo:", "new_todo:")) for key in premises):
-        return frozenset()
+) -> dict[str, str]:
+    """Identify every mechanically invalid finding before projecting Guide effects."""
     _, skipped = validate_scope_assessments(reply["scope_assessments"], structure, draft, partial=True, revision=0)
-    invalid = {f"assessment:{scope}" for scope in skipped}
+    invalid = {f"assessment:{scope}": scope for scope in skipped}
     known = {todo.id: todo for todo in previous.todos}
     for identity, judgment in reply["todo_dispositions"].items():
-        key = f"todo:{identity}"
-        if judgment is None or key not in premises:
+        if judgment is None:
+            continue
+        todo = known[identity]
+        if _retains_todo_evidence(todo, judgment):
             continue
         try:
-            _local_todo_evidence(known[identity], judgment, structure, draft, previous, skipped)
+            _local_todo_evidence(todo, judgment, structure, draft, previous, skipped)
         except ValueError:
-            invalid.add(key)
+            invalid[f"todo:{identity}"] = todo.scope
     for index, row in enumerate(reply["new_todos"]):
-        key = f"new_todo:{index}"
-        if key in premises:
-            tasks, _, _ = _new_tasks([row], structure, draft, partial=True)
-            if not tasks or _related_to_skipped((tasks[0].scope, *tasks[0].related_sections), skipped):
-                invalid.add(key)
+        tasks, _, _ = _new_tasks([row], structure, draft, partial=True)
+        if not tasks or _related_to_skipped((tasks[0].scope, *tasks[0].related_sections), skipped):
+            invalid[f"new_todo:{index}"] = row["scope"]
     for row in reply["affected_scopes"]:
-        key = f"impact:{row['section']}"
-        if key in premises:
-            evidence = row["related_evidence"]
-            try:
-                if _related_to_skipped((row["section"], *(entry["section"] for entry in evidence)), skipped):
-                    raise ValueError("Related impact depends on an invalid finding.")
-                _todo_evidence(evidence, structure, draft, None)
-            except ValueError:
-                invalid.add(key)
-    return frozenset(invalid)
+        scope = row["section"]
+        evidence = row["related_evidence"]
+        try:
+            if _related_to_skipped((scope, *(entry["section"] for entry in evidence)), skipped):
+                raise ValueError("Related impact depends on an invalid finding.")
+            _todo_evidence(evidence, structure, draft, None)
+        except ValueError:
+            invalid[f"impact:{scope}"] = scope
+    return invalid
 
 
 def update_review(
     previous: OutlineReviewState, structure: OutlineStructure, draft: str,
     reply: dict[str, object], author_text: str | None, *, requested_focus: str | None = None,
-    full: bool = False, revision: int = 0,
+    full: bool = False, revision: int = 0, unconfirmed_impacts: Iterable[str] = (),
 ) -> tuple[OutlineReviewState, tuple[str, ...]]:
     """Validate a full evaluation atomically or reconcile independent local findings."""
     if full and (reply["evaluation"]["coverage"] != "complete" or structure.preset is None):
@@ -1834,10 +1835,7 @@ def update_review(
         todo = known.get(identity)
         if todo is None or todo.scope_excess or todo.optional_omission or todo.author_protected and judgment["disposition"] in ("corrected", "withdrawn"):
             raise ValueError("Invalid local task disposition or protected decision.")
-        quotes = judgment.get("evidence")
-        unchanged = (judgment["disposition"] == "continuing" and quotes is None
-                     and not todo.resolved and not todo.withdrawn)
-        if unchanged:
+        if _retains_todo_evidence(todo, judgment):
             # Retaining an unresolved task does not replace its established
             # evidence, reason or author decision with an empty restatement.
             continue
@@ -1848,7 +1846,7 @@ def update_review(
             continue
         accepted_dispositions[identity] = judgment
     impact: dict[str, str] = {}
-    unconfirmed_impact: set[str] = set()
+    unconfirmed_impact = set(unconfirmed_impacts)
     for item in reply["affected_scopes"]:
         scope = item["section"]
         if scope not in scope_keys(structure) or scope in impact or any(

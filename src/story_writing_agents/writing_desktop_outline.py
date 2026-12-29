@@ -113,6 +113,7 @@ class _PlotJob:
     def retire(self) -> None:
         with self._guard:
             self._retired = True
+            self.authentication.cancel()
             self.progress.close()
             if self._active is not None:
                 loop, task = self._active

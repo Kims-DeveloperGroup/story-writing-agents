@@ -2994,6 +2994,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             {"intent": judgment(None), "experience": judgment(None), "reflection": judgment(second_answer)},
             scope_assessments=[dict(judgment(second_answer), section="reflection", related_evidence=[])],
             question="어떤 느낌이 남았나요?", focus="experience",
+            dependencies=[{"effect": "message", "requires": []}, {"effect": "question", "requires": []}],
         ))
         await empty.guide(empty.view().revision, second_answer, focus="experience")
         self.assertEqual(empty.view().guidance.question, "어떤 느낌이 남았나요?")
@@ -3009,7 +3010,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                                        "displayed": {"message": notice, "question": None}})
             projected = outline_dialogue_turn(legacy)
             self.assertEqual((projected["message"], projected["response_metadata"]), (notice, None))
-        self.assertIn("reflection", empty.view().notice)
+        self.assertIn("항목 판정", empty.view().notice)
+        self.assertIn("reflection", recorded_guide.response["displayed"]["message"])
         self.assertNotEqual(empty.view().evaluation_state, "current")
         self.assertEqual(empty.take_history_warnings(), ())
         self.assertEqual(calls[-1].payload["focus_requested"], "experience")
@@ -4608,6 +4610,24 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertIsNone(view.proposed_edit)
             separate.discard(view.revision)
 
+        for dependencies in ([], [{"effect": "proposal", "requires": []}]):
+            separate = OutlineHelp(original, provider)
+            before = separate.open_preview(separate.view().revision)
+            responses.append(guide(proposal=proposal, dependencies=dependencies, scope_assessments=[
+                dict(judgment("The baker closes the shop."), section="experience", related_evidence=[]),
+            ]))
+            count = len(calls)
+            view = await separate.guide(before.revision, "Compare the observation and reflection.")
+            self.assertEqual([str(call.phase) for call in calls[count:]], ["guide"])
+            self.assertEqual((view.text, view.review.scope_reviews), (before.text, before.review.scope_reviews))
+            self.assertIn("항목 판정", view.notice)
+            if dependencies:
+                self.assertIn(proposal["replacement"], separate.preview_edit(view.revision, view.state_revision, view.proposed_edit.id))
+            else:
+                self.assertIsNone(view.proposed_edit)
+                self.assertIn("작성안", view.notice)
+            separate.discard(view.revision)
+
         switching = OutlineHelp(original, provider)
         view = switching.open_preview(switching.view().revision)
         responses.append(guide(assessment, new_todos=[
@@ -4951,8 +4971,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             dispositions = {choice.id: resolution, optional_work.id: None}
             uncertain = [] if invalid_scope is None else [
                 dict(judgment("Invented invalid evidence."), section=invalid_scope, related_evidence=[])]
+            dependencies = [{"effect": "idea:0", "requires": []},
+                            {"effect": f"todo:{choice.id}", "requires": ["idea:0"]}] if authored else []
             responses.append(guide(todo_dispositions=dispositions, scope_assessments=uncertain, context_updates=context,
-                work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": route,
+                dependencies=dependencies, work_transition={"work_key": f"todo:{optional_work.id}", "author_evidence": route,
                                  "continuation_input": None}))
             responses.append(guide({"intent": assessment["intent"]}, focus="intent", question="Which detail matters?"))
             if verified:
@@ -5942,6 +5964,43 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual((genre_check.view().text, genre_check.view().review.evaluation, genre_check.view().todos),
                          (before.text, before.review.evaluation, before.todos))
         genre_check.discard(before.revision)
+
+        group = "characters/r:character:"
+        pre_characters, _, after_heading = completed_novel.partition("## 주요 인물")
+        _, plot_heading, rest = after_heading.partition("## 줄거리 전개")
+        group_draft = pre_characters + plot_heading + rest
+        group_check = OutlineHelp(group_draft, provider)
+        before = group_check.open_preview(group_check.view().revision)
+        group_evidence = {**evidence, "characters": None}
+        queue(group_evidence)
+        before = await group_check.reevaluate(before.revision, before.state_revision)
+        group_todo, = (todo for todo in before.todos if todo.scope == group and todo.importance == "required")
+        self.assertEqual((before.structure.target(group).has_content, group_todo.status.value), (False, "open"))
+        before = group_check.decide_todo(before.revision, before.state_revision, group_todo.id, "excluded",
+                                        "Keep the character work closed for now.")
+        excluded = next(todo for todo in before.todos if todo.id == group_todo.id)
+
+        async def missing_group(request):
+            assessments = {key: judgment(group_evidence.get(key)) for key in request.payload["required"]}
+            result = plot_fixture_result(request, guide(assessments, todo_dispositions={}))
+            evaluation = result.response["evaluation"]
+            self.assertNotIn(group, evaluation["scope_assessments"])
+            evaluation["quality_review"]["field_roles"].update(
+                status="required", anchors=[{"section": group, "quote": None}], missing_scopes=[group],
+            )
+            return result
+
+        responses.append(missing_group)
+        updated = await group_check.reevaluate(before.revision, before.state_revision)
+        preserved, = (todo for todo in updated.todos if todo.scope == group)
+        self.assertEqual((updated.evaluation_state, updated.text, preserved.id, preserved.status.value),
+                         ("current", group_draft, group_todo.id, "excluded"))
+        self.assertEqual((preserved.author_decision, preserved.decision_history),
+                         (excluded.author_decision, excluded.decision_history))
+        self.assertTrue(updated.actual_required_unmet)
+        self.assertEqual(updated.required_remaining, 0)
+        self.assertIn("필수 결손", updated.review.evaluation.detail_observation)
+        group_check.discard(updated.revision)
 
         name = "characters/r:character:소년/f:name"
         from story_writing_agents.writing_outline._review import OutlineAssessment, OutlineEvidenceQuote, _structural_todos

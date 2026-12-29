@@ -975,8 +975,12 @@ def _quality_review_schema(
     structure: OutlineStructure, scopes: tuple[str, ...], target_scopes: tuple[str, ...],
     definitions: dict[str, object], work_ids: tuple[str, ...],
 ) -> dict[str, object]:
-    written = tuple(key for key in scopes if quality_scope_written(structure, key))
-    missing = tuple(key for key in scopes if key not in written)
+    mechanical_missing = quality_missing_scopes(structure)
+    # Unwritten repeat groups can be structural gaps without being individual
+    # assessment targets. Only concrete, independently known gaps qualify.
+    quality_scopes = tuple(dict.fromkeys((*scopes, *(key for key in target_scopes if key in mechanical_missing))))
+    written = tuple(key for key in quality_scopes if quality_scope_written(structure, key))
+    missing = tuple(key for key in quality_scopes if key not in written)
     conditional = set(conditional_review_scopes(structure, scopes))
     variants, scope_variants, conditional_variants = [], [], []
     for name, keys, quote in (
@@ -1003,7 +1007,7 @@ def _quality_review_schema(
     if structure.structured:
         # Share the leaf scope IDs with existing evidence; counting them twice
         # would lower Codex's capacity for outlines with repeated records.
-        residual = tuple(key for key in target_scopes if key not in scopes)
+        residual = tuple(key for key in target_scopes if key not in quality_scopes)
         if residual:
             scope_variants.append(_enum(residual))
         definitions["targetScope"] = scope_variants[0] if len(scope_variants) == 1 else {"anyOf": scope_variants}
@@ -1014,7 +1018,6 @@ def _quality_review_schema(
     )
     work_refs = _array({"$ref": "#/$defs/qualityWorkRef"}, 64)
     empty = _array(_NULL, 0)
-    mechanical_missing = quality_missing_scopes(structure)
     concrete_missing = tuple(key for key in missing if key in mechanical_missing)
     missing_refs = _array(_exact_scope_pattern(concrete_missing), 2) if concrete_missing else empty
 
