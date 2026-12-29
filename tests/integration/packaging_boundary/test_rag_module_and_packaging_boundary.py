@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 563)
-        self.assertEqual(len(edges), 3546)
+        self.assertEqual(len(modules), 564)
+        self.assertEqual(len(edges), 3549)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2695,7 +2695,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
                 ('advisory_native_read', 'advisory_provider', 'errors', 'writing_artifacts', 'writing_artifacts.selection',
                  'writing_outline._assembly', 'writing_outline._document', 'writing_outline._persistence', 'writing_outline._plot',
                  'writing_outline._review', 'writing_outline._references', 'writing_outline._catalog', 'writing_outline._work',
-                 'writing_outline._author_edit', 'writing_outline._item_review', 'writing_response_metadata'),
+                 'writing_outline._author_edit', 'writing_outline._guide_admission', 'writing_outline._item_review', 'writing_response_metadata'),
                 ('writing_outline',),
             ),
             'writing_outline._catalog': (
@@ -2717,13 +2717,16 @@ class RagModuleBoundaryTests(unittest.TestCase):
                  'writing_outline._work', 'writing_outline._author_edit', 'writing_outline._item_review'),
             ),
             'writing_outline._plot': (
-                ('_plot_persona', 'advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly', 'writing_outline._catalog', 'writing_outline._document', 'writing_outline._references', 'writing_outline._review', 'writing_outline._work'),
+                ('_plot_persona', 'advisory_native_read', 'provider_schema_patterns', 'structured_output_validation', 'writing_outline._assembly', 'writing_outline._catalog', 'writing_outline._document', 'writing_outline._guide_admission', 'writing_outline._references', 'writing_outline._review', 'writing_outline._work'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline.transport'),
             ),
             'writing_outline._review': (
-                ('writing_outline._catalog', 'writing_outline._document', 'writing_outline._references', 'writing_response_metadata'),
+                ('writing_outline._catalog', 'writing_outline._document', 'writing_outline._guide_admission', 'writing_outline._references', 'writing_response_metadata'),
                 ('writing_outline', 'writing_outline._help', 'writing_outline._persistence', 'writing_outline._plot',
                  'writing_outline._item_review'),
+            ),
+            'writing_outline._guide_admission': (
+                (), ('writing_outline._help', 'writing_outline._plot', 'writing_outline._review'),
             ),
             'writing_outline._item_review': (
                 ('writing_outline._catalog', 'writing_outline._document', 'writing_outline._review'),
