@@ -4297,8 +4297,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, Mock, patch
 
+        from story_writing_agents.writing_desktop_outline import DesktopOutline
         from story_writing_agents.writing_outline import (
-            OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint, encode_saved_review, transport,
+            OutlineHelp, OutlineRestore, OutlineStale, decode_checkpoint, encode_checkpoint, encode_saved_review, transport,
         )
         from story_writing_agents.writing_response_metadata import ResponseMetadata
         from story_writing_agents.writing_outline._plot import plot_session_instructions
@@ -4461,6 +4462,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             # A completion claim needs a valid assessment for every applicable scope.
             return scoped(request, relation, covered=("intent",), relation_complete=True, resolution=True)
 
+        before_partial = helper._frame()
         responses.append(partial)
         view = await helper.review_items(view.revision, view.state_revision, mode="current")
         self.assertEqual(view.current_todo_id, todo.id)
@@ -4478,6 +4480,63 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIsNone(view.current_todo_id)
         self.assertTrue(next(item for item in view.todos if item.id == todo.id).resolved)
         self.assertEqual(view.evaluated_sha256, whole_digest)
+
+        # Replay the same review with explicit WebKit participation.
+        restore = OutlineRestore(None, None, before_partial, before_partial.history_group_id, (), ())
+        bridge = DesktopOutline(lambda buffer, **_: OutlineHelp(buffer, provider, restore=restore))
+
+        def dispatch(operation, **arguments):
+            return bridge.dispatch({"operation": operation, "arguments": arguments})
+
+        async def next_guide(request):
+            self.assertEqual(request.phase, "guide")
+            self.assertEqual(request.payload["action"]["kind"], "start")
+            self.assertEqual(request.payload["action"]["todo_id"], other.id)
+            self.assertEqual(request.payload["previous_review"]["current_todo_id"], other.id)
+            self.assertIsNone(request.payload["author_input"])
+            return guide(question="What does the shopkeeper do first?")
+
+        async def settled_review():
+            deadline = asyncio.get_running_loop().time() + 5
+            while asyncio.get_running_loop().time() < deadline:
+                finished = dispatch("view")
+                if finished["pending"] is None:
+                    self.assertIsNone(finished["error"], finished)
+                    return finished
+                await asyncio.sleep(0.01)
+            self.fail("The opted-in item review did not settle.")
+
+        def start_review(snapshot):
+            revisions = {key: snapshot["outline"][key] for key in ("revision", "state_revision")}
+            review = dispatch("review-items", **revisions, mode="current")
+            self.assertEqual(review["pending"], "review-items")
+            return review
+
+        try:
+            calls_before_open = len(calls)
+            opened = dispatch("start", path="core_documents/global_outline.md", buffer=edited,
+                              item_review=True, auto_continue=True)
+            self.assertIsNone(opened["pending"])
+            self.assertEqual(opened["outline"]["current_todo_id"], todo.id)
+            self.assertEqual(len(calls), calls_before_open)
+            responses.append(partial)
+            initial_review = start_review(opened)
+            incomplete = await settled_review()
+            self.assertEqual(incomplete["settled_request"]["request_id"], initial_review["request_id"])
+            self.assertEqual(incomplete["outline"]["current_todo_id"], todo.id)
+            self.assertEqual(len(calls) - calls_before_open, 1)
+
+            responses.extend((completed_relation, next_guide))
+            review = start_review(incomplete)
+            finished = await settled_review()
+            self.assertNotEqual(finished["settled_request"]["request_id"], review["request_id"])
+            continued = finished["outline"]
+            self.assertEqual(continued["current_todo_id"], other.id)
+            self.assertEqual(continued["guidance"]["question"], "What does the shopkeeper do first?")
+            self.assertEqual(continued["item_review"]["results"][-1]["current_todo_id"], todo.id)
+            self.assertEqual(len(calls) - calls_before_open, 3)
+        finally:
+            bridge.close()
 
         started, release = asyncio.Event(), asyncio.Event()
 

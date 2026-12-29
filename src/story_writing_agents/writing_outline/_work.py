@@ -67,6 +67,7 @@ class OutlineContinuation:
     question_kind: str | None
     rule_version: str
     basis: tuple[tuple[str, str | None], ...]
+    todo_basis_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

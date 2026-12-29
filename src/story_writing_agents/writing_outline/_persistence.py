@@ -545,14 +545,19 @@ def _continuity_basis(value: object) -> tuple[tuple[str, str | None], ...]:
 
 
 def _continuation(value: object) -> OutlineContinuation:
-    row = _object(value, "work_key", "history_record_id", "question_kind", "rule_version", "basis")
+    row = _object(value, "work_key", "history_record_id", "question_kind", "rule_version", "basis",
+                  *(("todo_basis_sha256",) if type(value) is dict and "todo_basis_sha256" in value else ()))
     version = _rule_version(row["rule_version"])
+    work_key = _work_key(row["work_key"])
+    todo_basis = row.get("todo_basis_sha256")
     if version is None:
         raise ValueError("Saved discussion lacks writing rules.")
+    if todo_basis is not None and not work_key.startswith("todo:"):
+        raise ValueError("Saved task guidance basis requires a TODO.")
     return OutlineContinuation(
-        _work_key(row["work_key"]), None if row["history_record_id"] is None else _id(row["history_record_id"]),
+        work_key, None if row["history_record_id"] is None else _id(row["history_record_id"]),
         None if row["question_kind"] is None else _choice(row["question_kind"], QUESTION_KINDS),
-        version, _continuity_basis(row["basis"]),
+        version, _continuity_basis(row["basis"]), None if todo_basis is None else _digest(todo_basis),
     )
 
 
@@ -655,6 +660,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for feedback in (value["feedback"], *value["pending_feedback"]):
         if feedback is not None and not feedback["item_review"]:
             del feedback["item_review"]
+    for continuation in value["continuations"]:
+        if continuation["todo_basis_sha256"] is None:
+            del continuation["todo_basis_sha256"]
     for transition in value["pending_transitions"]:
         if transition["admission_notice"] is None:
             del transition["admission_notice"]

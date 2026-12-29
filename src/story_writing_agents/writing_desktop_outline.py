@@ -47,6 +47,7 @@ _OPERATIONS = {
     "reevaluate": {"revision", "state_revision"},
     "review-items": {"revision", "state_revision", "mode"},
     "start-todo": {"revision", "state_revision", "todo_id"},
+    "retry-auto-guide": {"revision", "state_revision", "todo_id"},
     "decide-todo": {"revision", "state_revision", "todo_id", "action", "reason"},
     "decide-optional": {"revision", "state_revision", "section", "action"},
     "decide-idea": {"revision", "state_revision", "idea_id", "action", "reason"},
@@ -67,6 +68,7 @@ _OPERATIONS = {
 }
 _WRITES = {"add", "transform"}
 _EVALUATIONS = {"reevaluate", "confirm-completion"}
+_AUTO_GUIDE = "auto-guide"
 _EVALUATION_MESSAGE = "플롯 및 구성 설계에서 개요를 평가 중입니다. 끝나면 편집을 계속할 수 있습니다."
 _WRITE_MESSAGE = "플롯 및 구성 설계에서 개요를 업데이트 중입니다. 끝나면 편집을 계속할 수 있습니다."
 _ExecutionContext = Callable[[], AbstractContextManager[None]]
@@ -162,7 +164,7 @@ class DesktopOutline:
         required = _OPERATIONS[action]
         optional = {"state_revision"} if "revision" in required else set()
         if action == "start":
-            optional.add("item_review")
+            optional.update(("auto_continue", "item_review"))
         if action == "apply-edit":
             optional.add("review_items")
         if action == "propose":
@@ -176,13 +178,15 @@ class DesktopOutline:
         if not required <= args.keys() <= required | optional:
             raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         if action == "start":
-            if type(args.get("item_review", False)) is not bool:
+            if type(args.get("item_review", False)) is not bool or type(args.get("auto_continue", False)) is not bool:
                 raise OutlineError("개요 검토 모드를 확인하세요.")
             if self._job is not None or (self._help is not None and not self._help.closed):
                 raise OutlineBusy("개요 작성 지원 세션이 이미 열려 있습니다. 현재 화면으로 돌아가세요.")
             self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
             if args.get("item_review", False):
                 self._help.enable_item_review()
+            if args.get("auto_continue", False):
+                self._help.enable_auto_continuation()
             self._settled_request = None
             return self._state(self._help, include_references=True)
         help_session = self._help
@@ -319,10 +323,28 @@ class DesktopOutline:
                 mode = _text(args["mode"])
                 self._launch(action, lambda: help_session.review_items(revision, state_revision, mode=mode))
             case "start-todo":
-                self._launch(action, lambda: help_session.start_todo(revision, state_revision, _text(args["todo_id"])))
+                todo_id = _text(args["todo_id"])
+                if job is not None and job.operation == _AUTO_GUIDE:
+                    view = help_session.view()
+                    if todo_id == view.current_todo_id and (revision, state_revision) == (view.revision, view.state_revision):
+                        return self._state(help_session)
+                    state_revision = help_session.fence_auto_guide(revision, state_revision, next_todo_id=todo_id)
+                    self._interrupt(help_session, revision, state_revision, job.request_id, superseded=True)
+                    settled = self._settled_request
+                    self._launch(action, lambda: help_session.start_todo(revision, state_revision, todo_id))
+                    self._settled_request = settled
+                else:
+                    self._launch(action, lambda: help_session.start_todo(revision, state_revision, todo_id))
+            case "retry-auto-guide":
+                todo_id = _text(args["todo_id"])
+                view = help_session.view()
+                if (revision, state_revision, todo_id) != (view.revision, view.state_revision, view.auto_guide_retry_todo_id):
+                    raise OutlineStale("다시 안내할 현재 작업이 변경되었습니다.")
+                self._launch(_AUTO_GUIDE, lambda: help_session.guide_auto_todo(revision, state_revision, todo_id, retry=True))
             case "decide-todo":
                 help_session.decide_todo(revision, state_revision, _text(args["todo_id"]),
                                          _text(args["action"]), _optional_text(args["reason"]))
+                self._start_automatic_guide(help_session)
             case "decide-optional":
                 help_session.decide_optional(revision, state_revision, _text(args["section"]), _text(args["action"]))
             case "decide-idea":
@@ -361,7 +383,10 @@ class DesktopOutline:
                 paused = help_session.finish_work(revision, state_revision)
                 self._queued_review = None
                 if self._job is not None:
-                    return self._interrupt(help_session, paused.revision, paused.state_revision, self._job.request_id)
+                    return self._interrupt(
+                        help_session, paused.revision, paused.state_revision, self._job.request_id,
+                        superseded=self._job.operation == _AUTO_GUIDE,
+                    )
             case "resume-work":
                 asyncio.run(help_session.resume_work(revision, state_revision))
             case "confirm-completion":
@@ -411,6 +436,15 @@ class DesktopOutline:
                 view.revision, view.state_revision, proposal_id=proposal_id,
             ))
 
+    def _start_automatic_guide(self, session: OutlineHelp) -> None:
+        if self._job is not None or session.closed:
+            return
+        command = session.begin_auto_continuation()
+        if command is not None:
+            settled = self._settled_request
+            self._launch(_AUTO_GUIDE, lambda: session.guide_auto_todo(*command))
+            self._settled_request = settled
+
     def _launch(
         self, operation: str, run: Callable[[], Awaitable[OutlineView]], *, evaluating: bool = False,
         execution_context: _ExecutionContext | None = None,
@@ -427,7 +461,7 @@ class DesktopOutline:
         self._settled_request = None
 
     def _interrupt(
-        self, session: OutlineHelp, revision: int, state_revision: int, request_id: str,
+        self, session: OutlineHelp, revision: int, state_revision: int, request_id: str, *, superseded: bool = False,
     ) -> dict[str, object]:
         view = session.view()
         if view.revision != revision or view.state_revision != state_revision:
@@ -436,13 +470,17 @@ class DesktopOutline:
         if job is None or job.request_id != request_id:
             raise OutlineStale("이 플롯 설계 요청은 더 이상 대기 중이지 않습니다.")
         self._queued_review = None
+        if job.operation == _AUTO_GUIDE and not superseded:
+            session.fence_auto_guide(revision, state_revision)
+        session.cancel_auto_continuation()
         job.retire()
         try:
             job.future.result()
         except (asyncio.CancelledError, CancelledError, OutlineError, OSError, RuntimeError):
             # _finished_error projects the actual terminal outcome.
             pass
-        return self._state(session, self._finished_error())
+        session.cancel_auto_continuation()
+        return self._state(session, self._finished_error(superseded=superseded, schedule_next=False))
 
     def _retire_job(self) -> None:
         self._queued_review = None
@@ -457,7 +495,7 @@ class DesktopOutline:
                 # This operation is deliberately being retired, not retried.
                 pass
 
-    def _finished_error(self) -> str | None:
+    def _finished_error(self, *, superseded: bool = False, schedule_next: bool = True) -> str | None:
         if self._job is None or not self._job.future.done():
             return None
         job = self._job
@@ -474,14 +512,17 @@ class DesktopOutline:
             selection_failed = True
         except (OutlineError, OSError, RuntimeError) as error:
             error_text = display_notice(str(error))
+        if superseded:
+            error_text = None
         self._settled_request = {
             "request_id": job.request_id,
+            **({"superseded": True} if superseded else {}),
             "operation": job.operation,
             "accepted": job.progress.accepted,
             "progress": job.progress.snapshot(),
             "authentication": job.authentication.snapshot(),
             "error": error_text,
-            "responses": [plot_response_payload(phase, guidance) for phase, guidance in job.responses],
+            "responses": [] if superseded else [plot_response_payload(phase, guidance) for phase, guidance in job.responses],
         }
         queued, self._queued_review = self._queued_review, None
         if queued is not None and not selection_failed and self._help is not None and not self._help.closed:
@@ -496,6 +537,8 @@ class DesktopOutline:
                     self._launch(action, lambda: run(view.revision, view.state_revision),
                                  execution_context=execution_context)
                 self._settled_request = settled
+        if schedule_next and self._help is not None:
+            self._start_automatic_guide(self._help)
         return error_text
 
     @staticmethod
@@ -610,6 +653,7 @@ class DesktopOutline:
                 "feedback_pending": view.feedback_pending,
                 "feedback": asdict(view.feedback) if view.feedback is not None else None,
                 "pending_feedback": [asdict(item) for item in view.pending_feedback],
+                "auto_guide_retry_todo_id": view.auto_guide_retry_todo_id,
                 "proposal_history": [
                     {"edit": asdict(item.edit), "status": item.status, "reason": item.reason,
                      "work_key": item.work_key, "history_record_id": item.history_record_id,
