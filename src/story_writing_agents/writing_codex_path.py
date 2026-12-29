@@ -78,6 +78,11 @@ def find_codex_executable(excluded: tuple[Path, ...]) -> LocalPathIdentity | Non
     return _find_provider_executable("codex", excluded)
 
 
+def find_antigravity_executable(excluded: tuple[Path, ...]) -> LocalPathIdentity | None:
+    """Find an installed Antigravity outside the supplied workspace directories."""
+    return _find_provider_executable("agy", excluded)
+
+
 def _story_workspace_paths(root: Path) -> tuple[Path, ...]:
     if not root.name:  # Filesystem roots have no sibling path.
         return ()
@@ -97,4 +102,4 @@ def find_story_codex(root: Path) -> LocalPathIdentity | None:
 
 def find_story_antigravity(root: Path) -> LocalPathIdentity | None:
     """Find Antigravity outside a Story workspace and its sibling worktrees."""
-    return _find_provider_executable("agy", _story_workspace_paths(root))
+    return find_antigravity_executable(_story_workspace_paths(root))

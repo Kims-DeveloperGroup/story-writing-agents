@@ -1065,6 +1065,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 if question == "A" and observer is not None:
                     observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
                                                       "model": "reported-model", "model_provider": "reported-provider", "effort": "low"})
+                if question == "Preference pending" and observer is not None:
+                    observer("thread_configuration", {"source": "thread/settings/updated", "thread_id": "fixture-thread",
+                                                      "model": model, "effort": "high"})
                 if first_loss:
                     raise RuntimeError("Connection dropped after submission")
                 if question == "Preference pending":
@@ -1124,18 +1127,22 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertEqual(observed[-1][3:], (None, None))
                     self.assertEqual(conversation_timeouts[-1], 60)
                     self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned"])
-                reused = await submit(first, "B", 2)
-                self.assertIs(reused.result.status, status.COMPLETED)
-                self.assertEqual(reused.response_metadata, restored[1].response_metadata)
-                self.assertEqual(reused.response_metadata.effort, "medium")
-                self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
-                self.assertEqual(len(observed), 4)
+                    reused = await submit(first, "B", 2)
+                    self.assertIs(reused.result.status, status.COMPLETED)
+                    self.assertEqual(reused.response_metadata, restored[1].response_metadata)
+                    self.assertEqual(reused.response_metadata.effort, "medium")
+                    self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
+                    self.assertEqual(len(observed), 4)
+                    retained, last_call = observed[-1][:2]
+                    self.assertIs((await submit(second, "Lost", 5)).result.status, status.FAILED)
+                    self.assertIs(observed[-1][0], retained)
+                    self.assertNotEqual(observed[-1][1], last_call)
+                    self.assertNotIn("historical_context", observed[-1][2])
+                    self.assertFalse(retained.is_open)
                 first.update_advice_settings(None, None)
                 self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
                 self.assertEqual(observed[-1][3:], (None, None))
-                self.assertEqual(conversation_timeouts[-1], 173)
-                self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned", "C"])
-                self.assertIsNot(observed[0][0], observed[-1][0])
+                self.assertEqual(conversation_timeouts[-1], 60)
                 self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
                 self.assertEqual(len(observed), 5)
                 _, history, pending = first.read_advisory_conversation(key)
@@ -1189,20 +1196,42 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 retried = await first.submit_advisory_turn(key, commands.AskSpecialist(PLOT_ARCHITECT, "Lost"),
                                                            request_id="5" * 32, retry_of_request_id=f"{5:032x}")
                 self.assertIs(retried.result.status, status.COMPLETED)
-                retry_entry = first.list_history(conversation_id=key).entries[0]
+                retry_entry, *preserved = first.list_history(conversation_id=key).entries
+                self.assertEqual(tuple(preserved), explicit_entries)
                 self.assertEqual(retry_entry.retry_of_request_id, explicit_entries[0].request_id)
                 self.assertNotEqual(retry_entry.record_id, explicit_entries[0].record_id)
+                self.assertIsNot(observed[-1][0], retained)
+                self.assertNotEqual(observed[-1][1], observed[-2][1])
+                self.assertEqual(conversation_timeouts[-1], 173)
+                history = observed[-1][2]["historical_context"]
+                self.assertEqual([item["question"] for item in history], ["A", "B", "Tuned", "C"])
 
                 earlier_review = first.load_document(outline_path)
                 conversation_review = commands.ReviewDocument(PLOT_ARCHITECT, ArtifactReference(outline_path), earlier_review.sha256)
                 review_id = "7" * 32
-                self.assertIs((await first.submit_advisory_turn(key, conversation_review, request_id=review_id)).result.status,
-                              status.COMPLETED)
-                self.assertIs((await first.submit_advisory_turn(key, conversation_review, request_id="8" * 32,
-                                                               prior_review_id=review_id)).result.status, status.COMPLETED)
-                review_turn, = first.list_history(conversation_id=key, activity="review", limit=1).entries
-                self.assertEqual(first.read_history(review_turn.record_id).request["prior_review_id"], review_id)
-                self.assertEqual(observed[-1][2]["reassess_prior_review"]["request_id"], review_id)
+                previous = await first.submit_advisory_turn(key, conversation_review, request_id=review_id)
+                self.assertIs(previous.result.status, status.COMPLETED)
+                changed = completed_outline.text + "\nA new saved outline detail for the comparison.\n"
+                save = await first.submit(commands.SaveDocument(outline_path, earlier_review.sha256, changed))
+                self.assertIs(save.result.status, status.COMPLETED)
+                current = first.load_document(outline_path)
+                self.assertNotEqual(current.sha256, earlier_review.sha256)
+                revised_review = replace(conversation_review, expected_sha256=current.sha256)
+                compared = await first.submit_advisory_turn(key, revised_review, request_id="8" * 32, prior_review_id=review_id)
+                self.assertIs(compared.result.status, status.COMPLETED)
+                latest, older = first.list_history(conversation_id=key, activity="review", limit=2).entries
+                recorded = first.read_history(latest.record_id)
+                self.assertEqual(recorded.request["prior_review_id"], review_id)
+                self.assertEqual(recorded.request["expected_sha256"], current.sha256)
+                comparison = observed[-1][2]["reassess_prior_review"]
+                self.assertEqual(comparison["request_id"], review_id)
+                self.assertEqual(comparison["saved_sha256"], earlier_review.sha256)
+                self.assertEqual(comparison["prior_advice"], previous.advice.response_text)
+                self.assertEqual(observed[-1][2]["review_target_saved_sha256"], current.sha256)
+                self.assertEqual(first.read_history(older.record_id).request["expected_sha256"], earlier_review.sha256)
+                for outcome, version in ((previous, earlier_review.sha256), (compared, current.sha256)):
+                    citation, = (proof for proof in outcome.advice.cited_sources if proof.path == outline_path)
+                    self.assertEqual(citation.source_sha256, version)
 
                 from story_writing_agents.writing_advisory_history import AdvisoryHistoryError
 
@@ -1688,6 +1717,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         admitted = await asyncio.wait_for(active, timeout=5)
                     self.assertIs(admitted.result.status, status.COMPLETED)
                     self.assertEqual((*observed[-1][3:], conversation_timeouts[-1]), ("gpt-example", "medium", 300))
+                    self.assertEqual(admitted.response_metadata.effort, "high")
+                    saved = configured.read_history(admitted.history_record_id)
+                    self.assertEqual(saved.entry.effort, "medium")
+                    self.assertEqual(saved.response_metadata.effort, "high")
+                    reported = {row["label"]: row["value"] for row in detail_payload(saved)["execution_metadata"]}
+                    self.assertEqual(reported["마지막으로 보고된 스레드 추론 수준"], "high (thread/settings/updated)")
                     continued = await configured.submit_advisory_turn(
                         conversation.conversation_id, commands.AskSpecialist(PLOT_ARCHITECT, "Preference changed"),
                     )
@@ -3563,18 +3598,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from unittest import mock
         from story_writing_agents.advisory_native_read import _codex_app_server as native
-        from story_writing_agents.advisory_native_read import NativeReadRequest
+        from story_writing_agents.advisory_native_read import NativeReadRequest, NativeVirtualSnapshot
         from story_writing_agents.advisory_native_read._codex_executor import CodexReadExecutor
         from story_writing_agents.structured_output_validation import diagnose_value
+        from story_writing_agents.writing_artifacts.references import ArtifactLineRange
         from story_writing_agents.writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineStale
         from story_writing_agents.writing_outline import _help, transport
         from story_writing_agents.writing_outline._assembly import source_units
-        from story_writing_agents.writing_outline._plot import edit_request
+        from story_writing_agents.writing_outline._document import inspect_outline
+        from story_writing_agents.writing_outline._plot import edit_request, guide_request
 
         text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
                 "## 경험 또는 관찰\n\n관찰한 장면입니다.\n")
         current = None
         calls, processes, pipes = [], [], []
+        observed_reads, reuse_events = [], []
+        pilot_path = "saved/manuscript/part-01/pilot.md"
+        read_span = None
 
         # Lease waiters are cancellable and cannot enter before host acceptance.
         lease = transport.PlotConversation()
@@ -3762,16 +3802,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             pipes.append(pipe)
             return process, pipe
 
-        async def turn(_thread_id, prompt, schema, invocation, _executor, **_):
+        async def turn(thread_id, prompt, schema, invocation, _executor, *, observer=None, reused_thread=False, **_):
             self.assertEqual(schema, current.output_schema)
             payload = json.loads(json.loads(prompt)["user_request"])
             calls.append(payload)
+            if read_span is not None:
+                observer("prompt", {"call_id": invocation.call_id, "thread_id": thread_id, "reused_thread": reused_thread})
             for ordinal, (read_id, proof) in enumerate(zip(invocation.read_ids, invocation.source_proofs)):
-                request = NativeReadRequest(read_id, proof.source.source_id, proof.line_range)
+                if read_span is not None and proof.source.reference.path != pilot_path:
+                    continue
+                request = NativeReadRequest(read_id, proof.source.source_id, read_span or proof.line_range)
                 returned = invocation.serve(request)
                 execution = f"recovery-read-{ordinal}"
                 invocation._observe_completion(request, execution, returned, success=True)
-                self.assertIsNotNone(invocation._observe_model_delivery(invocation.call_id, execution, returned.encode()))
+                receipt = invocation._observe_model_delivery(invocation.call_id, execution, returned.encode())
+                self.assertIsNotNone(receipt)
+                if read_span is not None:
+                    observed_reads.append(receipt)
             if current.phase == "edit":
                 source_id = next(key for key, unit in current.payload["source"].items() if unit["kind"] != "heading")
                 reply = {"message": "관찰을 다듬습니다.", "edit": {"source_id": source_id, "replacement": "다국어 🙂 관찰입니다.\n"}}
@@ -3866,6 +3913,57 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 finally:
                     helper.close()
                     conversation.close()
+
+            pilot = NativeVirtualSnapshot(pilot_path, (
+                b"The harbor was empty at dawn.\nMina counted the mooring ropes.\n"
+                b"A letter waited beneath the door.\nShe recognized its blue seal.\n"
+                b"The tide crossed the lowest step.\nMina folded the letter twice.\n"
+                b"A bell sounded beyond the mist.\nShe chose to leave the lantern lit.\n"
+                b"The quay grew quiet again.\nA boat appeared on the horizon.\n"
+                b"Its sail was bright against the clouds.\nMina waited until it reached shore.\n"
+            ), writer_selected=True)
+            structure = inspect_outline(text)
+            conversation = transport.PlotConversation()
+            baseline = len(processes)
+            results = []
+            try:
+                for read_span, question in (
+                    (ArtifactLineRange(5, 6), "Pilot 5–6행을 읽고 사건을 설명해 주세요."),
+                    (ArtifactLineRange(7, 8), "앞선 구간을 다시 읽지 않고 7–8행과 비교해 주세요."),
+                ):
+                    current = guide_request(structure, text, (), None, (), answer=question,
+                                            answer_id=f"a{len(results) + 1}", selected_references=(pilot,))
+                    results.append(await transport.run_plot_outline(
+                        current, provider="codex", executable=Path(sys.executable),
+                        model="gpt-6.1-sol", effort="low", language=None, timeout_seconds=30,
+                        conversation=conversation, scope=("partial-pilot-delivery",),
+                        observer=lambda kind, content: reuse_events.append((kind, content)),
+                    ))
+            finally:
+                read_span = None
+                conversation.close()
+            self.assertEqual(len(processes), baseline + 1)
+            first, second = observed_reads
+            self.assertEqual([(item.line_range, item.selected_utf8_bytes) for item in (first, second)],
+                             [(ArtifactLineRange(5, 6), 64), (ArtifactLineRange(7, 8), 68)])
+            pilot_sha = "698c35ef1beac6a5a5595a5208459f3544cecaf24c1bfd819bc2d7cb5c13c42c"
+            self.assertEqual((first.source_sha256, second.source_sha256), (pilot_sha, pilot_sha))
+            self.assertNotEqual(first.call_id, second.call_id)
+            self.assertEqual((first.selected_sha256, second.selected_sha256),
+                             ("b916d4e431d4f015510993d204071af40c157549243b68e0a79ff472eb3836a3",
+                              "dd7470cc12b6461e6fbe20cff1a59d258270d552a193bd144aca5bb4427ec4b0"))
+            self.assertNotIn("previously_delivered", calls[-2])
+            self.assertEqual(calls[-1]["previously_delivered"],
+                             [{"path": pilot.path, "sha256": pilot_sha, "ranges": [[5, 6]]}])
+            self.assertEqual([(content["thread_id"], content["reused_thread"])
+                              for kind, content in reuse_events if kind == "prompt"],
+                             [("recovery-thread", False), ("recovery-thread", True)])
+            reused, = [content for kind, content in reuse_events if kind == "source_reused"]
+            self.assertEqual((reused["path"], reused["line_range"], reused["previous_call_id"], reused["call_id"]),
+                             (pilot.path, [5, 6], first.call_id, second.call_id))
+            self.assertNotIn("selected_utf8_bytes", reused)
+            self.assertEqual([[(row.start_line, row.end_line, row.prior) for row in result.delivered]
+                              for result in results], [[(5, 6, False)], [(7, 8, False), (5, 6, True)]])
 
             # Observation wrappers preserve both the actual native path and the
             # original generation check, pausing only A's post-native host check.

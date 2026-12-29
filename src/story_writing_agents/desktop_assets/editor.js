@@ -709,7 +709,8 @@ function createAdviceDock(root, toolbar, compact) {
   };
 }
 
-function createStoryEditor({ request, button, report, pauseSession, returnToLobby, quitStory, showSettings }) {
+function createStoryEditor({ request, button, report, pauseSession, returnToLobby, quitStory, showSettings,
+  showProviderSignIn }) {
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
   const toolbar = root.querySelector(".editor-toolbar");
@@ -783,6 +784,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   const advice = createAdvicePanel({
     element, button, request, getDocument: () => active, openDocument, documentName: formatDocumentName,
     captureFocus, focusWriter: () => { if (active) (view === "source" ? sourceBuffer : writer).focus(); },
+    showProviderSignIn,
     visible: adviceVisible, reveal: () => setAdvice(true), updateControls: renderStatus,
     clearHistoryWarning: () => reportHistoryWarning("")
   });
@@ -1424,6 +1426,6 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
 
   return {
     update, guardNavigation, help: flows.help, activateShortcut, canActivate: () => !composing,
-    commitStatus: flows.commitStatus
+    commitStatus: flows.commitStatus, refreshAdviceProvider: advice.refreshProvider
   };
 }

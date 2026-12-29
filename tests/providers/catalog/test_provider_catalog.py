@@ -193,6 +193,7 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
             (
                 "provider", "state", "catalog", "executable_identity", "executable_digest",
                 "authorization_generation", "executable_stamp", "effort_model", "effort_options_complete",
+                "unavailable_model",
             ),
         )
 
@@ -212,6 +213,7 @@ class ProviderCatalogProjectionTests(unittest.TestCase):
         )
         self.assertTrue(discovery.ready)
         self.assertFalse(discovery.effort_options_complete)
+        self.assertIsNone(discovery.unavailable_model)
         self.assertIs(catalog.model_for("gpt-opaque@2026"), model)
         self.assertIsNone(catalog.model_for("GPT-OPAQUE@2026"))
         self.assertIsNone(catalog.model_for(None))

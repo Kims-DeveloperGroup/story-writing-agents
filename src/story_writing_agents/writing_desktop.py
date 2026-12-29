@@ -25,7 +25,7 @@ from .writing_cli_appearance import appearance_path, load_appearance, save_appea
 from .writing_cli_settings import AdviceSettings, AdviceSettingsUpdate
 from .writing_advice_preferences import PreferenceCommitState, PreferenceWriteUncertain
 from .writing_desktop_archive import ARCHIVE_ACTION_FIELDS, ARCHIVE_BACKGROUND_ACTIONS, DesktopArchive
-from .writing_desktop_auth import DesktopCodexAuth
+from .writing_desktop_auth import DesktopAntigravityAuth, DesktopCodexAuth
 from .writing_desktop_editor import (
     BACKGROUND_ADVICE_ACTIONS, EDITOR_ACTION_FIELDS, HISTORY_ACTIONS, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION,
     PREVIEW_ACTION, RETRY_ACTIONS,
@@ -57,6 +57,13 @@ _AUTH_ACTION_FIELDS = {
     "auth-start": set(),
     "auth-cancel": {"token"},
 }
+_PROVIDER_AUTH_ACTION_FIELDS = {
+    "provider-auth": {"provider"},
+    "provider-auth-refresh": {"provider"},
+    "provider-auth-start": {"provider"},
+    "provider-auth-code": {"provider", "token", "code"},
+    "provider-auth-cancel": {"provider", "token"},
+}
 _ACTION_FIELDS = {
     "state": set(),
     "create-session": {"name"},
@@ -67,9 +74,11 @@ _ACTION_FIELDS = {
     "language": {"value"},
     "timeout": {"value"},
     "advice-settings": set(),
+    "advice-provider": {"agent"},
     "advice-setting": {"agent", "field", "value"},
     "progress": {"value"},
     **_AUTH_ACTION_FIELDS,
+    **_PROVIDER_AUTH_ACTION_FIELDS,
     "workspace-probe": {"path"},
     "workspace-open": {"path"},
     "workspace-open-recent": {"path"},
@@ -89,6 +98,7 @@ class _DesktopLobby:
     def __init__(self, root: Path, codex_model: str | None, *, antigravity_model: str | None = None) -> None:
         self._locations = DesktopLocations(root)
         self._auth = DesktopCodexAuth()
+        self._agy_auth = DesktopAntigravityAuth()
         self._session: WritingSession | None = None
         self._retired_sessions: list[WritingSession] = []
         self._editor: DesktopEditor | None = None
@@ -126,7 +136,10 @@ class _DesktopLobby:
                 raise AdviceCleanupPending(ADVICE_CLEANUP_WARNING)
         finally:
             self._catalog.close()
-            self._auth.close()
+            try:
+                self._auth.close()
+            finally:
+                self._agy_auth.close()
 
     def _detach(self) -> None:
         editor, self._editor = self._editor, None
@@ -159,6 +172,7 @@ class _DesktopLobby:
     def _bind_auth(self, root: Path | None) -> None:
         excluded = () if root is None else (root.with_name(f"{root.name}{GIT_SESSION_WORKTREE_SIBLING_SUFFIX}"),)
         self._auth.bind(root, excluded=excluded)
+        self._agy_auth.bind(root, excluded=excluded)
 
     def _open(self, name: str, *, create: bool) -> None:
         name = validate_workspace_identifier(name)
@@ -453,6 +467,17 @@ class _DesktopLobby:
     def _dispatch(self, action: str, data: dict[str, object]) -> dict[str, object] | None:
         if action in _AUTH_ACTION_FIELDS:
             return self._auth.dispatch(action, data.get("token"))
+        if action in _PROVIDER_AUTH_ACTION_FIELDS:
+            provider = data["provider"]
+            if provider not in ("codex", "antigravity"):
+                raise ValueError("인증할 제공자를 선택하세요.")
+            operation = action.removeprefix("provider-")
+            if provider == "codex":
+                if operation == "auth-code":
+                    raise ValueError("Codex 로그인에는 Google 인증 코드를 사용할 수 없습니다.")
+                result = self._auth.dispatch(operation, data.get("token"))
+                return {**result, "provider": provider, "attempt": self._auth.attempt}
+            return {**self._agy_auth.dispatch(operation, data.get("token"), data.get("code")), "provider": provider}
         if action in ARCHIVE_ACTION_FIELDS:
             if self._archive is None:
                 raise ValueError("먼저 읽기 전용 v2 보관함을 여세요.")
@@ -485,6 +510,7 @@ class _DesktopLobby:
                 self._open(_short_text(data["name"]), create=action == "create-session")
             case "back":
                 self._auth.reset()
+                self._agy_auth.reset()
                 self._detach()
             case "theme":
                 theme = MenuTheme(_short_text(data["value"]))
@@ -496,6 +522,20 @@ class _DesktopLobby:
                 self._apply_advice(self._advice.update_timeout(data["value"]), persist=True)
             case "advice-settings":
                 return self._advice_settings(recheck=data.get("recheck") is True)
+            case "advice-provider":
+                root = location.writing_root()
+                update = self._settings_updates.get(root)
+                if update is not None and update.ticket.pending:
+                    raise ValueError("설정 저장 여부를 확인할 수 없습니다. 다시 확인하세요.")
+                agent = _short_text(data["agent"])
+                if self._session is not None:
+                    provider = self._session.advice_provider(agent)
+                else:
+                    profile = self._advice.profiles(root).get(agent)
+                    provider = profile.provider if profile is not None else None
+                if provider is None:
+                    raise ValueError("현재 에이전트 설정을 확인하세요.")
+                return {"provider": provider}
             case "advice-setting":
                 root = location.writing_root()
                 value = data["value"]
@@ -603,7 +643,9 @@ class _DesktopLobby:
         except (StoryWritingAgentsError, OSError, ValueError, RecursionError) as problem:
             error = str(problem)
         response = {"id": identifier, "ok": error is None}
-        if (not isinstance(action, str) or action not in (PREVIEW_ACTION, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION)
+        if not isinstance(action, str) or (
+                action not in _PROVIDER_AUTH_ACTION_FIELDS and action != "advice-provider"
+                and action not in (PREVIEW_ACTION, OUTLINE_ACTION, OUTLINE_DIALOGUE_ACTION)
                 and action not in HISTORY_ACTIONS and action not in BACKGROUND_ADVICE_ACTIONS
                 and action not in ARCHIVE_BACKGROUND_ACTIONS):
             # A main-workspace switch already verified its inventory in this request.

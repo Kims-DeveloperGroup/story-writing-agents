@@ -51,6 +51,7 @@ class LobbySettings:
     language: str
     progress: bool
     timeout_seconds: int = 60
+    auth_provider: str | None = "codex"
 
 
 @dataclass(frozen=True, slots=True)
@@ -988,7 +989,8 @@ def _settings_panel(
     frame.text(13, 7, "편집기에서는 응답 대기 중 진행 상황을 표시합니다.", "muted")
     frame.text(14, 7, "화면 테마")
     _theme_controls(frame, 14, 19, 36, theme)
-    frame.button(15, 7, "Codex 로그인 상태", "auth")
+    provider = {"codex": "Codex", "antigravity": "AGY"}.get(settings.auth_provider, "제공자")
+    frame.button(15, 7, f"{provider} 로그인 상태", "auth")
     frame.button(15, 39, "완료", "done", "Esc")
     frame.text(height - 2, 2, "Tab/방향키 초점  Enter 실행  단축키는 각 동작 옆에 표시", "muted")
     frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
@@ -1015,7 +1017,8 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.text(7, 1, "화면 테마")
     _theme_controls(frame, 8, 1, min(20, frame.width - 15), theme)
     done_left = frame.width - 12
-    auth_label = "Codex 로그인" if frame.width >= 37 else "로그인"
+    provider = {"codex": "Codex", "antigravity": "AGY"}.get(settings.auth_provider, "제공자")
+    auth_label = f"{provider} 로그인" if frame.width >= 37 else "로그인"
     frame.button(9, 1, auth_label, "auth", edge=done_left)
     frame.button(9, done_left, "완료", "done", "Esc")
     if notice:
