@@ -91,7 +91,7 @@ async function readCodexStatus(request, operation, data, current) {
   return current() ? status : undefined;
 }
 
-function createSharedFlows({ byId, button, request, writingHelp, showSettings }) {
+function createSharedFlows({ byId, button, request, writingHelp, showSettings, getWorkspace }) {
   const dialog = byId("shared-dialog");
   const title = byId("shared-title");
   const description = byId("shared-description");
@@ -103,10 +103,19 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
   let screen = 0;
   let back;
   let authFromSettings = false;
+  let afterSignInClose;
+  let agyAuthentication;
 
   function close() {
+    const attempt = agyAuthentication;
+    clearTimeout(attempt?.timer);
+    agyAuthentication = undefined;
+    if (attempt?.token && getWorkspace()?.path === attempt.workspace) {
+      request("provider-auth-cancel", { provider: "antigravity", token: attempt.token }).catch(() => {});
+    }
     screen++;
     pending = undefined;
+    afterSignInClose = undefined;
     dialog.close();
   }
 
@@ -224,7 +233,7 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
       intro: "버튼 옆에 표시된 키를 눌러 실행하세요. 숫자나 문자를 누르기 전 Tab으로 입력란에서 벗어나세요.",
       contents: [choices([
         ["집필 및 편집기", () => { close(); writingHelp(help); }],
-        ["설정 및 Codex", () => openSettings()],
+        ["설정 및 로그인", () => openSettings()],
         ["읽기 전용 v2 보관함", go("archive")]
       ])],
       buttons: [["뒤로", close, "", "Escape"]]
@@ -233,8 +242,13 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
   }
 
   function closeSignIn() {
-    if (authFromSettings) openSettings("auth");
-    else close();
+    if (authFromSettings) {
+      openSettings("auth");
+      return;
+    }
+    const onClose = afterSignInClose;
+    close();
+    onClose?.();
   }
 
   async function readStatus(operation, data) {
@@ -303,8 +317,119 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
     });
   }
 
-  function signIn() {
+  function canUpdateAgy(attempt) {
+    return agyAuthentication === attempt && dialog.open && getWorkspace()?.path === attempt.workspace;
+  }
+
+  async function readAgyStatus(operation, data = {}) {
+    const attempt = agyAuthentication;
+    if (!attempt || !canUpdateAgy(attempt)) return;
+    clearTimeout(attempt.timer);
+    const read = ++attempt.revision;
+    const status = await request(operation, { ...data, provider: "antigravity" });
+    if (!canUpdateAgy(attempt)) {
+      if (operation === "provider-auth-start" && status.provider === "antigravity" && status.pending &&
+          getWorkspace()?.path === attempt.workspace) {
+        request("provider-auth-cancel", { provider: "antigravity", token: status.pending }).catch(() => {});
+      }
+      return;
+    }
+    if (read !== attempt.revision || status.provider !== "antigravity" ||
+        (operation === "provider-auth" && attempt.token && attempt.token !== status.attempt)) return;
+    attempt.token = status.pending;
+    const presentation = JSON.stringify([status.status, status.pending, status.lines]);
+    if (attempt.presentation !== presentation) {
+      attempt.presentation = presentation;
+      renderAgySignIn(status);
+    }
+    if (["checking", "signing_in", "cancelling"].includes(status.status)) {
+      attempt.timer = setTimeout(() => {
+        if (canUpdateAgy(attempt)) run(() => readAgyStatus("provider-auth"));
+      }, 200);
+    }
+  }
+
+  function renderAgySignIn(status) {
+    const refresh = (style = "") => ["상태 새로고침", () => readAgyStatus("provider-auth-refresh"), style, "F8"];
+    const dismiss = ["닫기", closeSignIn, "", "Escape"];
+    const signInButton = ["Google 로그인", () => readAgyStatus("provider-auth-start"), "primary", "F9"];
+    const heading = "AGY 로그인 상태";
+    if (status.status === "cancelling") {
+      show({ view: "auth-agy", heading,
+        intro: "Story에서 로그인 종료를 확인하고 있습니다.", buttons: [dismiss], cancel: closeSignIn });
+      return;
+    }
+    const cancel = () => readAgyStatus("provider-auth-cancel", { token: status.pending });
+    const cancelButton = ["취소", cancel, "", "Escape"];
+    if (status.status === "code_required" && status.pending) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      label.className = "shared-field";
+      label.append(document.createTextNode("Google 인증 코드"), input);
+      input.type = "password";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.maxLength = 4096;
+      let submit;
+      const confirm = () => {
+        const code = input.value.trim();
+        if (!code) return;
+        input.value = "";
+        submit.disabled = true;
+        return readAgyStatus("provider-auth-code", { token: status.pending, code });
+      };
+      input.addEventListener("input", () => { submit.disabled = !input.value.trim(); });
+      input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing && !event.repeat) {
+          event.preventDefault();
+          run(confirm);
+        }
+      });
+      show({ view: "auth-agy-code", heading, intro: "Google에서 발급한 인증 코드를 입력하세요.",
+        contents: [label], buttons: [cancelButton, ["코드 확인", confirm, "primary", "F9"]], cancel, focus: input });
+      submit = actions.lastElementChild;
+      submit.disabled = true;
+      return;
+    }
+    if (status.status === "signing_in" && status.pending) {
+      show({ view: "auth-agy", heading: "Google에서 계속", intro: "브라우저에서 Google 인증을 완료하고 Story로 돌아오세요.",
+        contents: [details("로그인 확인 중", "이 창에서 취소할 수 있습니다.", "neutral")],
+        buttons: [cancelButton, refresh("primary")], cancel });
+      return;
+    }
+    if (status.status === "authenticated") {
+      show({ view: "auth-agy", heading, intro: "Google 로그인 성공",
+        contents: [details("로그인됨", "이제 선택한 공급자를 사용할 수 있습니다.", "success")],
+        buttons: [dismiss, refresh("primary")], cancel: closeSignIn });
+      return;
+    }
+    const cancelled = status.status === "cancelled";
+    if (cancelled || status.status === "unauthenticated") {
+      show({ view: "auth-agy", heading,
+        intro: cancelled ? "Google 로그인을 취소했습니다." : "AGY를 사용하려면 Google 로그인이 필요합니다.",
+        contents: [details("로그인 필요", cancelled ? "현재 선택을 유지했습니다. 준비되면 다시 로그인하세요." :
+          "Google 계정으로 연결하면 이 공급자를 사용할 수 있습니다.", "warning")],
+        buttons: [dismiss, signInButton], cancel: closeSignIn });
+      return;
+    }
+    const checking = status.status === "checking";
+    const unavailable = status.status === "unavailable";
+    const buttons = checking ? [dismiss] : [dismiss, refresh()];
+    if (!checking && !unavailable) buttons.push(signInButton);
+    show({ view: "auth-agy", heading,
+      intro: checking ? "AGY 인증을 확인하는 중입니다." : (status.lines || []).join(" "),
+      buttons, cancel: closeSignIn });
+  }
+
+  function signIn(provider = "codex", onClose) {
     authFromSettings = settings.open;
+    afterSignInClose = onClose;
+    if (provider === "antigravity") {
+      agyAuthentication = { workspace: getWorkspace()?.path, revision: 0, token: null };
+      renderAgySignIn({ status: "checking" });
+      run(() => readAgyStatus("provider-auth-refresh"));
+      return;
+    }
     show({
       view: "auth",
       heading: "Codex 로그인 상태",
@@ -326,6 +451,7 @@ function createSharedFlows({ byId, button, request, writingHelp, showSettings })
 function createAgentSettings({ byId, request, getWorkspace }) {
   const dialog = byId("settings");
   const agent = byId("settings-agent");
+  const auth = byId("auth");
   const fields = {
     provider: byId("settings-provider"),
     model: byId("settings-model"),
@@ -362,68 +488,89 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     control.title = control.selectedOptions[0]?.textContent || "";
   }
 
-  function setChoices(control, choices, override, effective) {
+  function setChoices(control, choices, override, effective, missing = "지원 여부 미확인") {
     const label = !override && effective ? "기본값 (" + effective + ")" : "기본값";
     const options = [{ value: "", label }, ...choices];
     if (override && !choices.some(choice => choice.value === override)) {
-      options.push({ value: override, label: override + " · 지원 여부 미확인", disabled: true });
+      options.push({ value: override, label: override + " · " + missing, disabled: true });
     }
     setOptions(control, options, override || "");
   }
 
+  function selectedProfile() {
+    const agents = snapshot?.agents || [];
+    return agents.find(item => item.agent === selected) || agents[0];
+  }
+
+  function selectedCatalog(profile) {
+    if (profile?.provider === "antigravity") {
+      return snapshot?.catalogsByAgent?.[profile.agent] || { state: "loading" };
+    }
+    return { state: snapshot?.catalogState || "loading", models: snapshot?.models };
+  }
+
   function render() {
     const agents = snapshot?.agents || [];
-    const profile = agents.find(item => item.agent === selected) || agents[0];
+    const profile = selectedProfile();
     selected = profile?.agent || selected;
     const hasWorkspace = typeof workspace === "string";
     setOptions(agent, agents.length ? agents.map(item => ({ value: item.agent, label: item.label })) :
       [{ value: "", label: "에이전트 선택" }], profile?.agent || "");
-    agent.disabled = !hasWorkspace || Boolean(error && !profile);
+    agent.disabled = pending || !hasWorkspace || Boolean(error && !profile);
 
-    const codex = profile?.provider === "codex";
+    const agy = profile?.provider === "antigravity";
+    const providerLabel = agy ? "AGY" : "Codex";
+    auth.textContent = hasWorkspace && !profile ? "로그인 상태" : providerLabel + " 로그인 상태";
+    auth.dataset.provider = agy ? "antigravity" : "codex";
+    auth.disabled = pending || (hasWorkspace && !profile);
     setChoices(fields.provider, [
       { value: "codex", label: "Codex" },
-      { value: "antigravity", label: "AGY", disabled: true }
-    ], profile?.providerOverride, profile && (codex ? "Codex" : "AGY"));
+      { value: "antigravity", label: "AGY" }
+    ], profile?.providerOverride, profile && providerLabel);
     fields.provider.disabled = pending || !profile;
 
-    const models = snapshot?.models || [];
+    const catalog = selectedCatalog(profile);
+    const models = catalog.models || [];
     const model = models.find(item => item.identity === profile?.model);
+    const unavailable = catalog.availability === "unavailable";
+    const missing = unavailable ? "저장값" : "지원 여부 미확인";
     setChoices(fields.model, models.map(item => ({ value: item.identity, label: item.label })),
-      profile?.modelOverride, model?.label || profile?.model);
-    fields.model.disabled = pending || !codex || (!models.length && !profile?.modelOverride);
+      profile?.modelOverride, model?.label || profile?.model, missing);
+    fields.model.disabled = pending || !profile || (!models.length && !profile.modelOverride);
 
-    const efforts = model?.efforts || [];
+    const efforts = !agy || catalog.effortModel === profile?.model ? model?.efforts || [] : [];
     setChoices(fields.effort, efforts.map(item => ({ value: item.identity, label: item.label })),
-      profile?.effortOverride, profile?.effort);
-    fields.effort.disabled = pending || !codex || (!efforts.length && !profile?.effortOverride);
+      profile?.effortOverride, profile?.effort, missing);
+    fields.effort.disabled = pending || !profile || (!efforts.length && !profile.effortOverride);
 
     const warnings = [error, snapshot?.refreshWarning, snapshot?.cleanupWarning].filter(Boolean).join(" ");
     const message = warnings || (
       !hasWorkspace ? "에이전트 설정을 변경하려면 v3 집필 워크스페이스를 여세요." :
-      profile && !codex ? "이 화면에서 AGY 모델과 추론 수준을 변경할 수 없습니다." :
-      !snapshot || snapshot.catalogState === "loading" ? "Codex 모델 불러오는 중…" :
-      snapshot.catalogState !== "ready" ? "Codex 모델 목록을 사용할 수 없습니다." :
+      unavailable ? "선택한 모델 또는 추론 수준을 현재 사용할 수 없습니다. 다른 값이나 기본값을 선택하세요." :
+      catalog.state === "authentication_required" ? providerLabel + " 로그인이 필요합니다." :
+      catalog.state === "loading" ? providerLabel + " 모델 불러오는 중…" :
+      catalog.state !== "ready" ? providerLabel + " 모델 목록을 확인하지 못했습니다. 저장된 값은 유지됩니다." :
+      agy && catalog.availability === "unknown" && (profile?.modelOverride || profile?.effortOverride) ?
+        "저장된 모델 또는 추론 수준의 사용 가능 여부를 확인하지 못했습니다." :
       !model ? "목록에서 모델을 선택하여 추론 수준을 확인하세요." :
-      !efforts.length ? "이 모델에는 표시할 추론 수준이 없습니다." : ""
+      !efforts.length ? "확인된 추론 수준 선택지가 없습니다." : ""
     );
     status.textContent = message;
     status.hidden = !message;
+    status.toggleAttribute("data-selection-unavailable", hasWorkspace && unavailable && !warnings);
   }
 
-  async function refresh(read, afterEdit = false, recheck = false) {
+  async function refresh(read, recheck = false) {
     if (!isCurrent(read)) return;
     try {
       const result = await request("advice-settings", recheck ? { recheck: true } : {});
       if (!isCurrent(read)) return;
-      if (afterEdit || !snapshot || snapshot.catalogState !== "loading" || result.catalogState !== "loading") {
-        snapshot = result;
-        render();
-      }
-      if (result.catalogState === "loading") retry = setTimeout(() => refresh(read), 150);
+      snapshot = result;
+      render();
+      clearTimeout(retry);
+      if (selectedCatalog(selectedProfile()).state === "loading") retry = setTimeout(() => refresh(read), 150);
     } catch (failure) {
       if (!isCurrent(read)) return;
-      snapshot = undefined;
       error = failure.message;
       render();
     }
@@ -440,12 +587,16 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     error = "";
     if (!dialog.open) return;
     render();
-    if (workspace !== null) refresh(read, false, true);
+    if (workspace !== null) refresh(read, true);
   }
 
   agent.addEventListener("change", () => {
     selected = agent.value;
     render();
+    if (!pending && snapshot && selectedCatalog(selectedProfile()).state === "loading") {
+      clearTimeout(retry);
+      refresh(++revision);
+    }
   });
   for (const [field, control] of Object.entries(fields)) {
     control.addEventListener("change", async () => {
@@ -461,7 +612,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
       const hadFocus = document.activeElement === control;
       pending = true;
       error = "";
-      for (const setting of Object.values(fields)) setting.disabled = true;
+      render();
       try {
         await request("advice-setting", { agent: targetAgent, field, value });
       } catch (failure) {
@@ -469,7 +620,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
       }
       if (!isCurrent(read)) return;
       // Refresh the saved values even if the write failed after validation.
-      await refresh(read, true);
+      await refresh(read);
       if (!isCurrent(read)) return;
       pending = false;
       render();

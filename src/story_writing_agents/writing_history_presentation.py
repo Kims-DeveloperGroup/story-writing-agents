@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from io import StringIO
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
 from .writing_ui_text import display_notice, response_metadata_payload, role_label
@@ -17,7 +18,18 @@ from .writing_history import (
 
 
 if TYPE_CHECKING:
+    from .advisory_native_read import NativeReadReceipt
     from .writing_outline import OutlineGuidance
+
+
+SourceEvidence = Literal["acp_same_turn", "model_delivery", "unverified"]
+ReadIdentity = tuple[str, str, str, str, str, tuple[int, int] | None]
+EvidenceByRead = dict[ReadIdentity, SourceEvidence]
+SOURCE_EVIDENCE_LABELS: dict[SourceEvidence, str] = {
+    "acp_same_turn": "같은 턴에서 도구 결과 확인",
+    "model_delivery": "모델 입력 확인",
+    "unverified": "미확인",
+}
 
 
 AGENT_LABELS = {agent: role_label(agent) for agent in (
@@ -435,7 +447,7 @@ def _exchange_direction(event: HistoryEvent, partial: bool) -> str | None:
     return None
 
 
-def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> tuple[
+def _exchange_rows(detail: HistoryDetail, evidence: EvidenceByRead) -> tuple[
     list[dict[str, object]], list[dict[str, object]], list[dict[str, object]],
 ]:
     groups = _response_groups(detail)
@@ -449,7 +461,7 @@ def _exchange_rows(detail: HistoryDetail, delivered: set[tuple[object, ...]]) ->
             continue
         fragments = groups.get(event.ordinal, ())
         partial = event.kind == "agent_message_delta" and bool(fragments)
-        label = "부분 응답" if partial else _event_label(event, delivered)
+        label = "부분 응답" if partial else _event_label(event, evidence)
         row = {"ordinal": event.ordinal, "kind": event.kind,
                "label": label, "title": _event_title(detail, event, label, fragments)}
         rows.append(row)
@@ -478,37 +490,101 @@ def _message_payload(event: HistoryEvent, text: str, label: str, is_json: bool,
     ]}
 
 
-def _delivery_key(event: HistoryEvent) -> tuple[object, ...] | None:
-    content = event.content
-    fields = tuple(content.get(name) for name in (
+def recorded_read_identity(content: dict[str, object]) -> ReadIdentity | None:
+    """Return the complete source identity shared by one stored read and its witness."""
+    execution_id, read_id, path, sha256, selected_sha256 = (content.get(name) for name in (
         "execution_id", "read_id", "path", "sha256", "selected_sha256",
     ))
-    if not all(type(value) is str for value in fields):
+    if not all(type(value) is str and value for value in (execution_id, read_id, path, sha256, selected_sha256)):
         return None
     if "line_range" not in content:
         return None
-    span = content.get("line_range")
-    if span is not None and (type(span) is not list or len(span) != 2 or any(type(line) is not int for line in span)):
+    span = content["line_range"]
+    if span is not None and (
+        type(span) is not list or len(span) != 2 or any(type(line) is not int for line in span)
+        or not 1 <= span[0] <= span[1]
+    ):
         return None
-    return (*fields, tuple(span) if span is not None else None)
+    return execution_id, read_id, path, sha256, selected_sha256, (span[0], span[1]) if span is not None else None
 
 
-def _deliveries(detail: HistoryDetail) -> set[tuple[object, ...]]:
-    return {key for event in detail.events if event.kind == "source_delivery"
-            if (key := _delivery_key(event)) is not None}
+def receipt_read_identity(receipt: NativeReadReceipt) -> ReadIdentity:
+    span = receipt.line_range
+    return (
+        receipt.execution_id, receipt.read_id, receipt.path, receipt.source_sha256, receipt.selected_sha256,
+        (span.start, span.end) if span is not None else None,
+    )
 
 
-def _event_label(event: HistoryEvent, delivered: set[tuple[object, ...]]) -> str:
+def _read_evidence(detail: HistoryDetail) -> EvidenceByRead:
+    entry = detail.entry
+    unconfirmed = {
+        issue.section for issue in detail.read_issues
+        if issue.record_id == entry.record_id and issue.code == "unconfirmed_publication"
+    }
+    evidence: EvidenceByRead = {}
+    for event in detail.events:
+        if event.ordinal is None or f"event:{event.ordinal}" in unconfirmed:
+            continue
+        content = event.content
+        if entry.provider == "codex" and event.kind == "source_delivery":
+            response_id = content.get("response_id")
+            if not isinstance(response_id, str) or not response_id:
+                continue
+            state: SourceEvidence = "model_delivery"
+        elif entry.provider == "antigravity" and event.kind == "source_read" and content.get("evidence") == "acp_same_turn":
+            if (type(content.get("prompt_rpc_id")) is not int
+                    or not all(isinstance(value, str) and value for value in (content.get("session_id"), content.get("message_id")))):
+                continue
+            state = "acp_same_turn"
+        else:
+            continue
+        key = recorded_read_identity(content)
+        if key is not None:
+            evidence[key] = state
+    return evidence
+
+
+def advisory_read_evidence(
+    read_history: Callable[[str], HistoryDetail], record_id: object, request_id: str | None, agent_id: str,
+    *, conversation_id: str | None = None,
+) -> EvidenceByRead:
+    """Find evidence only on the saved record belonging to the displayed Advice request."""
+    if not isinstance(record_id, str) or not record_id or not request_id:
+        return {}
+    try:
+        detail = read_history(record_id)
+    except (OSError, RuntimeError, ValueError):
+        return {}
+    entry = detail.entry
+    if (entry.record_id != record_id or (entry.request_id or entry.command_id) != request_id
+            or entry.status != "completed" or not entry.recording_complete
+            or entry.agent_id != agent_id or entry.activity not in ("ask", "review")
+            or (conversation_id is not None and entry.conversation_id != conversation_id)):
+        return {}
+    return _read_evidence(detail)
+
+
+def _event_evidence(event: HistoryEvent, evidence: EvidenceByRead) -> SourceEvidence:
+    if event.kind not in ("tool_return", "source_read", "source_delivery") or event.content.get("status") == "denied":
+        return "unverified"
+    key = recorded_read_identity(event.content)
+    return evidence.get(key, "unverified") if key is not None else "unverified"
+
+
+def _event_label(event: HistoryEvent, evidence: EvidenceByRead) -> str:
     if event.kind == "tool_return" and event.content.get("status") == "denied":
         return "도구 반환 · 거부됨"
     if event.kind == "host_snapshot" and event.content.get("kind") == "virtual_outline":
         return "개요 스냅샷 준비"
-    if event.kind == "source_read" and event.content.get("evidence") == "acp_same_turn":
-        return "같은 ACP 턴에서 확인"
-    if event.kind in ("tool_return", "source_read"):
-        confirmed = _delivery_key(event) in delivered
-        state = "전달 확인" if confirmed else "전달 미확인"
-        return f"{EVENT_LABELS[event.kind]} · {state}"
+    if event.kind in ("tool_return", "source_read", "source_delivery"):
+        state = _event_evidence(event, evidence)
+        if event.kind == "source_delivery":
+            return EVENT_LABELS[event.kind] if state == "model_delivery" else "자료 전달 기록"
+        if state == "acp_same_turn" and event.kind == "source_read":
+            return EVENT_LABELS[event.kind]
+        legacy = "전달 확인" if state == "model_delivery" else "전달 미확인"
+        return f"{EVENT_LABELS[event.kind]} · {legacy}"
     if event.kind == "outcome" and event.content.get("outcome") == "timeout":
         return "응답 시간 초과"
     if event.kind == "instructions" and event.content.get("inherited") is True:
@@ -532,7 +608,7 @@ def _range_label(content: dict[str, object], key: str) -> str:
     return "범위 사용 불가"
 
 
-def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]]) -> list[dict[str, object]]:
+def _reference_evidence(detail: HistoryDetail, evidence: EvidenceByRead) -> list[dict[str, object]]:
     references = []
     request = detail.request or {}
     sources = request.get("sources")
@@ -543,12 +619,14 @@ def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]
                 references.append({"path": source["path"], "line_range": source.get("line_range"),
                                    "range_label": _range_label(source, "line_range"),
                                    "sha256": source.get("sha256") if virtual else None,
-                                   "label": "허용된 개요 참조" if virtual else "선택한 참고 자료", "ordinal": None})
+                                   "label": "허용된 개요 참조" if virtual else "선택한 참고 자료",
+                                   "evidence": "unverified", "ordinal": None})
     target = request.get("target_path")
     if type(target) is str:
         references.append({"path": target, "line_range": request.get("target_range"),
                            "range_label": _range_label(request, "target_range"),
-                           "sha256": request.get("expected_sha256"), "label": "선택한 검토 대상", "ordinal": None})
+                           "sha256": request.get("expected_sha256"), "label": "선택한 검토 대상",
+                           "evidence": "unverified", "ordinal": None})
     for event in detail.events:
         if event.kind not in ("host_snapshot", "tool_return", "source_read", "source_delivery", "source_reused"):
             continue
@@ -558,7 +636,19 @@ def _reference_evidence(detail: HistoryDetail, delivered: set[tuple[object, ...]
             references.append({
                 "path": content["path"], "line_range": content.get(range_key), "sha256": content.get("sha256"),
                 "range_label": _range_label(content, range_key),
-                "label": _event_label(event, delivered), "ordinal": event.ordinal,
+                "label": _event_label(event, evidence), "ordinal": event.ordinal,
+                "evidence": _event_evidence(event, evidence),
+            })
+    records = (detail.response or {}).get("read_sources")
+    if isinstance(records, list):
+        for record in records:
+            if type(record) is not dict or type(record.get("path")) is not str or record.get("cited") is not True:
+                continue
+            key = recorded_read_identity(record)
+            references.append({
+                "path": record["path"], "line_range": record.get("line_range"), "sha256": record.get("sha256"),
+                "range_label": _range_label(record, "line_range"), "label": "인용한 자료", "ordinal": None,
+                "evidence": evidence.get(key, "unverified") if key is not None else "unverified",
             })
     return references
 
@@ -699,7 +789,13 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
         displayed = detail.response.get("text")
         if isinstance(displayed, str):
             transcript.append({"label": "표시된 응답", "text": _literal(displayed)})
-            metadata = {name: value for name, value in detail.response.items() if name != "text"}
+            metadata = {name: value for name, value in detail.response.items() if name not in ("text", "history_record_id")}
+            sources = metadata.get("read_sources")
+            if isinstance(sources, list):
+                metadata["read_sources"] = [
+                    {name: item[name] for name in ("path", "line_range", "sha256", "cited") if name in item}
+                    for item in sources if type(item) is dict
+                ]
             if metadata:
                 transcript.append({"label": "응답 세부 정보", "text": _record_text(metadata, transcript=True)})
         else:
@@ -709,8 +805,8 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
             message = event.content.get("message")
             if isinstance(message, str):
                 transcript.append({"label": "기록된 결과", "text": _literal(message)})
-    delivered = _deliveries(detail)
-    events, model_exchanges, execution_events = _exchange_rows(detail, delivered)
+    evidence = _read_evidence(detail)
+    events, model_exchanges, execution_events = _exchange_rows(detail, evidence)
     return {
         "entry": entry_payload(detail.entry),
         "execution_metadata": _execution_metadata(detail),
@@ -718,7 +814,7 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
         "events": events,
         "model_exchanges": model_exchanges,
         "execution_events": execution_events,
-        "reference_evidence": _reference_evidence(detail, delivered),
+        "reference_evidence": _reference_evidence(detail, evidence),
         "related_entries": [entry_payload(entry) for entry in detail.related_entries],
         "disposition": asdict(detail.disposition) if detail.disposition is not None else None,
         "authoritative_state": detail.authoritative_state,
@@ -733,7 +829,7 @@ def event_payload(detail: HistoryDetail, ordinal: int) -> dict[str, object]:
     event = next((item for item in detail.events if item.ordinal == ordinal), None)
     if event is None:
         raise ValueError("선택한 통신 내역을 사용할 수 없습니다.")
-    label = _event_label(event, _deliveries(detail))
+    label = _event_label(event, _read_evidence(detail))
     fragments = _response_groups(detail).get(event.ordinal, ())
     display_label = "부분 응답" if event.kind == "agent_message_delta" and fragments else label
     original_text, text, is_json = _exchange_projection(event.kind, event.content)

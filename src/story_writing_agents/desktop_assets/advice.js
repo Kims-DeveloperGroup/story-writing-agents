@@ -49,7 +49,7 @@ function savedReferenceRangeFields(saved, range, node, field) {
 }
 
 function createAdvicePanel({ element, button, request, getDocument, openDocument, documentName,
-  captureFocus, focusWriter, reveal, visible, updateControls, clearHistoryWarning }) {
+  captureFocus, focusWriter, reveal, visible, updateControls, clearHistoryWarning, showProviderSignIn }) {
   const rail = element("editor-advice");
   const panel = element("advice-panel");
   const fields = element("advice-panel-fields");
@@ -64,6 +64,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   let warningResultCompleted = false;
   let moreReturn;
   let moreRequestKey;
+  let moreAgent;
+  let footerAgent;
+  let footerRevision = 0;
   let attachment = 0;
   let revision = 0;
   let writerFocus;
@@ -71,6 +74,14 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   let selected;
   let references;
   const composer = element("advice-composer");
+  const providerLabel = element("editor-advice-provider");
+  const providerNames = new Map([["codex", "Codex"], ["antigravity", "AGY"]]);
+  const evidenceLabels = new Map([
+    ["acp_same_turn", "같은 턴에서 도구 결과 확인"],
+    ["model_delivery", "모델 입력 확인"],
+  ]);
+  const evidenceLabel = evidence => evidenceLabels.get(evidence) || "미확인";
+  const evidenceStyle = evidence => evidenceLabels.has(evidence) ? "advice-evidence-confirmed" : "advice-evidence-unconfirmed";
   const requests = new Map();
   const decidingIds = new Set();
   const inProgress = item => ["sending", "waiting", "awaiting_decision"].includes(item.state);
@@ -104,9 +115,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     return labels[id] || fallback;
   }
 
-  function detail(label, value) {
+  function detail(label, value, valueStyle) {
     const group = node("div", undefined, "advice-detail");
-    group.append(node("span", label), node("strong", value));
+    group.append(node("span", label), node("strong", value, valueStyle));
     return group;
   }
 
@@ -171,6 +182,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function ready(restore = true) {
     laneView = undefined;
+    updateProvider();
     composer.hidden = true;
     composer.replaceChildren();
     revision++;
@@ -258,7 +270,27 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     return n ? n + "개의 저장된 참고 자료를 선택했습니다." : "선택한 참고 자료가 없습니다.";
   }
 
+  function updateProvider(agent = laneView?.context.expert.id || selected?.id) {
+    if (!providerLabel) return;
+    const activeAgent = getDocument()?.path ? agent : undefined;
+    if (footerAgent === activeAgent) return;
+    footerAgent = activeAgent;
+    const shown = ++footerRevision;
+    providerLabel.textContent = "미확인";
+    if (!activeAgent) return;
+    request("advice-provider", { agent: activeAgent }).then(({ provider }) => {
+      if (shown === footerRevision) providerLabel.textContent = providerNames.get(provider) || "미확인";
+    }).catch(() => {});
+  }
+
+  function refreshProvider() {
+    const current = footerAgent;
+    footerAgent = undefined;
+    updateProvider(current);
+  }
+
   function updateReady() {
+    updateProvider();
     element("editor-specialist").textContent = selected.label;
     element("editor-references").textContent = references.size ? refCount().replace(/\.$/, "") : "선택한 참고 자료 없음";
     const list = element("advice-history-results");
@@ -287,7 +319,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     readySignature = undefined;
     selected = { id: "execution_specialist", label: "문체 및 표현 전문가" };
     references = new Set();
-    moreReturn = moreRequestKey = undefined;
+    moreReturn = moreRequestKey = moreAgent = footerAgent = undefined;
+    footerRevision++;
+    if (providerLabel) providerLabel.textContent = "미확인";
     showHistoryWarning("");
     ready(false);
     updateReady();
@@ -327,6 +361,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
   function pickSpecialist(back = ready, current = selected, choose = expert => {
     selected = expert;
+    updateProvider(expert.id);
     updateReady();
     const path = getDocument()?.path;
     const key = keyFor(path, selected.id, null);
@@ -509,6 +544,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       const context = laneView.context;
       const draft = laneView.input.value;
       moreRequestKey = context.key;
+      moreAgent = context.expert.id;
       moreReturn = () => {
         showLane(context);
         if (draft && !activeRequest(context.key)) {
@@ -520,6 +556,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       return;
     }
     moreRequestKey = undefined;
+    moreAgent = footerAgent || selected.id;
     if (panel.hidden) {
       moreReturn = ready;
     } else {
@@ -550,7 +587,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   function more() {
     const leave = () => {
       const restore = moreReturn || ready;
-      moreReturn = moreRequestKey = undefined;
+      moreReturn = moreRequestKey = moreAgent = undefined;
       restore();
     };
     const items = [option("대화", conversations), option("이력", sessionHistory),
@@ -672,12 +709,21 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       rangeLabel(target?.line_range) + " · " + shortRevision(target?.expected_sha256) : item.question;
   }
 
+  function evidenceRequest(item, agentId) {
+    return {
+      request_id: item.response?.request_id || item.outcome?.recorded_advice?.request_id || item.request_id,
+      conversation_id: item.conversation_id ?? null,
+      agent_id: agentId,
+    };
+  }
+
   function addResponse(transcript, item, expert, back, compare) {
     const response = item.outcome?.advice || item.outcome?.recorded_advice || item.response;
     if (!response) return;
     const card = messageCard(expert.label, response.response_text, response.previous_revision ? "이전 저장 버전" : "", "agent");
-    card.append(option("근거 보기", () => answer({ ...response, review: item.review, expert: expert.label,
-      historyWarning: item.outcome?.history_warning || "", compare }, back)));
+    card.append(option("근거 보기", () => openAnswer({ ...response, review: item.review, expert: expert.label,
+      historyWarning: item.outcome?.history_warning || "", compare,
+      evidenceRequest: evidenceRequest(item, expert.id) }, back)));
     card.append(responseMetadataFooter(response.response_metadata));
     transcript.append(card);
   }
@@ -713,6 +759,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     composer.replaceChildren(pending, field("내 메시지", input));
     laneView = { context, transcript, input, pending, status, elapsed, track, reason, summary, authentication,
       authKey: "", backButton, submitButton, signature: "" };
+    updateProvider(context.expert.id);
     input.addEventListener("input", () => { submitButton.disabled = Boolean(activeRequest(context.key)) || !input.value.trim(); });
     function send() {
       if (activeRequest(context.key) || !input.value.trim()) return;
@@ -745,7 +792,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
         const isReviewTurn = isReview(turn);
         transcript.append(messageCard("나", isReviewTurn ? "검토 · " + nameOf(turn.request.target_path) +
           " · " + rangeLabel(turn.request.target_range) : turn.request.question, "✓ 전송됨", "author"));
-        addResponse(transcript, { review: isReviewTurn, response: turn }, context.expert, back,
+        const item = { review: isReviewTurn, response: turn, conversation_id: context.thread.conversation.id };
+        addResponse(transcript, item, context.expert, back,
           isReviewTurn && !active ? () => review(context.thread, turn) : undefined);
       }
       for (const item of records) {
@@ -989,7 +1037,8 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     const item = [...requests.values()].reverse().find(item => item.outcome?.advice || item.outcome?.recorded_advice);
     if (!item) return undefined;
     return { ...(item.outcome.advice || item.outcome.recorded_advice), review: item.review,
-      expert: specialistLabel(item.agent_id, item.agent_id), historyWarning: item.outcome.history_warning || "" };
+      expert: specialistLabel(item.agent_id, item.agent_id), historyWarning: item.outcome.history_warning || "",
+      evidenceRequest: evidenceRequest(item, item.agent_id) };
   }
 
   function sessionHistory() {
@@ -1060,7 +1109,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
 
     function currentAdvice(items, back) {
       const latest = latestAdvice();
-      if (latest) items.push(keyed("최근 응답 (편집기)", () => answer(latest, back, true), "current-advice"));
+      if (latest) items.push(keyed("최근 응답 (편집기)", () => openAnswer(latest, back, true), "current-advice"));
     }
 
     function choose(filter, label, value) {
@@ -1149,7 +1198,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       if (data.recording_unavailable || data.read_issues.length || !data.has_records || operationWarnings.length) {
         const latest = latestAdvice();
         if (latest) items.push(keyed("최근 응답 (편집기)",
-          () => answer(latest, position(draw, "current-advice"), true), "current-advice"));
+          () => openAnswer(latest, position(draw, "current-advice"), true), "current-advice"));
       }
       if (cursors.length > 1) items.push(keyed("더 최신 활동", () => { cursors.pop(); loadList(); }, "newer"));
       if (data.next_cursor) items.push(keyed("더 오래된 활동", () => { cursors.push(data.next_cursor); loadList(); }, "older"));
@@ -1235,19 +1284,17 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
       });
     }
 
-    function referencesPage(data, back, focusKey) {
+    function referencesPage(data, back) {
       const items = [];
-      function draw(key) { referencesPage(data, back, key); }
-      for (const [index, reference] of data.reference_evidence.entries()) {
+      for (const reference of data.reference_evidence) {
         items.push(eyebrow(reference.label), detail("경로", reference.path),
           detail("범위", reference.range_label),
-          detail("버전", reference.sha256 || "사용 불가"));
-        if (reference.ordinal !== null) items.push(keyed("기록된 이벤트 보기",
-          () => openEvent(data.entry.record_id, reference.ordinal, position(draw, String(index))), String(index)));
+          detail("저장 버전", reference.sha256 || "사용 불가"),
+          detail("근거", evidenceLabel(reference.evidence), evidenceStyle(reference.evidence)));
       }
       if (!items.length) items.push(note("확인된 참고 자료 상세가 없습니다."));
       readIssues(items, data.read_issues);
-      drawPage("references", "참고 자료 및 근거", items, back, focusKey);
+      drawPage("references", "참고 자료 및 근거", items, back);
     }
 
     function exchangeBody(text, isJson) {
@@ -1316,13 +1363,22 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   function receiptView(receipt) {
-    const sha = shortRevision(receipt.source_sha256 || receipt.selected_sha256);
-    const revision = receipt.line_range ? rangeLabel(receipt.line_range) + " · " + sha : "저장 버전 " + sha;
-    const evidence = receipt.evidence === "acp_same_turn" ? " · 같은 ACP 턴에서 확인" : "";
-    return detail(nameOf(receipt.path), revision + evidence);
+    const revision = "저장 버전 " + shortRevision(receipt.source_sha256);
+    const group = detail(nameOf(receipt.path), rangeLabel(receipt.line_range) + " · " + revision);
+    group.append(node("strong", evidenceLabel(receipt.evidence), evidenceStyle(receipt.evidence)));
+    return group;
   }
 
-  function answer(item, back, historyOnly = false) {
+  function openAnswer(item, back, historyOnly = false) {
+    if (!item.evidenceRequest || (!item.read_sources?.length && !item.cited_sources?.length)) {
+      return answer(item, back, historyOnly);
+    }
+    return load("advice-evidence-loading", "응답 및 근거", back,
+      () => request("editor-advice-evidence", item.evidenceRequest).catch(() => ({})),
+      receipts => answer({ ...item, ...receipts }, back, historyOnly));
+  }
+
+  function answer(item, back, historyOnly) {
     const receipts = item.cited_sources || [];
     let chosen = receipts[0];
     function read(backTo = display) {
@@ -1334,10 +1390,9 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     function cited() {
       const items = [];
       if (chosen) {
-        if (chosen.evidence === "acp_same_turn") items.push(detail("근거", "같은 ACP 턴에서 확인"));
-        items.push(detail("문서", nameOf(chosen.path)),
-          detail("저장 버전", shortRevision(chosen.source_sha256 || chosen.selected_sha256)),
-          detail("선택한 범위", rangeLabel(chosen.line_range)), note("인용 범위는 이 저장 버전에 해당합니다."));
+        items.push(detail("문서", nameOf(chosen.path)), detail("저장 버전", shortRevision(chosen.source_sha256)),
+          detail("선택한 범위", rangeLabel(chosen.line_range)),
+          detail("근거", evidenceLabel(chosen.evidence), evidenceStyle(chosen.evidence)));
       } else items.push(note("원본 기록이 없습니다."));
       if (receipts.length > 1) items.push(...receipts.map(receipt => option(
         nameOf(receipt.path) + " · " + rangeLabel(receipt.line_range),
@@ -1378,6 +1433,21 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
   }
 
   function signIn() {
+    const agent = moreAgent || selected.id;
+    return load("auth-checking", "상태 확인 중", more, () => request("advice-provider", { agent }), ({ provider }) => {
+      if (provider === "codex") return codexSignIn();
+      if (provider !== "antigravity" || !showProviderSignIn) {
+        message("제공자 로그인 상태를 확인할 수 없습니다.");
+        return;
+      }
+      const shown = revision;
+      showProviderSignIn(provider, () => {
+        if (shown === revision) more();
+      });
+    });
+  }
+
+  function codexSignIn() {
     function check(operation = "auth-refresh", data) {
       return load("auth-checking", "상태 확인 중", more, () => {
         const shown = revision;
@@ -1423,7 +1493,7 @@ function createAdvicePanel({ element, button, request, getDocument, openDocument
     return review(thread, thread?.turns.filter(isReview).at(-1));
   }
 
-  return { reset, ready, documentChanged, ask: withRequests(askSelected), review: withRequests(reviewSelected), pickSpecialist, pickReferences, more: withRequests(openMore), suspend, resume,
+  return { reset, ready, documentChanged, refreshProvider, ask: withRequests(askSelected), review: withRequests(reviewSelected), pickSpecialist, pickReferences, more: withRequests(openMore), suspend, resume,
     showHistoryWarning,
     deciding: () => false, active: () => !panel.hidden, conversing: () => Boolean(laneView) };
 }

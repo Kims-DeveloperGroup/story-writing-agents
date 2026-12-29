@@ -1065,6 +1065,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 if question == "A" and observer is not None:
                     observer("thread_configuration", {"source": "thread/start", "thread_id": "fixture-thread",
                                                       "model": "reported-model", "model_provider": "reported-provider", "effort": "low"})
+                if question == "Preference pending" and observer is not None:
+                    observer("thread_configuration", {"source": "thread/settings/updated", "thread_id": "fixture-thread",
+                                                      "model": model, "effort": "high"})
                 if first_loss:
                     raise RuntimeError("Connection dropped after submission")
                 if question == "Preference pending":
@@ -1124,18 +1127,22 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertEqual(observed[-1][3:], (None, None))
                     self.assertEqual(conversation_timeouts[-1], 60)
                     self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned"])
-                reused = await submit(first, "B", 2)
-                self.assertIs(reused.result.status, status.COMPLETED)
-                self.assertEqual(reused.response_metadata, restored[1].response_metadata)
-                self.assertEqual(reused.response_metadata.effort, "medium")
-                self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
-                self.assertEqual(len(observed), 4)
+                    reused = await submit(first, "B", 2)
+                    self.assertIs(reused.result.status, status.COMPLETED)
+                    self.assertEqual(reused.response_metadata, restored[1].response_metadata)
+                    self.assertEqual(reused.response_metadata.effort, "medium")
+                    self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
+                    self.assertEqual(len(observed), 4)
+                    retained, last_call = observed[-1][:2]
+                    self.assertIs((await submit(second, "Lost", 5)).result.status, status.FAILED)
+                    self.assertIs(observed[-1][0], retained)
+                    self.assertNotEqual(observed[-1][1], last_call)
+                    self.assertNotIn("historical_context", observed[-1][2])
+                    self.assertFalse(retained.is_open)
                 first.update_advice_settings(None, None)
                 self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
                 self.assertEqual(observed[-1][3:], (None, None))
-                self.assertEqual(conversation_timeouts[-1], 173)
-                self.assertEqual([item["question"] for item in observed[-1][2]["historical_context"]], ["A", "B", "Tuned", "C"])
-                self.assertIsNot(observed[0][0], observed[-1][0])
+                self.assertEqual(conversation_timeouts[-1], 60)
                 self.assertIs((await submit(first, "Lost", 5)).result.status, status.FAILED)
                 self.assertEqual(len(observed), 5)
                 _, history, pending = first.read_advisory_conversation(key)
@@ -1189,9 +1196,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 retried = await first.submit_advisory_turn(key, commands.AskSpecialist(PLOT_ARCHITECT, "Lost"),
                                                            request_id="5" * 32, retry_of_request_id=f"{5:032x}")
                 self.assertIs(retried.result.status, status.COMPLETED)
-                retry_entry = first.list_history(conversation_id=key).entries[0]
+                retry_entry, *preserved = first.list_history(conversation_id=key).entries
+                self.assertEqual(tuple(preserved), explicit_entries)
                 self.assertEqual(retry_entry.retry_of_request_id, explicit_entries[0].request_id)
                 self.assertNotEqual(retry_entry.record_id, explicit_entries[0].record_id)
+                self.assertIsNot(observed[-1][0], retained)
+                self.assertNotEqual(observed[-1][1], observed[-2][1])
+                self.assertEqual(conversation_timeouts[-1], 173)
+                history = observed[-1][2]["historical_context"]
+                self.assertEqual([item["question"] for item in history], ["A", "B", "Tuned", "C"])
 
                 earlier_review = first.load_document(outline_path)
                 conversation_review = commands.ReviewDocument(PLOT_ARCHITECT, ArtifactReference(outline_path), earlier_review.sha256)
@@ -1704,6 +1717,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         admitted = await asyncio.wait_for(active, timeout=5)
                     self.assertIs(admitted.result.status, status.COMPLETED)
                     self.assertEqual((*observed[-1][3:], conversation_timeouts[-1]), ("gpt-example", "medium", 300))
+                    self.assertEqual(admitted.response_metadata.effort, "high")
+                    saved = configured.read_history(admitted.history_record_id)
+                    self.assertEqual(saved.entry.effort, "medium")
+                    self.assertEqual(saved.response_metadata.effort, "high")
+                    reported = {row["label"]: row["value"] for row in detail_payload(saved)["execution_metadata"]}
+                    self.assertEqual(reported["마지막으로 보고된 스레드 추론 수준"], "high (thread/settings/updated)")
                     continued = await configured.submit_advisory_turn(
                         conversation.conversation_id, commands.AskSpecialist(PLOT_ARCHITECT, "Preference changed"),
                     )
