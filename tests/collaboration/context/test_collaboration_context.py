@@ -3274,12 +3274,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(invalid.view().evaluated_sha256, previous.evaluated_sha256)
             self.assertEqual(invalid.view().text, previous.text)
             self.assertFalse(invalid.view().complete)
-        # A substantive paragraph elsewhere in the same section does not
-        # turn a substring of a placeholder into evidence of completion.
+        # The section heading is in the draft but is outside its actual body.
         invalid.open_preview(invalid.view().revision)
         invalid.edit(invalid.view().revision, previous.text.replace("작성 예정", "작성 예정\n\n실제 인물은 편지를 보낸다."))
         self.assertEqual(invalid.view().structure.structural_status("characters"), "present")
-        responses.append(guide({**invalid_assessment, "characters": judgment("작성")}))
+        responses.append(guide({**invalid_assessment, "characters": judgment("## 주요 인물")}))
         view = invalid.view()
         with self.assertRaises(OutlineError):
             await invalid.reevaluate(view.revision, view.state_revision)
