@@ -4260,6 +4260,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             quote = quotes["intent"] + "\n\n" + proposed_line
             self.assertIn(quote, plot_fixture_source(request, "outline/draft"))
             reply["assessment"]["intent"]["evidence"] = quote
+            reply["dependencies"] = [{"effect": "assessment:reflection", "requires": []},
+                                     {"effect": "item_review:reflection", "requires": ["assessment:reflection"]}]
             return reply
 
         responses.append(cross_paragraph_quote)
