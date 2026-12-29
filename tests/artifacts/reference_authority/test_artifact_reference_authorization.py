@@ -3140,7 +3140,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         self.assertEqual((profile["model"], profile["effort"]), expected_profile)
                     if fault == "late-effort":
                         events = tuple(HistoryEvent(*call.args, ordinal=index)
-                                       for index, call in enumerate(observer.call_args_list))
+                                       for index, call in enumerate(observer.call_args_list)
+                                       if call.args[0] != "response_usage")
                         updates = [event for event in events if event.kind == "thread_configuration"
                                    and event.content.get("source") == "session/update"]
                         self.assertEqual([(event.content["effort_selector"], event.content.get("effort")) for event in updates],
