@@ -6548,8 +6548,8 @@ class CliTests(unittest.TestCase):
                         turn.phase == "review" and previous and auto_review_resolves_first
                     ):
                         reply["todo_dispositions"][by_key["first.intent"]] = {
-                            "disposition": "resolved", "reason": "The existing purpose is supported.",
-                            "evidence": auto_quotes["intent"],
+                            "disposition": "resolved", "reason": "The revised purpose is supported.",
+                            "evidence": auto_replacement,
                         }
                     if kind == "review_items" and action["current_todo_id"] == by_key.get("first.intent"):
                         if auto_review_fails:
@@ -7607,12 +7607,19 @@ class CliTests(unittest.TestCase):
                 outline("start-todo", **revisions(earlier), todo_id=first)
                 active = settled()
                 previous_calls = len(auto_calls)
+                edited_text = auto_text.replace(auto_quotes["intent"], auto_quotes["intent"] + "\n\n" + auto_replacement)
+                edited = outline("edit", **revisions(active), buffer=edited_text)
+                self.assertEqual((edited["outline"]["current_todo_id"], edited["pending"]), (first, None))
+                self.assertEqual(len(auto_calls), previous_calls)
+                active = edited["outline"]
                 auto_review_resolves_first = operation == "reevaluate"
                 arguments = {"answer": auto_resolving_answer, "focus": None} if operation == "guide" else {}
                 outline(operation, **revisions(active), **arguments)
                 restored_guide = settled()
+                self.assertEqual(next(todo["status"] for todo in restored_guide["todos"] if todo["id"] == first),
+                                 "completed", operation)
                 self.assertEqual((restored_guide["current_todo_id"], restored_guide["guidance"]["question"]),
-                                 (next_todo, auto_question))
+                                 (next_todo, auto_question), operation)
                 self.assertEqual(len(auto_calls), previous_calls + 1)
                 outline("discard", **revisions(restored_guide))
             auto_review_resolves_first = False
