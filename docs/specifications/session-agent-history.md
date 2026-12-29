@@ -59,3 +59,13 @@ History 활동 목록은 실제 요청 제목을 먼저 표시한다. Exchanges 
 WebKit과 Terminal은 완료 응답 아래 오른쪽에 `모델/추론수준  시간`으로 표시한다. 추론 수준은 `high`처럼 확인한 원값을 그대로 표시한다. 실행 정보는 기존 본문과 카드 내 조작 다음에 놓인다. 폭이 좁으면 시간 앞에서 먼저 줄을 바꾼다. 출처 세부 정보는 기존 History 상세에서 확인한다. [승인된 응답 및 전체 개요 화면](https://www.figma.com/design/js6oJ5Eskarh2Gy8h6xxRE?node-id=1432-40363)
 
 WebKit 항목 검토는 확정된 결과와 같은 호출의 실행 정보만 저장한다. 복원할 때 결과 카드의 세부 내용 아래에 공통 푸터를 표시한다.
+
+### 응답 토큰 사용량
+
+공급자 전송 구현이 응답에 귀속되는 입력·출력 카운터만 공통 실행 관찰 경계로 전달한다. 관찰은 선택적이며 두 카운터를 각각 검증한다. 동일한 제출과 공급자의 요청 경계를 검증할 수 있을 때만 완료 응답 메타데이터에 포함한다. 값이 없는 경우 본문 수용과 저장은 기존 규칙을 따른다. 기존 History와 비공개 체크포인트를 읽을 때 필드가 없는 기록을 허용한다.
+
+Codex CLI의 공식 `turn.completed.usage`는 턴 단위다. Codex App Server의 `rawResponse/completed`는 상위 공급자 완료 단위여서, 같은 스레드와 턴에 속하고 공개 응답에 기여한 호출이 확인되는 경우에만 값을 사용한다. `thread/tokenUsage/updated`의 누적 카운터나 직전 공급자 완료 값은 현재 답변 전체의 사용량으로 전달하지 않는다. [공식 exec 이벤트](https://github.com/openai/codex/blob/main/codex-rs/exec/src/exec_events.rs), [Codex App Server 0.179.0의 응답 관측](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L2358-L2369).
+
+AGY headless JSON의 `usage`는 연속 세션에서 누적되며, 현재 v3의 AGY ACP `usage_update`는 세션 단위다. 해당 프롬프트에 귀속된 공식 카운터를 확인할 수 없는 ACP 경로는 값을 제공하지 않는다. [AGY headless JSON](https://antigravity.google/docs/cli/headless/), [AGY ACP /usage](https://antigravity.google/docs/cli/commands/usage/).
+
+응답별 카운터는 수용된 응답의 메타데이터로만 보존한다. 모델이 생성하는 본문과 그 JSON 스키마, 통신 원문, 작업 공간의 공개 사이드카는 기존 계약을 따른다.
