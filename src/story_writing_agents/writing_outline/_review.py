@@ -1213,6 +1213,9 @@ def _update_context(
         previous_idea = ideas.get(prior_id)
         if not item["text"].strip() or not item["reason"].strip():
             raise ValueError("Plot returned empty working-context text.")
+        normalized_text = _normalize(item["text"])
+        if any(identity != prior_id and _normalize(idea.text) == normalized_text for identity, idea in ideas.items()):
+            raise ValueError("Plot duplicated a working-context idea instead of updating its identity.")
         status, evidence = item["status"], item["author_evidence"]
         needs_evidence = status in AUTHOR_DECISION_STATUSES or (
             previous_idea is not None and previous_idea.status in AUTHOR_DECISION_STATUSES
