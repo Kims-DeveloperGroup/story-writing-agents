@@ -2364,7 +2364,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 } for read in reads[1:])
                 frames = [{"type": "input_text", "text": json.dumps({
                     "i": index, "status": "fulfilled", "value": {
-                        "chunk_id": f"review-{index}", "wall_time_seconds": 0.01, "exit_code": 0,
+                        "chunk_id": f"{index:06x}", "wall_time_seconds": 0.01, "exit_code": 0,
                         "original_token_count": 47, "output": read.stdout,
                     },
                 })} for index, read in enumerate(reads)]
