@@ -3129,6 +3129,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         entry = session.list_history(conversation_id=empty_group, activity="outline_guide", limit=1).entries[0]
         recorded_guide = session.read_history(entry.record_id)
         self.assertIsNotNone(outline_dialogue_turn(recorded_guide)["response_metadata"])
+        self.assertIs(recorded_guide.response["displayed_local_notice"], False)
+        review_display = {"message": "Provider review.",
+                          "displayed": {"message": "Provider review.\n\nLocal notice.", "question": None}}
+        mixed_review = replace(recorded_guide, entry=replace(recorded_guide.entry, activity="outline_review"),
+                               response=review_display)
+        self.assertIsNone(outline_dialogue_turn(mixed_review)["response_metadata"])
+        marked_review = replace(mixed_review, response={**review_display, "displayed_local_notice": False})
+        self.assertIsNotNone(outline_dialogue_turn(marked_review)["response_metadata"])
         for notice in (
             "That section is deferred. Continue with another part of the outline.",
             "This optional target is intentionally omitted. Reopen its writing decision before developing it.",
@@ -4262,9 +4270,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
     async def _exercise_webkit_item_review(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio
+        from contextlib import nullcontext
         from pathlib import Path
         from types import SimpleNamespace
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import AsyncMock, Mock, patch
 
         from story_writing_agents.writing_outline import (
             OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint, encode_saved_review, transport,
@@ -4478,24 +4487,39 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         async def unchecked_task(request):
             return scoped(request, ("experience",), covered=("experience",), omit=True)
 
+        usage = ResponseMetadata(input_tokens=221, output_tokens=6)
+        recording = SimpleNamespace(record_id=None, response_metadata=usage, observe=Mock(), finish=Mock())
         responses.append(unchecked_task)
-        view = await helper.review_items(view.revision, view.state_revision, mode="changed")
+        with patch.object(helper, "_record_call", return_value=nullcontext(recording)):
+            view = await helper.review_items(view.revision, view.state_revision, mode="changed")
+        self.assertIs(recording.finish.call_args.kwargs["response"]["displayed_local_notice"], True)
+        self.assertIsNone(view.review.item_review_results[-1].response_metadata)
         self.assertEqual(view.review.item_review_results[-1].items[0].coverage, "insufficient")
         self.assertEqual(view.item_review_scopes()[0], ("experience",))
 
         async def revisit_changed(request):
             return scoped(request, ("experience",), covered=("experience",))
 
+        admit = helper._admit_guide_result
+
+        def admit_with_notice(*args):
+            reply, held, proposal, failures = admit(*args)
+            return reply, held | {"assessment:reflection"}, proposal, failures
+
         responses.append(revisit_changed)
-        view = await helper.review_items(view.revision, view.state_revision, mode="changed")
+        with (patch.object(helper, "_record_call", return_value=nullcontext(recording)),
+              patch.object(helper, "_admit_guide_result", side_effect=admit_with_notice)):
+            view = await helper.review_items(view.revision, view.state_revision, mode="changed")
+        recorded = recording.finish.call_args.kwargs["response"]
+        self.assertIs(recorded["displayed_local_notice"], False)
+        self.assertIn("항목 판정", recorded["displayed"]["message"])
+        self.assertEqual(view.review.item_review_results[-1].response_metadata, usage)
         experience = next(item for item in view.review.scope_reviews if item.assessment.section == "experience")
         self.assertFalse(experience.assessment.satisfied)
         self.assertGreater(experience.reviewed_revision, checked["experience"])
         self.assertEqual(view.evaluated_sha256, whole_digest)
         items = view.review.item_review_results
-        usage = ResponseMetadata(input_tokens=221, output_tokens=6)
-        review = replace(view.review, item_review_results=(*items[:-1], replace(items[-1], response_metadata=usage)))
-        frame = replace(helper._frame(), review=review)
+        frame = helper._frame()
         checkpoint = decode_checkpoint(encode_checkpoint(frame))
         self.assertEqual(checkpoint.review.item_review_results, items)
         self.assertEqual(checkpoint.review.item_review_results[-1].response_metadata, usage)

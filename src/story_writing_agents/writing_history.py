@@ -582,8 +582,9 @@ def is_local_outline_display(
     activity: str, response: dict[str, object], message: str | None, question: str | None,
 ) -> bool:
     """Identify explicit or legacy host notices without inferring provider metadata."""
-    if response.get("displayed_local_notice") is True:
-        return True
+    local_notice = response.get("displayed_local_notice")
+    if type(local_notice) is bool:
+        return local_notice
     provider_message = response.get("message")
     if not isinstance(provider_message, str) or message == provider_message:
         return False
