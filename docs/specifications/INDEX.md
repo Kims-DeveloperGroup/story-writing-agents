@@ -23,6 +23,7 @@ or subsystem. Register durable documents in this index. The
 - [Overall outline assistance core design](overall-outline-assistance.md)
 - [Continuous Plot collaboration requirements](../requirements/plot-todo-creative-guide.md) and [technical design](plot-todo-creative-guide.md)
 - [Agent reference-based access requirements](../requirements/agent-reference-access.md) and [technical design](agent-reference-access.md)
+- [에이전트와 Runtime의 책임 요구사항](../requirements/agent-runtime-responsibilities.md)과 [기술 명세](agent-runtime-responsibilities.md)
 - [세션 대화 및 에이전트 통신 이력 요구사항](../requirements/session-agent-history.md)
 - [세션 대화 및 에이전트 통신 이력 설계](session-agent-history.md)
 - [Story Korean interface requirements](../requirements/korean-ui-localization.md)

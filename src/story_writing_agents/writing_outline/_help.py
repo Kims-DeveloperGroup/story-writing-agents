@@ -24,9 +24,12 @@ from ..writing_artifacts.selection import (
 
 if TYPE_CHECKING:
     from ..writing_history import HistoryWarning
-from ._catalog import FIELD_SPEC_REVISION
+from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS
 from ._author_edit import EditorProjection, edit_author_value, project_editor
 from ._references import OutlineProviderResult, text_digest
+from ._guide_admission import (
+    HELD_GUIDANCE, admit_guide, held_results_notice, invalid_idea_effects, valid_current_author_quote,
+)
 from ._item_review import (
     applied_review_complete, changed_items, item_assessment_requirements, item_todo_requirements,
     pending_item_review, plan_item_review,
@@ -66,10 +69,11 @@ from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts, OutlineIdeaVersion,
     OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, QUALITY_REVIEW_GUIDANCE, available_todo_actions,
     decide_optional_scope, decide_todo, evaluation_keys, evaluation_rule_current,
-    invalidate_context_reviews, is_current_scope, navigate_work, omitted_optional_scopes, optional_scope_action,
+    guide_recommendation_matches, invalidate_context_reviews, invalid_guide_findings, is_current_scope, navigate_work,
+    omitted_optional_scopes, optional_scope_action,
     projected_assessments, recommended_work, refresh_optional_omissions, refresh_structure, review_status,
     retire_record_work, scope_excess_current, scope_is_omitted, section_states, structural_todo_scope, todo_status,
-    scope_version, update_review, _explicit_author_evidence,
+    scope_version, update_review,
 )
 from ._plot import (
     OutlineBusy,
@@ -88,7 +92,6 @@ from ._plot import (
     placement_request,
     transform_request,
     quality_response_error, validate_response,
-    _valid_current_author_quote,
 )
 
 
@@ -298,6 +301,7 @@ class _GuideDirection:
     answer_id: str | None = None
     resolved_last_required: bool = False
     transition_input: str | None = None
+    admission_notice: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,8 +526,10 @@ class OutlineHelp:
                       "path": "saved/" + status.selection.reference.path, "status": status.status}
                      for status in self._reference_statuses)
 
-    def _basis_versions(self, keys: Iterable[str]) -> tuple[tuple[str, str | None], ...]:
-        working = (self._review or OutlineReviewState()).working_context
+    def _basis_versions(
+        self, keys: Iterable[str], review: OutlineReviewState | None = None,
+    ) -> tuple[tuple[str, str | None], ...]:
+        working = (review or self._review or OutlineReviewState()).working_context
         decisions = {idea.id: idea for idea in working.ideas if idea.status in ("confirmed", "rejected")}
         references = {self._reference_basis_key(row): row for row in self._reference_statuses}
         versions = []
@@ -815,6 +821,8 @@ class OutlineHelp:
             recommendation, rationale = (None, None) if self._recovery is not None else recommended_work(review, structure)
             feedback = self._feedback_for_current()
             discussion_notice, needs_recheck = self._discussion_notice()
+            pending = self._pending_transitions.get(self._work_key())
+            pending_notice = pending.admission_notice if pending is not None else None
             guidance = self._guidance
             if needs_recheck and guidance is not None and guidance is self._work_guidance.get(self._work_key()):
                 guidance = None
@@ -827,7 +835,7 @@ class OutlineHelp:
                 self._proposal[0] if self._proposal else None,
                 _EVALUATION_MESSAGE if self._evaluating else (
                     _WRITE_MESSAGE if self._writer is not None else
-                    " ".join(dict.fromkeys(filter(None, (self._notice, discussion_notice)))) or None
+                    " ".join(dict.fromkeys(filter(None, (self._notice, pending_notice, discussion_notice)))) or None
                 ),
                 self._state_revision, _digest(text), status, evaluation_state,
                 None if evaluation is None else evaluation.outline_sha256, counts,
@@ -940,9 +948,11 @@ class OutlineHelp:
         self, revision: int, answer: str | None = None, *, focus: str | None = None,
         state_revision: int | None = None, reevaluate: bool = False,
         action: dict[str, object] | None = None, transition: OutlineTransition | None = None,
-        inspection_scope: str | None = None,
+        inspection_scope: str | None = None, admission_notice: str | None = None,
     ) -> _GuideDirection | None:
         """Run a Plot turn under the caller's existing operation lease."""
+        if transition is not None:
+            admission_notice = transition.admission_notice
         captured = None
         directed = None
         try:
@@ -1010,11 +1020,17 @@ class OutlineHelp:
             async with self._receive(request, admitted=admitted) as result:
                 with self._commit_guard(), self._guard:
                     self._check(revision, state_revision=captured)
-                    routing = None if reevaluate else result.response["work_transition"]
+                    reply, held, proposal = (result.response, frozenset(), None) if reevaluate else (
+                        self._admit_guide_result(result.response, request, units)
+                    )
+                    routing = None if reevaluate else reply["work_transition"]
+                    if held:
+                        # A retained provider thread saw results that were withheld.
+                        self._retire_provider()
                     if routing is None:
                         self._record_guidance(
-                            result.response, focus, answer, units, full=reevaluate, action=action,
-                            history_record_id=result.record_id,
+                            reply, focus, answer, full=reevaluate, action=action, proposal=proposal,
+                            history_record_id=result.record_id, held=held, admission_notice=admission_notice,
                             basis_overflow=not reevaluate and bool(request.payload["continuity"]["unavailable_overflow"]),
                         )
                         if not reevaluate:
@@ -1028,33 +1044,42 @@ class OutlineHelp:
                             ]
                         result.displayed = self._guidance
                     else:
-                        self._record_routing_facts(result.response, answer)
+                        self._record_routing_facts(reply, answer)
+                        if held:
+                            self._notice = held_results_notice(held)
                     self._state_revision += 1
                     if not reevaluate:
                         directed = _GuideDirection(
-                            result.response["evaluation_request"]["kind"], self._state_revision,
+                            reply["evaluation_request"]["kind"], self._state_revision,
                             None if routing is None else routing["work_key"], answer_id,
                             self._last_local_verified and required_before == 1
                             and self.view().required_remaining == 0,
                             None if routing is None else routing["continuation_input"],
+                            held_results_notice(held) if routing is not None and held else admission_notice,
                         )
         except OutlineStale:
             raise
         except OutlineSelectionUnavailable as error:
-            self._record_evaluation_failure(revision, captured, str(error), action=action, selection_unavailable=True)
+            self._record_evaluation_failure(
+                revision, captured, str(error), action=action, selection_unavailable=True,
+                admission_notice=admission_notice if reevaluate else None,
+            )
             raise
         except OutlineUnavailable as error:
             if not reevaluate or isinstance(error.__cause__, AdvisoryResponseTimeout):
-                self._record_evaluation_failure(revision, captured, str(error), action=action)
+                self._record_evaluation_failure(revision, captured, str(error), action=action,
+                                                admission_notice=admission_notice if reevaluate else None)
                 raise
             message = f"{error} {_MANUAL_REVIEW_MESSAGE}"
-            self._record_evaluation_failure(revision, captured, message, action=action)
+            self._record_evaluation_failure(revision, captured, message, action=action,
+                                            admission_notice=admission_notice if reevaluate else None)
             raise OutlineUnavailable(message) from error
         except ValueError as error:
             if captured is None:
                 raise
             message = f"{error} {_MANUAL_REVIEW_MESSAGE}" if reevaluate else str(error)
-            self._record_evaluation_failure(revision, captured, message, action=action)
+            self._record_evaluation_failure(revision, captured, message, action=action,
+                                            admission_notice=admission_notice if reevaluate else None)
             raise _outline_rejection(error, message) from None
         finally:
             self._checkpoint_if_open()
@@ -1111,9 +1136,12 @@ class OutlineHelp:
                     first = author.index(directed.transition_input)
                     span = (first, first + len(directed.transition_input))
                 pending = OutlineTransition(work_key, directed.answer_id, span,
-                                            directed.evaluation_kind, directed.resolved_last_required)
+                                            directed.evaluation_kind, directed.resolved_last_required,
+                                            directed.admission_notice)
                 self._pending_transitions[work_key] = pending
-            self._notice = "작업을 전환했습니다."
+            self._notice = " ".join(filter(None, (
+                "작업을 전환했습니다.", None if should_continue else directed.admission_notice,
+            )))
             selected_state = self._state_revision
         self._checkpoint_if_open()
         if not should_continue or pending is None:
@@ -1339,10 +1367,27 @@ class OutlineHelp:
                 async with self._receive(request, admitted=admitted) as response:
                     with self._commit_guard(), self._guard:
                         self._check(revision, state_revision=captured)
-                        updated, accepted_review = reconcile_item_review(
-                            previous, self._structure, self._text, response.response,
-                            plan, revision=self._state_revision, result_id=response.record_id or uuid4().hex,
-                        )
+                        refused = frozenset()
+                        result_id = response.record_id or uuid4().hex
+                        while True:
+                            reply, held, _ = self._admit_guide_result(response.response, request, (), refused)
+                            updated, accepted_review, unavailable = reconcile_item_review(
+                                previous, self._structure, self._text, reply,
+                                plan, revision=self._state_revision, result_id=result_id,
+                                original_todos=response.response["new_todos"],
+                            )
+                            failed = unavailable - refused
+                            if not failed:
+                                break
+                            refused |= failed
+                        if held:
+                            self._retire_provider()
+                            self._notice = held_results_notice(held)
+                            accepted_review = replace(accepted_review, message=(
+                                accepted_review.message + "\n\n" + self._notice
+                            ))
+                            updated = replace(updated, item_review_results=(*updated.item_review_results[:-1], accepted_review))
+                            response.displayed = OutlineGuidance(accepted_review.message, None)
                         self._review = updated
                         if response.record_id is not None:
                             self._history_refs = [
@@ -1415,8 +1460,11 @@ class OutlineHelp:
                 kind = requested.evaluation_kind if requested is not None else "none"
                 current = self.view()
                 if kind == "confirm_completion" and self._evaluation_state() == "current":
-                    self._notice = ("현재 전체 개요 평가에서 필수 작성 조건의 충족을 확인했습니다." if current.complete
-                                    else "현재 유효한 전체 개요 평가에서 아직 해결해야 할 작성 조건을 확인했습니다.")
+                    completion_notice = ("현재 전체 개요 평가에서 필수 작성 조건의 충족을 확인했습니다." if current.complete
+                                         else "현재 유효한 전체 개요 평가에서 아직 해결해야 할 작성 조건을 확인했습니다.")
+                    self._notice = " ".join(filter(None, (
+                        requested.admission_notice if requested is not None else None, completion_notice,
+                    )))
                     return
                 if kind == "none":
                     # A transition can have two independently assessed turns. Only
@@ -1443,7 +1491,8 @@ class OutlineHelp:
         except OutlineUnavailable:
             return
         try:
-            await self._guide(revision, state_revision=captured, reevaluate=True, action=action)
+            await self._guide(revision, state_revision=captured, reevaluate=True, action=action,
+                              admission_notice=requested.admission_notice if requested is not None else None)
         except OutlineError:
             # Keep the verified local result and permit explicit retry of the
             # failed completing evaluation, without repeating the author action.
@@ -2358,7 +2407,7 @@ class OutlineHelp:
 
     def _record_evaluation_failure(
         self, revision: int, state: int | None, message: str, *, action: dict[str, object] | None,
-        selection_unavailable: bool = False,
+        selection_unavailable: bool = False, admission_notice: str | None = None,
     ) -> None:
         try:
             with self._commit_guard(), self._guard:
@@ -2370,6 +2419,8 @@ class OutlineHelp:
                     if (not selection_unavailable and feedback is not None
                             and feedback.required_before == 1 and not self._work_paused):
                         self._notice = "반영 후 필수 작업의 해결을 확인하지 못했습니다. " + _MANUAL_REVIEW_MESSAGE
+                    if admission_notice is not None:
+                        self._notice = " ".join(filter(None, (self._notice, admission_notice)))
                     if self._evaluating and self._review is not None:
                         failed = replace(self._review, evaluation_needs_refresh=True, evaluation_failed=True)
                         if failed != self._review:
@@ -2452,15 +2503,151 @@ class OutlineHelp:
                         action, _digest(self._text), self._revision, preset), result,
         )
 
-    def _record_routing_facts(self, reply: dict[str, object], answer: str | None) -> None:
+    def _admit_guide_result(
+        self, raw: dict[str, object], request: OutlineRequest, units: tuple[SourceUnit, ...],
+        additional_refused: frozenset[str] = frozenset(),
+    ) -> tuple[dict[str, object], frozenset[str], tuple[OutlineEdit, str] | None]:
+        previous = self._review or OutlineReviewState()
+        working = previous.working_context
+        author_input = request.payload["author_input"]
+        protected = frozenset(idea.id for idea in working.ideas if idea.status != "pending")
+        refused = set(additional_refused | invalid_idea_effects(raw["context_updates"], author_input, protected))
+        refused.update(invalid_guide_findings(previous, self._structure, self._text, raw))
+        premises = {key for item in raw["dependencies"] for key in item["requires"]}
+        effect = "suggested_preset" if self._structure.preset is None else "proposal"
+        dependencies: dict[str, frozenset[str]] = {}
+        # Source-qualified authority and an existing continuity basis can qualify
+        # themselves. Their dependent effects still need a declaration.
+        certified = {"continuity_basis"}
+        if raw["work_transition"] is not None:
+            certified.add("work_transition")
+            self._check_routing_evidence(raw, author_input, refused)
+        if raw["author_scope"] is not None:
+            proof = raw["author_scope"]
+            certified.add("author_scope")
+            if not valid_current_author_quote(proof["author_evidence"], author_input):
+                refused.add("author_scope")
+
+        if "switch" in premises and raw["switch"] is not None and self._switch_from(raw["switch"], author_input) is None:
+            refused.add("switch")
+        if raw["continuity_basis"] and any(version is None for _, version in self._basis_versions(raw["continuity_basis"])):
+            refused.add("continuity_basis")
+        requested_focus = request.payload["focus_requested"]
+        try:
+            candidate = self._guide_proposal(raw, units)
+        except (OutlineError, ValueError, StopIteration):
+            refused.add(effect)
+            candidate = None
+        if raw["proposal"] is not None and candidate is None:
+            refused.add("proposal")
+        if candidate is not None:
+            if raw["continuity_basis"]:
+                dependencies[effect] = frozenset(("continuity_basis",))
+            draft = inspect_outline(candidate[1])
+            original = field_inventory(self._structure)
+            edited = field_inventory(draft)
+            changed = {key for key in original.keys() | edited.keys() if original.get(key) != edited.get(key)}
+            if not self._structure.structured:
+                original_sections = {section.key: section.text.strip() for section in self._structure.sections}
+                edited_sections = {section.key: section.text.strip() for section in draft.sections}
+                changed.update(key for key in original_sections.keys() | edited_sections.keys()
+                               if original_sections.get(key) != edited_sections.get(key))
+            scope = candidate[0].section or "overall"
+            changed.add(scope)
+            if (requested_focus is not None and (self._structure.structured
+                    or request.payload["action"].get("source") == "author_transition"
+                    or candidate[0].kind in ("create_section", "create_group", "create_record", "set_field", "upgrade_structure"))
+                    and any(not within_scope(key, requested_focus) for key in changed)):
+                refused.add(effect)
+            omitted = omitted_optional_scopes(previous.todos, self._structure)
+            if any(self._structure.is_deferred(key) or scope_is_omitted(key, omitted) for key in changed):
+                refused.add(effect)
+            foreign = self._foreign_proposal_sections(draft)
+            direct_scope = requested_focus not in (None, "overall") and all(
+                within_scope(section, requested_focus) for section in foreign
+            )
+            if raw["author_scope"] is not None or (foreign and not direct_scope):
+                proof = raw["author_scope"]
+                dependencies[effect] = dependencies.get(effect, frozenset()) | {"author_scope"}
+                if (proof is None or foreign != {proof["scope"]}
+                        or any(not within_scope(target, proof["scope"]) for target in changed)):
+                    refused.add(effect)
+        while True:
+            admitted, held = admit_guide(
+                raw, refused, prior_questions=working.open_questions,
+                prior_review_recommendation=previous.review_recommendation,
+                required=dependencies, certified=frozenset(certified),
+            )
+            proposal = None if effect in held else candidate
+            can_recommend = "recommendation" in premises and admitted["recommendation"] is not None
+            verify_basis = "continuity_basis" in premises and bool(admitted["continuity_basis"])
+            if admitted["work_transition"] is not None:
+                _, retained, _ = self._routing_facts(admitted, raw, author_input)
+                # Routing publishes the selected operation and qualified
+                # origin findings. Other results cannot support that operation.
+                failures = premises - retained - {"work_transition", "evaluation_request"} - refused
+                if not failures:
+                    return admitted, held, None
+                refused.update(failures)
+                continue
+            if proposal is None and not can_recommend and not verify_basis:
+                return admitted, held, None
+            projected, skipped = update_review(
+                previous, self._structure, self._text, admitted, author_input,
+                requested_focus=requested_focus, revision=self._state_revision,
+            )
+            failures = set()
+            if any(version is None for _, version in self._basis_versions(admitted["continuity_basis"], projected)):
+                failures.add("continuity_basis")
+            if proposal is not None and (
+                "continuity_basis" in failures or request.payload["continuity"]["unavailable_overflow"]
+                or self._invalid_projected_proposal(proposal, projected, admitted["focus"], author_input,
+                                                    requested_focus, skipped)
+            ):
+                failures.add(effect)
+            if can_recommend and not guide_recommendation_matches(admitted["recommendation"], previous, projected):
+                failures.add("recommendation")
+            if not failures:
+                return admitted, held, proposal
+            refused.update(failures)
+
+    def _foreign_proposal_sections(self, replacement: OutlineStructure) -> frozenset[str]:
+        preset = self._structure.preset
+        if preset is None:
+            return frozenset()
+        current = {section.key for section in self._structure.sections}
+        return frozenset(
+            section.key for section in replacement.sections
+            if section.key not in current and section.key not in PRESET_SECTIONS[preset]
+        )
+
+    def _check_routing_evidence(
+        self, reply: dict[str, object], answer: str | None, refused: set[str],
+    ) -> None:
+        routing = reply["work_transition"]
+        routing_quotes = tuple(filter(None, (routing["author_evidence"], routing["continuation_input"])))
+        updates = reply["context_updates"]
+        pending = (
+            *((f"idea:{i}", item) for i, item in enumerate(updates["ideas"])),
+            *((f"idea:{identity}", item) for identity, item in updates["existing_ideas"].items() if item is not None),
+        )
+        for key, item in pending:
+            if item["status"] in ("confirmed", "rejected") and not valid_current_author_quote(
+                item["author_evidence"], answer, independent_of=routing_quotes,
+            ):
+                refused.add(key)
+
+    def _routing_facts(
+        self, reply: dict[str, object], original: dict[str, object], answer: str | None,
+    ) -> tuple[OutlineReviewState | None, frozenset[str], bool]:
         previous = self._review or OutlineReviewState()
         origin = next((todo for todo in previous.todos if todo.id == previous.current_todo_id), None)
         dispositions = reply["todo_dispositions"]
         if origin is None or origin.work_type != "decision" or not answer:
-            return
+            return None, frozenset(), False
         disposition = dispositions.get(origin.id)
         if disposition is None or disposition["disposition"] != "resolved":
-            return
+            return None, frozenset(), False
         routing = reply["work_transition"]
         updates = reply["context_updates"]
         routing_quotes = tuple(filter(None, (routing["author_evidence"], routing["continuation_input"])))
@@ -2469,8 +2656,7 @@ class OutlineHelp:
             if update is None or update["status"] not in ("confirmed", "rejected"):
                 return False
             evidence = update["author_evidence"]
-            return (evidence is not None and _valid_current_author_quote(evidence, answer, independent_of=routing_quotes)
-                    and _explicit_author_evidence(evidence, answer))
+            return valid_current_author_quote(evidence, answer, independent_of=routing_quotes)
 
         # Scope-qualified explicit decision evidence is independent of routing.
         # An old valid draft quote alone cannot give a bare switch authority.
@@ -2484,7 +2670,7 @@ class OutlineHelp:
                 and records_origin_choice(update)
             ) else None
         if not new and not any(changed.values()):
-            return
+            return None, frozenset(), False
         supporting_scopes = tuple(scope for scope in (origin.scope, *origin.related_sections) if scope != "overall")
         assessments = [entry for entry in reply["scope_assessments"]
                        if any(within_scope(entry["section"], scope) for scope in supporting_scopes)]
@@ -2497,22 +2683,59 @@ class OutlineHelp:
                                 "open_questions": list(context.open_questions), "next_direction": None},
             "new_todos": [], "recommendation": None, "review_recommendation": previous.review_recommendation,
         }
-        review, _ = update_review(previous, self._structure, self._text, checked, answer,
+        review, skipped = update_review(previous, self._structure, self._text, checked, answer,
                                   requested_focus=previous.current_section, revision=self._state_revision)
         kind, _, identity = reply["work_transition"]["work_key"].partition(":")
         if kind == "todo":
             omitted = omitted_optional_scopes(review.todos, self._structure)
             if not any(todo.id == identity and todo_status(todo, self._structure, omitted=omitted) is OutlineTodoStatus.OPEN
                        for todo in review.todos):
-                return
-        self._review = review
-        self._last_local_verified = not origin.resolved and any(todo.id == origin.id and todo.resolved for todo in review.todos)
+                return None, frozenset(), False
+        resolved = any(todo.id == origin.id and todo.resolved for todo in review.todos)
+        supported = {f"idea:{index}" for index, row in enumerate(original["context_updates"]["ideas"])
+                     if any(row is accepted for accepted in new)}
+        supported.update(f"idea:{key}" for key, row in changed.items() if row is not None)
+        supported.update(f"assessment:{row['section']}" for row in assessments if row["section"] not in skipped)
+        if resolved:
+            supported.add(f"todo:{origin.id}")
+        return review, frozenset(supported), not origin.resolved and resolved
+
+    def _record_routing_facts(self, reply: dict[str, object], answer: str | None) -> None:
+        review, _, verified = self._routing_facts(reply, reply, answer)
+        if review is not None:
+            self._review = review
+            self._last_local_verified = verified
+
+    def _invalid_projected_proposal(
+        self, proposal: tuple[OutlineEdit, str], review: OutlineReviewState, reply_focus: str | None,
+        answer: str | None, requested_focus: str | None, skipped: tuple[str, ...],
+    ) -> bool:
+        edit, replacement = proposal
+        candidate = inspect_outline(replacement)
+        original = field_inventory(self._structure)
+        amended = field_inventory(candidate)
+        changed = {key for key in original.keys() | amended.keys() if original.get(key) != amended.get(key)}
+        dependencies = {edit.section or "overall", *changed}
+        omitted = omitted_optional_scopes(review.todos, self._structure)
+        return (
+            any(within_scope(key, issue) or within_scope(issue, key) for key in dependencies for issue in skipped)
+            or (not answer and any(
+                record.status == "rejected" and record.edit.section == edit.section
+                and record.edit.replacement == edit.replacement for record in self._proposal_history
+            ))
+            or any(scope_is_omitted(key, omitted) for key in dependencies)
+            or (reply_focus is not None and (
+                scope_is_omitted(reply_focus, omitted) or self._structure.is_deferred(reply_focus)
+                and requested_focus != reply_focus and review.current_section != reply_focus
+            ))
+        )
 
     def _record_guidance(
         self, reply: dict[str, object], focus: str | None, answer: str | None,
-        units: tuple[SourceUnit, ...], *, full: bool = False,
-        action: dict[str, object] | None = None, history_record_id: str | None = None,
-        basis_overflow: bool = False,
+        *, full: bool = False, action: dict[str, object] | None = None,
+        history_record_id: str | None = None, basis_overflow: bool = False,
+        proposal: tuple[OutlineEdit, str] | None = None, held: frozenset[str] = frozenset(),
+        admission_notice: str | None = None,
     ) -> None:
         requested_focus = focus
         self._discussion_restored = False
@@ -2532,6 +2755,9 @@ class OutlineHelp:
                     "대화에서 전체 개요를 다시 평가해 달라고 요청할 수 있습니다."
                 )
                 message = self._notice
+            if admission_notice is not None:
+                self._notice = " ".join(filter(None, (self._notice, admission_notice)))
+                message += "\n\n" + admission_notice
             self._guidance = OutlineGuidance(message, None, response_metadata=None if skipped else ResponseMetadata())
             return
         focus = review.current_section or reply["focus"]
@@ -2544,13 +2770,6 @@ class OutlineHelp:
                 suggested_destination(focus, reply["detail"] if reply["focus"] == focus else None)
                 if focus in ALL_SECTION_TITLES else None
             )
-        try:
-            proposal = self._guide_proposal(reply, units)
-        except (OutlineError, ValueError, StopIteration):
-            # The envelope is already validated. Unusable candidate wording
-            # cannot consume independent, source-verified findings.
-            proposal = None
-            skipped = (*skipped, requested_focus or reply["focus"] or "overall")
         if proposal is not None:
             edit, replacement = proposal
             candidate = inspect_outline(replacement)
@@ -2573,7 +2792,7 @@ class OutlineHelp:
         ):
             skipped = (*skipped, proposal[0].section or "overall")
             proposal = None
-        provider_text = True
+        provider_text = "message" not in held or reply["question"] is not None
         if (reply["focus"] is not None and self._structure.is_deferred(reply["focus"])
                 and requested_focus != reply["focus"] and review.current_section != reply["focus"]):
             destination_ = None
@@ -2648,6 +2867,12 @@ class OutlineHelp:
         if skipped:
             self._notice = "원문 또는 현재 작업에 적용할 수 없는 결과: " + ", ".join(dict.fromkeys(skipped))
             message += "\n\n" + self._notice
+        admission_notices = tuple(dict.fromkeys(filter(None, (
+            admission_notice, held_results_notice(held) if held else None,
+        ))))
+        if admission_notices:
+            self._notice = " ".join(admission_notices)
+            message += "\n\n" + "\n\n".join(admission_notices)
         question_kind = question["kind"] if question is not None else None
         question_text = question["text"] if question is not None else None
         if proposal is not None and question is None:

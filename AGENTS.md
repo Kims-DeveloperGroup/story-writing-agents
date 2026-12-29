@@ -30,6 +30,7 @@ worktree creation or tracked-file edits. Load `$github-task-lifecycle` and follo
 | --- | --- |
 | Project objective and structure | [README.md](README.md) |
 | Runtime subsystem lookup | Start with [PYTHON_MODULE_INDEX.md](PYTHON_MODULE_INDEX.md), then verify the affected source. |
+| Agent response interpretation and Runtime authority | [Agent–Runtime responsibilities](docs/requirements/agent-runtime-responsibilities.md) and [technical specification](docs/specifications/agent-runtime-responsibilities.md). |
 | GitHub planning, reviews, records, delivery, and cleanup | [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) through `$github-task-lifecycle`. |
 | Planning field ownership | Requirement is a native Issue field; Size, Iteration, and Status are Project fields. See [planning metadata](GITHUB_WORKFLOW.md#planning-metadata). |
 | Test scope, inventory, and time budget | [TEST_POLICY.md](TEST_POLICY.md). |

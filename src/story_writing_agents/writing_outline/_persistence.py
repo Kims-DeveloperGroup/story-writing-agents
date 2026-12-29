@@ -557,7 +557,8 @@ def _continuation(value: object) -> OutlineContinuation:
 
 
 def _transition(value: object) -> OutlineTransition:
-    row = _object(value, "work_key", "answer_id", "continuation_range", "evaluation_kind", "resolved_last_required")
+    row = _object(value, "work_key", "answer_id", "continuation_range", "evaluation_kind", "resolved_last_required",
+                  *(("admission_notice",) if type(value) is dict and "admission_notice" in value else ()))
     span = None
     if row["continuation_range"] is not None:
         first, last = map(_number, _list(row["continuation_range"], limit=2))
@@ -568,6 +569,7 @@ def _transition(value: object) -> OutlineTransition:
         _work_key(row["work_key"]), _text(row["answer_id"], limit=128), span,
         _choice(row["evaluation_kind"], ("none", "reevaluate", "confirm_completion")),
         _bool(row["resolved_last_required"]),
+        None if row.get("admission_notice") is None else _text(row["admission_notice"], limit=1024),
     )
 
 
@@ -653,6 +655,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for feedback in (value["feedback"], *value["pending_feedback"]):
         if feedback is not None and not feedback["item_review"]:
             del feedback["item_review"]
+    for transition in value["pending_transitions"]:
+        if transition["admission_notice"] is None:
+            del transition["admission_notice"]
     for key in ("continuations", "pending_transitions"):
         if not value[key]:
             del value[key]

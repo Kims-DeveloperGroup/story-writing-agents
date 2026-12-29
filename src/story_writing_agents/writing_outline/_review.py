@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from ..writing_response_metadata import ResponseMetadata
 from ._references import text_digest
+from ._guide_admission import AUTHOR_DECISION_STATUSES, valid_current_author_quote
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS, SECTIONS, guide_rule, section_need
 from ._document import (
     SECTION_TITLES, OutlinePreset, OutlineStructure, required_sections, scope_label,
@@ -354,7 +355,7 @@ def optional_scope_blank(scope: str, structure: OutlineStructure) -> bool:
         and target.kind in ("field", "group", "record", "fixed_group") and not target.has_content
         and not any(
             item.kind == "field" and within_scope(item.key, scope) and item.text.strip()
-            and not placeholder_field_value(item.text)
+            and (item.has_content or not placeholder_field_value(item.text))
             for item in structure.targets
         )
         and not any(within_scope(value.scope, scope) for value in structure.unclassified)
@@ -818,40 +819,19 @@ def _normalize(value: str) -> str:
     return " ".join(re.split(r"[\s_-]+", unicodedata.normalize("NFKC", value).casefold())).strip(" .")
 
 
-def _evidence_quotes(evidence: OutlineTodoEvidence) -> frozenset[str]:
-    if isinstance(evidence, str):
-        return frozenset((_normalize(evidence),))
-    return frozenset(_normalize(item.quote) for item in evidence or ())
-
-
-def _same_evidence(first: OutlineTodoEvidence, second: OutlineTodoEvidence) -> bool:
-    if first is None or second is None:
-        return False
-    if isinstance(first, str) or isinstance(second, str):
-        return _evidence_quotes(first) == _evidence_quotes(second)
-    return (
-        {(item.section, _normalize(item.quote)) for item in first}
-        == {(item.section, _normalize(item.quote)) for item in second}
-    )
-
-
-def _same_issue(first: OutlineTodo, second: OutlineTodo, structure: OutlineStructure) -> bool:
+def _same_issue(first: OutlineTodo, second: OutlineTodo) -> bool:
     if first.scope_excess or second.scope_excess:
         return first.scope_excess and second.scope_excess and first.id == second.id
     if first.optional_omission or second.optional_omission:
         return first.optional_omission and second.optional_omission and first.scope == second.scope
-    if first.scope == second.scope and _normalize(first.issue_key) == _normalize(second.issue_key):
+    if first.scope != second.scope:
+        return False
+    if _normalize(first.issue_key) == _normalize(second.issue_key):
         return True
-    related = set(first.related_sections) == set(second.related_sections)
-    if (first.scope == second.scope or related) and _normalize(first.task) == _normalize(second.task):
-        return True
-    # Several missing subjects can share the same evidence and reason in a repeat group.
-    target = structure.target(first.scope)
     return (
-        first.scope == second.scope and related
-        and (target is None or target.kind != "group")
-        and _same_evidence(first.evidence, second.evidence)
-        and _normalize(first.reason) == _normalize(second.reason)
+        set(first.related_sections) == set(second.related_sections)
+        and first.work_type == second.work_type
+        and " ".join(first.task.casefold().split()) == " ".join(second.task.casefold().split())
     )
 
 
@@ -1181,7 +1161,7 @@ def _reconcile(
                 continue
             changed = semantic[todo.id]
             if judgment["disposition"] == "corrected" and any(
-                other.id != todo.id and _same_issue(changed, other, structure)
+                other.id != todo.id and _same_issue(changed, other)
                 for other in (*previous, *semantic.values())
             ):
                 raise ValueError("Plot corrected an outline TODO into a duplicate identity.")
@@ -1204,34 +1184,10 @@ def _reconcile(
         result.append(replace(base, resolved=observed is None, reopen_suggestion=suggestion))
     result.extend(by_structure.values())
     for todo in new:
-        if any(_same_issue(todo, prior, structure) for prior in (*previous, *result)):
+        if any(_same_issue(todo, prior) for prior in (*previous, *result)):
             raise ValueError("Plot duplicated an existing TODO instead of reconciling its identity.")
         result.append(todo)
     return tuple(result)
-
-
-_UNCERTAIN = re.compile(
-    r"\b(?:maybe|perhaps|possibly|might|could|consider(?:ing)?|wonder(?:ing)?|hypothetic(?:al|ally)|"
-    r"if|not sure|undecided|unsure)\b|아마|일지도|할지도|고민|검토 중|미정|모르겠|어떨까|할까요|일까요",
-    re.IGNORECASE,
-)
-
-def _explicit_author_evidence(evidence: str, author_text: str) -> bool:
-    """Reject uncertainty in the containing statement, including sliced quotes."""
-    start = author_text.find(evidence)
-    while start >= 0:
-        end = start + len(evidence)
-        before = max(author_text.rfind(mark, 0, start) for mark in (".", "!", "?", "\n", "。", "！", "？")) + 1
-        marks = (".", "!", "?", "\n", "。", "！", "？")
-        after = end - 1 if evidence.endswith(marks) else min(
-            (index for mark in marks if (index := author_text.find(mark, end)) >= 0),
-            default=len(author_text) - 1,
-        )
-        statement = author_text[before:after + 1]
-        if not _UNCERTAIN.search(statement) and not any(mark in statement for mark in ("?", "？")):
-            return True
-        start = author_text.find(evidence, start + 1)
-    return False
 
 
 def _update_context(
@@ -1257,18 +1213,12 @@ def _update_context(
         previous_idea = ideas.get(prior_id)
         if not item["text"].strip() or not item["reason"].strip():
             raise ValueError("Plot returned empty working-context text.")
-        if any(identity != prior_id and _normalize(item["text"]) == _normalize(idea.text)
-               for identity, idea in ideas.items()):
-            raise ValueError("Plot duplicated a working-context idea instead of updating its identity.")
         status, evidence = item["status"], item["author_evidence"]
-        if evidence is not None and (not evidence.strip() or evidence not in (author_text or "")):
+        needs_evidence = status in AUTHOR_DECISION_STATUSES or (
+            previous_idea is not None and previous_idea.status in AUTHOR_DECISION_STATUSES
+        )
+        if (needs_evidence or evidence is not None) and not valid_current_author_quote(evidence, author_text):
             raise ValueError("Plot cited an author decision outside the current author input.")
-        if previous_idea is not None and previous_idea.status in ("confirmed", "rejected", "focused", "deferred") and evidence is None:
-            raise ValueError("Plot changed an author decision without author evidence.")
-        if status in ("confirmed", "rejected", "focused", "deferred") and (
-            evidence is None or not _explicit_author_evidence(evidence, author_text or "")
-        ):
-            raise ValueError("Plot must identify an explicit, certain author decision before confirming or rejecting an idea.")
         identity = prior_id or uuid4().hex
         if previous_idea is not None and evidence is None:
             evidence = previous_idea.author_evidence
@@ -1462,6 +1412,24 @@ def _resolve_recommendation(
     return (candidates[0], recommendation["reason"]) if len(candidates) == 1 else (None, None)
 
 
+
+def guide_recommendation_matches(
+    recommendation: dict[str, str], previous: OutlineReviewState, projected: OutlineReviewState,
+) -> bool:
+    """Verify normal selection retained the provider's recommendation."""
+    if projected.recommended_todo_id is None or projected.recommendation_reason != recommendation["reason"]:
+        return False
+    kind, _, identity = recommendation["target_key"].partition(":")
+    if kind == "todo":
+        return identity == projected.recommended_todo_id
+    if kind == "issue":
+        prior_ids = {todo.id for todo in previous.todos}
+        matching = tuple(todo.id for todo in projected.todos
+                         if todo.id not in prior_ids and _normalize(todo.issue_key) == _normalize(identity))
+        return matching == (projected.recommended_todo_id,)
+    return False
+
+
 def retire_record_work(
     review: OutlineReviewState, structure: OutlineStructure, retired: frozenset[str],
     renamed: tuple[str, str] | None,
@@ -1585,9 +1553,11 @@ def _impact_question(scope: str) -> str:
 def quality_scope_written(structure: OutlineStructure, key: str) -> bool:
     source = structure.scope_text(key)
     target = structure.target(key)
-    return bool(source and not (
-        target is not None and target.kind == "field" and placeholder_field_value(source)
-    ) and substantive_text(source))
+    if not source:
+        return False
+    if target is not None and target.kind == "field":
+        return target.has_content or not placeholder_field_value(source) and substantive_text(source, literal=True)
+    return substantive_text(source)
 
 
 def conditional_review_scopes(structure: OutlineStructure, scopes: Iterable[str]) -> tuple[str, ...]:
@@ -1609,32 +1579,84 @@ def _validate_conditional_gaps(
     gaps = observation["conditional_gaps"]
     if not gaps:
         return
-    if observation["status"] != "required":
+    if observation["status"] != "required" or len(set(gaps)) != len(gaps):
         raise ValueError("필드별 역할 판정과 조건부 필수 결손이 일치하지 않습니다.")
     assessed = {row["section"]: row for row in rows}
     conditional = set(conditional_review_scopes(structure, assessed))
-    work_scopes = {todo.scope for todo in required if not todo.scope_excess}
-    for scope in dict.fromkeys(gaps):
+    work_scopes = {key for todo in required if not todo.scope_excess
+                   for key in (todo.scope, *todo.related_sections) if key != "overall"}
+    for scope in gaps:
         if scope not in conditional or assessed[scope]["satisfied"] or not assessed[scope]["related_evidence"]:
             raise ValueError(f"필드별 역할 판단에서 {scope_label(scope)}의 조건 적용 근거를 확인하지 못했습니다.")
         if not any(within_scope(work_scope, scope) for work_scope in work_scopes):
             raise ValueError(f"필드별 역할 판단에서 {scope_label(scope)}의 조건부 필수 작업을 확인하지 못했습니다.")
 
 
+def _axis_work(
+    observation: dict[str, object], open_work: dict[str, OutlineTodo], new_targets: dict[str, list[str]],
+    anchor_scopes: tuple[str, ...], label: str,
+) -> tuple[OutlineTodo, ...]:
+    linked = {}
+    for reference in observation["work_refs"]:
+        kind, _, key = reference.partition(":")
+        if kind == "issue":
+            matches = new_targets.get(_normalize(key), ())
+            key = matches[0] if len(matches) == 1 else ""
+        todo = open_work.get(key) if kind in ("todo", "issue") else None
+        related = tuple(k for k in (todo.scope, *todo.related_sections) if k != "overall") if todo else ()
+        if todo is None or todo.id in linked or not any(
+            within_scope(anchor, scope) or within_scope(scope, anchor)
+            for scope in related for anchor in anchor_scopes
+        ):
+            raise ValueError(f"{label} 판단과 연결된 현재 작업을 확인하지 못했습니다.")
+        linked[todo.id] = todo
+    return tuple(linked.values())
+
+
+def quality_missing_scopes(structure: OutlineStructure) -> frozenset[str]:
+    return frozenset(
+        _mechanical_unmet(structure, "overall") if structure.structured else (
+            scope for scope in required_sections(structure) if structure.structural_status(scope) in ("empty", "missing")
+        )
+    )
+
+
+def _axis_absences(
+    observation: dict[str, object], actual_missing: frozenset[str],
+    assessments: dict[str, dict], linked: tuple[OutlineTodo, ...], axis: str, label: str,
+) -> tuple[str, ...]:
+    missing = tuple(observation["missing_scopes"])
+    absent_anchors = {anchor["section"] for anchor in observation["anchors"] if anchor["quote"] is None}
+    if len(set(missing)) != len(missing) or any(key not in actual_missing or key not in absent_anchors for key in missing):
+        raise ValueError(f"{label} 판단과 연결된 실제 필수 결손을 확인하지 못했습니다.")
+    if axis == "core_connections":
+        for key in missing:
+            other_anchors = tuple(anchor for anchor in observation["anchors"] if anchor["section"] != key)
+            evidence = assessments.get(key, {}).get("related_evidence", ())
+            linked_scopes = tuple(
+                frozenset((todo.scope, *todo.related_sections)) - {"overall"} for todo in linked
+            )
+            if not any(
+                (anchor["quote"] is not None and anchor in evidence)
+                or any({key, anchor["section"]} <= scopes for scopes in linked_scopes)
+                for anchor in other_anchors
+            ):
+                raise ValueError(f"{label} 판단에서 빠진 연결의 양쪽 근거를 확인하지 못했습니다.")
+    return missing
+
+
 def _quality_observation(
     observations: dict[str, object], structure: OutlineStructure, todos: tuple[OutlineTodo, ...],
-    scope_assessments: list[dict[str, object]],
+    scope_assessments: list[dict[str, object]], new_targets: dict[str, list[str]],
 ) -> str:
     paragraphs = []
     omitted = omitted_optional_scopes(todos, structure)
-    open_work = tuple(todo for todo in todos if todo_status(todo, structure, omitted=omitted) in (
+    open_work = {todo.id: todo for todo in todos if todo_status(todo, structure, omitted=omitted) in (
         OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED,
-    ))
-    required = tuple(todo for todo in open_work if todo.importance == "required")
-    actual_required = _actual_required(todos, structure)
-    _validate_conditional_gaps(observations["field_roles"], scope_assessments, structure, (*required, *actual_required))
-    required_gap = bool(required or actual_required or _mechanical_unmet(structure, "overall"))
-    for key, label, prefix in QUALITY_AXES:
+    )}
+    actual_missing = quality_missing_scopes(structure)
+    assessed = {row["section"]: row for row in scope_assessments}
+    for key, label, _ in QUALITY_AXES:
         observation = observations[key]
         status = observation["status"]
         anchors = []
@@ -1647,16 +1669,87 @@ def _quality_observation(
                 raise ValueError(f"{label} 판단에 확인할 수 없는 근거가 포함되어 있습니다.")
             excerpt = "인용할 내용 없음" if quote is None else f"“{quote}”"
             anchors.append(f"{scope_label(scope)} · {excerpt}")
-        if (status == "required" and not required_gap or status != "required" and any(
-            todo.issue_key.startswith(prefix) for todo in required
-        )):
-            raise ValueError(f"{label} 판정과 필수 작업이 일치하지 않습니다.")
-        if status == "clear" and any(
-            todo.issue_key.startswith(prefix) and todo.importance == "improvement" for todo in open_work
-        ):
-            raise ValueError(f"{label} 판정과 같은 관점의 개선 작업이 일치하지 않습니다.")
-        paragraphs.append(f"{label} · {_QUALITY_STATUS_LABELS[status]}\n{observation['conclusion']}\n근거 · " + " / ".join(dict.fromkeys(anchors)))
+        anchor_scopes = tuple(anchor["section"] for anchor in observation["anchors"])
+        conditional_gaps = tuple(observation.get("conditional_gaps", ()))
+        linked = _axis_work(observation, open_work, new_targets, (*anchor_scopes, *conditional_gaps), label)
+        linked_required = tuple(todo for todo in linked if todo.importance == "required")
+        if key == "field_roles":
+            _validate_conditional_gaps(observation, scope_assessments, structure, linked_required)
+        missing = _axis_absences(observation, actual_missing, assessed, linked, key, label)
+        expected = "required" if linked_required or missing else "improvement" if linked else "clear"
+        if status != expected:
+            raise ValueError(f"{label} 판정과 연결한 필수·개선 작업이 일치하지 않습니다.")
+        lines = [f"{label} · {_QUALITY_STATUS_LABELS[status]}", observation["conclusion"],
+                 "근거 · " + " / ".join(dict.fromkeys(anchors))]
+        if linked:
+            lines.append("연결된 작업 · " + " / ".join(
+                f"{scope_label(todo.scope)} · {todo.task}" if todo.scope != "overall" else todo.task for todo in linked
+            ))
+        if missing:
+            lines.append("필수 결손 · " + " / ".join(map(scope_label, missing)))
+        paragraphs.append("\n".join(lines))
     return "\n\n".join(paragraphs)
+
+
+def _related_to_skipped(keys: Iterable[str], skipped: Iterable[str]) -> bool:
+    return any(within_scope(key, invalid) or within_scope(invalid, key) for key in keys for invalid in skipped)
+
+
+def _local_todo_evidence(
+    todo: OutlineTodo, judgment: dict[str, object], structure: OutlineStructure,
+    draft: str, previous: OutlineReviewState, skipped: tuple[str, ...],
+) -> None:
+    quotes = judgment.get("evidence")
+    quote_sections = tuple(entry["section"] for entry in quotes) if isinstance(quotes, list) else ()
+    relevant = tuple(dict.fromkeys((*todo.related_sections, *judgment.get("related_sections", ()), *quote_sections)))
+    if _related_to_skipped(relevant, skipped):
+        raise ValueError("Related task judgment depends on an invalid finding.")
+    if isinstance(quotes, str) and not any(quotes in (structure.scope_text(key) or "") for key in relevant):
+        raise ValueError("Legacy quote not within admitted related target.")
+    if judgment["disposition"] == "resolved" and todo.work_type == "writing" and not todo.resolved:
+        if (todo.basis_sources and all(scope_version(structure, key) == digest for key, digest in todo.basis_sources)
+                or (not todo.basis_sources and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft))):
+            raise ValueError("Required writing issue was not changed in its actual target.")
+        if any(structure.structural_status(key) != "present" and _mechanical_unmet(structure, key) for key in relevant):
+            raise ValueError("Required writing issue still has unwritten mandatory content.")
+    _reconcile_semantic(todo, judgment, structure, draft)
+
+
+def invalid_guide_findings(
+    previous: OutlineReviewState, structure: OutlineStructure, draft: str, reply: dict[str, object],
+) -> frozenset[str]:
+    """Check exact evidence of findings that are premises for other Guide results."""
+    premises = {key for item in reply["dependencies"] for key in item["requires"]}
+    if not any(key.startswith(("assessment:", "impact:", "todo:", "new_todo:")) for key in premises):
+        return frozenset()
+    _, skipped = validate_scope_assessments(reply["scope_assessments"], structure, draft, partial=True, revision=0)
+    invalid = {f"assessment:{scope}" for scope in skipped}
+    known = {todo.id: todo for todo in previous.todos}
+    for identity, judgment in reply["todo_dispositions"].items():
+        key = f"todo:{identity}"
+        if judgment is None or key not in premises:
+            continue
+        try:
+            _local_todo_evidence(known[identity], judgment, structure, draft, previous, skipped)
+        except ValueError:
+            invalid.add(key)
+    for index, row in enumerate(reply["new_todos"]):
+        key = f"new_todo:{index}"
+        if key in premises:
+            tasks, _, _ = _new_tasks([row], structure, draft, partial=True)
+            if not tasks or _related_to_skipped((tasks[0].scope, *tasks[0].related_sections), skipped):
+                invalid.add(key)
+    for row in reply["affected_scopes"]:
+        key = f"impact:{row['section']}"
+        if key in premises:
+            evidence = row["related_evidence"]
+            try:
+                if _related_to_skipped((row["section"], *(entry["section"] for entry in evidence)), skipped):
+                    raise ValueError("Related impact depends on an invalid finding.")
+                _todo_evidence(evidence, structure, draft, None)
+            except ValueError:
+                invalid.add(key)
+    return frozenset(invalid)
 
 
 def update_review(
@@ -1686,7 +1779,9 @@ def update_review(
                     raise ValueError("An unresolved required issue cannot be resolved without a draft change.")
         todos = _reconcile(previous.todos, reply["todo_dispositions"], new, structure, assessments, draft)
         _validate_prerequisites(todos)
-        quality = _quality_observation(evaluation["quality_review"], structure, todos, reply["scope_assessments"])
+        quality = _quality_observation(
+            evaluation["quality_review"], structure, todos, reply["scope_assessments"], new_targets,
+        )
         recommended, rationale = _resolve_recommendation(reply["recommendation"], previous, todos, new_targets,
                                                           structure)
         checked_questions = {_impact_question(item.assessment.section) for item in scoped} | {_UNSCOPED_DECISION_IMPACT}
@@ -1721,11 +1816,9 @@ def update_review(
     new, skipped_tasks, new_targets = _new_tasks(reply["new_todos"], structure, draft, partial=True)
     insufficient = [*skipped, *skipped_tasks]
     assessed = {item.assessment.section: item for item in scoped}
-    def depends_on_skipped(keys: Iterable[str]) -> bool:
-        return any(within_scope(key, invalid) or within_scope(invalid, key) for key in keys for invalid in skipped)
     admitted_new = []
     for todo in new:
-        if depends_on_skipped((todo.scope, *todo.related_sections)):
+        if _related_to_skipped((todo.scope, *todo.related_sections), skipped):
             insufficient.append(todo.scope)
         else:
             admitted_new.append(todo)
@@ -1745,20 +1838,8 @@ def update_review(
             # Retaining an unresolved task does not replace its established
             # evidence, reason or author decision with an empty restatement.
             continue
-        quote_sections = tuple(entry["section"] for entry in quotes) if isinstance(quotes, list) else ()
-        relevant = tuple(dict.fromkeys((*todo.related_sections, *judgment.get("related_sections", ()), *quote_sections)))
         try:
-            if depends_on_skipped(relevant):
-                raise ValueError("Related task judgment depends on an invalid finding.")
-            if isinstance(quotes, str) and not any(quotes in (structure.scope_text(key) or "") for key in relevant):
-                raise ValueError("Legacy quote not within admitted related target.")
-            if judgment["disposition"] == "resolved" and todo.work_type == "writing" and not todo.resolved:
-                if (todo.basis_sources and all(scope_version(structure, key) == digest for key, digest in todo.basis_sources)
-                        or (not todo.basis_sources and previous.evaluation is not None and previous.evaluation.outline_sha256 == text_digest(draft))):
-                    raise ValueError("Required writing issue was not changed in its actual target.")
-                if any(structure.structural_status(key) != "present" and _mechanical_unmet(structure, key) for key in relevant):
-                    raise ValueError("Required writing issue still has unwritten mandatory content.")
-            _reconcile_semantic(todo, judgment, structure, draft)
+            _local_todo_evidence(todo, judgment, structure, draft, previous, skipped)
         except ValueError:
             insufficient.append(todo.scope)
             continue
@@ -1775,7 +1856,7 @@ def update_review(
         if not evidence:
             raise ValueError("Affected scope requires evidence.")
         try:
-            if depends_on_skipped((scope, *(entry["section"] for entry in evidence))):
+            if _related_to_skipped((scope, *(entry["section"] for entry in evidence)), skipped):
                 raise ValueError("Related impact depends on an invalid finding.")
             _todo_evidence(evidence, structure, draft, None)
         except ValueError:

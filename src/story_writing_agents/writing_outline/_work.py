@@ -76,3 +76,4 @@ class OutlineTransition:
     continuation_range: tuple[int, int] | None
     evaluation_kind: str = "none"
     resolved_last_required: bool = False
+    admission_notice: str | None = None
