@@ -1196,13 +1196,29 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 earlier_review = first.load_document(outline_path)
                 conversation_review = commands.ReviewDocument(PLOT_ARCHITECT, ArtifactReference(outline_path), earlier_review.sha256)
                 review_id = "7" * 32
-                self.assertIs((await first.submit_advisory_turn(key, conversation_review, request_id=review_id)).result.status,
-                              status.COMPLETED)
-                self.assertIs((await first.submit_advisory_turn(key, conversation_review, request_id="8" * 32,
-                                                               prior_review_id=review_id)).result.status, status.COMPLETED)
-                review_turn, = first.list_history(conversation_id=key, activity="review", limit=1).entries
-                self.assertEqual(first.read_history(review_turn.record_id).request["prior_review_id"], review_id)
-                self.assertEqual(observed[-1][2]["reassess_prior_review"]["request_id"], review_id)
+                previous = await first.submit_advisory_turn(key, conversation_review, request_id=review_id)
+                self.assertIs(previous.result.status, status.COMPLETED)
+                changed = completed_outline.text + "\nA new saved outline detail for the comparison.\n"
+                save = await first.submit(commands.SaveDocument(outline_path, earlier_review.sha256, changed))
+                self.assertIs(save.result.status, status.COMPLETED)
+                current = first.load_document(outline_path)
+                self.assertNotEqual(current.sha256, earlier_review.sha256)
+                revised_review = replace(conversation_review, expected_sha256=current.sha256)
+                compared = await first.submit_advisory_turn(key, revised_review, request_id="8" * 32, prior_review_id=review_id)
+                self.assertIs(compared.result.status, status.COMPLETED)
+                latest, older = first.list_history(conversation_id=key, activity="review", limit=2).entries
+                recorded = first.read_history(latest.record_id)
+                self.assertEqual(recorded.request["prior_review_id"], review_id)
+                self.assertEqual(recorded.request["expected_sha256"], current.sha256)
+                comparison = observed[-1][2]["reassess_prior_review"]
+                self.assertEqual(comparison["request_id"], review_id)
+                self.assertEqual(comparison["saved_sha256"], earlier_review.sha256)
+                self.assertEqual(comparison["prior_advice"], previous.advice.response_text)
+                self.assertEqual(observed[-1][2]["review_target_saved_sha256"], current.sha256)
+                self.assertEqual(first.read_history(older.record_id).request["expected_sha256"], earlier_review.sha256)
+                for outcome, version in ((previous, earlier_review.sha256), (compared, current.sha256)):
+                    citation, = (proof for proof in outcome.advice.cited_sources if proof.path == outline_path)
+                    self.assertEqual(citation.source_sha256, version)
 
                 from story_writing_agents.writing_advisory_history import AdvisoryHistoryError
 

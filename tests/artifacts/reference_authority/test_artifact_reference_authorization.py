@@ -1184,22 +1184,25 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         specialist = {text: "\U0001f318" * 2000, citations: ["r01"] * 16}
         extra = "$: contains 1 unexpected properties"
         missing = "required property is missing"
+        specialist_references = (ArtifactReference(_CORE_PATH),)
+        invalid_specialist = (
+            ({**specialist, text: "\U0001f318" * 2001}, "$.response_text: expected at most 2000 characters, got 2001"),
+            ({**specialist, "extra": True}, extra),
+            ({**specialist, citations: ["r17"]}, "$.cited_read_ids[0]: expected one of"),
+            ({**specialist, citations: ["r01"] * 17}, "$.cited_read_ids: expected at most 16 items, got 17"),
+            ({citations: specialist[citations]}, f"$.{text}: {missing}"),
+            ({text: specialist[text]}, f"$.{citations}: {missing}"),
+            ({**specialist, citations: "r01"}, "$.cited_read_ids: expected array, got string"),
+            ({**specialist, citations: [1]}, "$.cited_read_ids[0]: expected string, got integer"),
+        )
         for purpose, approved, valid, invalid in (
             (AdvicePurpose.WORKFLOW_ADVICE, (), lead, (
                 ({text: "\U0001f318" * 501}, "$.response_text: expected at most 500 characters, got 501"),
                 ({**lead, citations: ["r01"]}, extra),
                 ({}, f"$.{text}: {missing}"),
             )),
-            (AdvicePurpose.SPECIALIST_REVIEW, (ArtifactReference(_CORE_PATH),), specialist, (
-                ({**specialist, text: "\U0001f318" * 2001}, "$.response_text: expected at most 2000 characters, got 2001"),
-                ({**specialist, "extra": True}, extra),
-                ({**specialist, citations: ["r17"]}, "$.cited_read_ids[0]: expected one of"),
-                ({**specialist, citations: ["r01"] * 17}, "$.cited_read_ids: expected at most 16 items, got 17"),
-                ({citations: specialist[citations]}, f"$.{text}: {missing}"),
-                ({text: specialist[text]}, f"$.{citations}: {missing}"),
-                ({**specialist, citations: "r01"}, "$.cited_read_ids: expected array, got string"),
-                ({**specialist, citations: [1]}, "$.cited_read_ids[0]: expected string, got integer"),
-            )),
+            (AdvicePurpose.SPECIALIST_ANSWER, specialist_references, specialist, invalid_specialist),
+            (AdvicePurpose.SPECIALIST_REVIEW, specialist_references, specialist, invalid_specialist),
         ):
             invalid_text = (
                 ({**valid, text: value}, "$.response_text: expected pattern")
@@ -2223,10 +2226,11 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             AdviceUnavailable,
             WritingAdviceService,
         )
-        from story_writing_agents.writing_commands import ReviewDocument
+        from story_writing_agents.writing_commands import AskSpecialist, ReviewDocument
 
         core = "core_documents/narrative_rules.md"
-        (self.root / core).write_bytes(b"Private pacing fixture\n")
+        core_body = b"Private pacing fixture\n"
+        (self.root / core).write_bytes(core_body)
         target = ArtifactReference(_MANUSCRIPT_PATH, selected_range)
         review = ReviewDocument(
             EXECUTION_SPECIALIST, target, hashlib.sha256(self.manuscript_bytes).hexdigest(),
@@ -2268,11 +2272,31 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 asyncio.run(service.advise(review))
             self.assertEqual(api.await_count, 1)
         (self.root / _MANUSCRIPT_PATH).write_bytes(self.manuscript_bytes)
-        with mock.patch(boundary, return_value=CodexNativeAdviceResult(
-            {"response_text": "Required source unavailable.", "cited_read_ids": []}, ()
-        )):
-            with self.assertRaises(AdviceSourceFailure):
-                asyncio.run(service.advise(review))
+        ask = AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.")
+        uncited_reply = {"response_text": "Required source unavailable.", "cited_read_ids": []}
+        with mock.patch(boundary, return_value=CodexNativeAdviceResult(uncited_reply, ())):
+            for arguments in (ask, review):
+                with self.assertRaisesRegex(AdviceSourceFailure, "required saved source range did not reach the provider"):
+                    asyncio.run(service.advise(arguments))
+
+        async def answer_without_citations(invocation, *, user_request, **options):
+            self.assertEqual(json.loads(user_request)["purpose"], "specialist_answer")
+            proof, = invocation.source_proofs
+            read_id, = invocation.read_ids
+            digest = hashlib.sha256(core_body).hexdigest()
+            self.assertEqual((proof.source.reference.path, proof.source.source_sha256), (core, digest))
+            receipt = NativeReadReceipt(
+                invocation.call_id, read_id, core, proof.line_range, True, digest, digest,
+                len(core_body), _CODEX_EXECUTION,
+            )
+            return CodexNativeAdviceResult(uncited_reply, (receipt,))
+
+        with mock.patch(boundary, side_effect=answer_without_citations):
+            answer = asyncio.run(service.advise(ask))
+            self.assertEqual((answer.response_text, answer.cited_sources), (uncited_reply["response_text"], ()))
+            read, = answer.read_sources
+            self.assertEqual((read.path, read.selected_utf8_bytes, read.evidence),
+                             (core, len(core_body), "model_delivery"))
         disabled = WritingAdviceService(self.repository, bindings={
             EXECUTION_SPECIALIST: AdviceProviderBinding("antigravity"),
         })
