@@ -17,7 +17,60 @@ _CHUNK_ID = re.compile(r"[0-9a-f]{6}")
 _EXEC_OUTPUT_KEYS = {"chunk_id", "wall_time_seconds", "exit_code", "original_token_count", "output"}
 _MAX_EXEC_ENVELOPE_BYTES = 1024 * 1024
 _MAX_OFFERS = 64
+_MAX_NATIVE_TOKEN_COUNT = (1 << 63) - 1
 
+
+def _usage_counter(usage: object, key: str) -> int | None:
+    value = usage.get(key) if type(usage) is dict else None
+    return value if type(value) is int and 0 <= value <= _MAX_NATIVE_TOKEN_COUNT else None
+
+
+class _CodexResponseUsage:
+    """Reduce the upstream responses that contributed to an admitted turn."""
+
+    def __init__(self) -> None:
+        self._input: int | None = 0
+        self._output: int | None = 0
+        self._accepted = True
+        self._tool = False
+        self._answer = False
+        self._final = False
+
+    def tool(self) -> None:
+        if self._tool:
+            self.invalidate()
+        self._tool = True
+
+    def answer(self) -> None:
+        if self._answer:
+            self.invalidate()
+        self._answer = True
+
+    def invalidate(self) -> None:
+        self._accepted = False
+
+    def complete(self, raw: object) -> None:
+        # rust-v0.179.0's experimental event reports upstream completion,
+        # including resampling. Pair it with accepted turn activity instead
+        # of treating every same-turn completion as a contribution.
+        if self._final or self._tool == self._answer:
+            self.invalidate()
+        self._final = self._answer
+        self._tool = self._answer = False
+        self._input = self._add(self._input, _usage_counter(raw, "inputTokens"))
+        self._output = self._add(self._output, _usage_counter(raw, "outputTokens"))
+
+    @staticmethod
+    def _add(total: int | None, value: int | None) -> int | None:
+        if total is None or value is None:
+            return None
+        combined = total + value
+        return combined if combined <= _MAX_NATIVE_TOKEN_COUNT else None
+
+    def counters(self) -> tuple[int | None, int | None]:
+        if not self._accepted or not self._final or self._tool or self._answer:
+            return None, None
+        return self._input, self._output
 
 
 class CodexTurnWitness:
@@ -45,8 +98,26 @@ class CodexTurnWitness:
         self._awaiting_followup = False
         self._pending_deliveries: list[NativeReadReceipt] = []
         self._response_ids: set[str] = set()
+        self._usage = _CodexResponseUsage()
         self.answer: str | None = None
         self.done = False
+
+    @property
+    def usage_counters(self) -> tuple[int | None, int | None]:
+        return self._usage.counters() if self.done and self.answer is not None else (None, None)
+
+    def observe_before_acknowledgement(self, event: dict[str, object]) -> None:
+        """Retain the existing pre-admission progress boundary and reject incomplete usage."""
+        self.observe_reasoning(event)
+        params = event.get("params")
+        if (type(params) is not dict or params.get("threadId") != self._thread_id
+                or params.get("turnId") != self._turn_id):
+            return
+        method, item = event.get("method"), params.get("item")
+        if method in ("rawResponse/completed", "rawResponseItem/completed") or (
+            method == "item/completed" and type(item) is dict and item.get("type") == "agentMessage"
+        ):
+            self._usage.invalidate()
 
     def consume(self, event: dict[str, object]) -> None:
         if "id" in event:
@@ -89,6 +160,7 @@ class CodexTurnWitness:
             if type(response_id) is not str or _ID.fullmatch(response_id) is None or response_id in self._response_ids:
                 raise RuntimeError("Codex advisory response identity is invalid")
             self._response_ids.add(response_id)
+            self._usage.complete(params.get("usage"))
             self._observe_confirmed_deliveries(response_id)
             self._awaiting_followup = False
             return
@@ -183,6 +255,7 @@ class CodexTurnWitness:
                 if item.get("phase") in (None, "final_answer"):
                     self._mark_activity("Response received")
                     self.answer = item["text"]
+                    self._usage.answer()
                     observe_exchange(self._observer, "raw_response", content)
                 else:
                     observe_exchange(self._observer, "agent_message", {
@@ -240,6 +313,7 @@ class CodexTurnWitness:
             self._calls.add(call)
             self._active_call = call
             self.answer = None
+            self._usage.tool()
             return
         if call != self._active_call:
             raise RuntimeError("Codex native tool output has no matching call")

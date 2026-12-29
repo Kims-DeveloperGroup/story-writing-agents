@@ -1006,6 +1006,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         observer=None, raw_answer: str | None = None, tool_input: object = None, reused_thread: bool = False,
         progress=None,
         before_ack=(), after_ack=(), extra_completions=(), model_frames=None, completion_overrides=None,
+        usage_pair=None,
     ) -> None:
         turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
         correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
@@ -1028,20 +1029,30 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                        [] if model_output is None else [{"type": "input_text", "text": model_output}]),
         }
         answer = {"message": "Check the saved outline."}
+        tool_usage, final_usage = (), ()
+        response_done = {"method": "rawResponse/completed", "params": {**correlation, "responseId": response_id}}
+        if usage_pair is not None:
+            tool_usage = ({"method": "rawResponse/completed", "params": {
+                **correlation, "responseId": "tool-step-response", "usage": usage_pair[0],
+            }},)
+            response_done["params"]["usage"] = usage_pair[1]
+            final_usage = (response_done,)
         events = (
             *before_ack,
             {"id": sequence, "result": {"turn": {"id": turn_id}}},
             *after_ack,
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_call}},
+            *tool_usage,
             {"method": "item/completed", "params": {**correlation, "item": completion}},
             *({"method": "item/completed", "params": {**correlation, "item": item}}
               for item in extra_completions),
             {"method": "rawResponseItem/completed", "params": {**correlation, "item": model_witness}},
-            {"method": "rawResponse/completed", "params": {**correlation, "responseId": response_id}},
+            *((response_done,) if usage_pair is None else ()),
             {
                 "method": "item/completed",
                 "params": {**correlation, "item": {"type": "agentMessage", "text": json.dumps(answer) if raw_answer is None else raw_answer}},
             },
+            *final_usage,
             {
                 "method": "turn/completed",
                 "params": {**correlation, "turn": {"id": turn_id, "status": "completed"}},
@@ -1127,7 +1138,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     item_type = event["params"].get("item", {}).get("type")
                     if method == "item/completed" and item_type == "commandExecution":
                         self.assertEqual(progress.snapshot()["activity"], "Source read")
-                    elif method == "rawResponse/completed":
+                    elif method == "rawResponse/completed" and event["params"]["responseId"] == response_id:
                         self.assertEqual(progress.snapshot()["activity"], "Source delivered")
                     elif method == "item/completed" and item_type == "agentMessage":
                         self.assertEqual(progress.snapshot()["activity"], "Response received")
@@ -1532,6 +1543,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             current, executor, read, model_output=read.stdout if sequence == 1 else wrapped,
                             process=process, connection=connection, sequence=turn_sequence, effort="high", observer=observe,
                             reused_thread=sequence == 2, progress=progress,
+                            usage_pair=({"inputTokens": 45, "outputTokens": 4} if sequence == 1 else {"inputTokens": 50},
+                                        {"inputTokens": 100, "outputTokens": 7}),
                             before_ack=(reroute, {
                                 "method": "item/started", "params": {**correlation, "item": {
                                     "type": "reasoning", "id": "preack-reasoning", "summary": [], "content": [],
@@ -1597,6 +1610,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                      (read.request.read_id, source["line_range"], hashlib.sha256(expected_bytes).hexdigest()))
                     raw = next(data for kind, data in history if kind == "raw_response")
                     self.assertEqual(raw["text"], json.dumps({"message": "Check the saved outline."}))
+                    usage, = (facts for kind, facts in history if kind == "response_usage")
+                    self.assertEqual((usage["input_tokens"], usage["output_tokens"]),
+                                     (145, 11) if sequence == 1 else (150, None))
                     self.assertNotIn("fixture-token", json.dumps(history, ensure_ascii=False))
                     self.assertNotIn("http://fixture", json.dumps(history, ensure_ascii=False))
                     history.clear()
@@ -1971,7 +1987,59 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         sent = json.loads(process.stdin.write.call_args.args[0])
                         self.assertEqual(sent["params"]["outputSchema"], schema)
 
+        async def exact_response_usage():
+            from story_writing_agents.advisory_native_read._codex_witness import _CodexResponseUsage
+            incomplete = _CodexResponseUsage()
+            incomplete.tool()
+            incomplete.tool()
+            incomplete.complete({"inputTokens": 50, "outputTokens": 4})
+            incomplete.answer()
+            incomplete.complete({"inputTokens": 100, "outputTokens": 7})
+            self.assertEqual(incomplete.counters(), (None, None))
+            final_frames = [json.loads(frame) for frame in self._codex_final_answer_frames('{"message":"Done"}')]
+            exact = {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN, "responseId": "final-response",
+                     "usage": {"inputTokens": 120, "outputTokens": 20, "cachedInputTokens": 100}}
+            totals = {"method": "thread/tokenUsage/updated", "params": {
+                "threadId": _CODEX_THREAD, "turnId": _CODEX_TURN,
+                "tokenUsage": {"total": {"inputTokens": 9500, "outputTokens": 1800}},
+            }}
+            for completion, repeated_answer, expected in (
+                (exact, False, [(120, 20)]),
+                (exact, True, []),
+                ({**exact, "usage": {"inputTokens": True, "outputTokens": 0}}, False, [(None, 0)]),
+                ({**exact, "turnId": "foreign-turn"}, False, []),
+            ):
+                process = mock.Mock()
+                process.stdin.drain = mock.AsyncMock()
+                native = {"method": "rawResponse/completed", "params": completion}
+                final_answer = final_frames[-2]
+                repeats = (final_answer,) if repeated_answer else ()
+                frames = ((native, *final_frames[:-1], totals, final_frames[-1]) if completion["turnId"] != _CODEX_TURN
+                          else (*final_frames[:-1], *repeats, totals, native, final_frames[-1]))
+                process.stdout.readline = mock.AsyncMock(
+                    side_effect=[json.dumps(frame).encode() + b"\n" for frame in frames],
+                )
+                observed = []
+                with NativeReadInvocation.capture_virtual((
+                    NativeVirtualSnapshot("outline/draft", b"Private draft.\n"),
+                ), max_output_utf8_bytes=1024) as invocation:
+                    invocation._bind_stream()
+                    executor = CodexReadExecutor(invocation)
+                    executor.bind_thread(_CODEX_THREAD)
+                    response = await _AppServer(process).turn(
+                        _CODEX_THREAD, "Current response.", {"type": "object"}, invocation, executor,
+                        observer=lambda kind, data: observed.append((kind, data)),
+                    )
+                    self.assertEqual(response, {"message": "Done"})
+                    usage = [data for kind, data in observed if kind == "response_usage"
+                             and (data.get("input_tokens") is not None or data.get("output_tokens") is not None)]
+                    self.assertEqual([(data["input_tokens"], data["output_tokens"]) for data in usage], expected)
+                    for data in usage:
+                        self.assertEqual((data["provider"], data["call_id"], data["thread_id"], data["turn_id"]),
+                                         ("codex", invocation.call_id, _CODEX_THREAD, _CODEX_TURN))
+
         asyncio.run(strict_raw_responses())
+        asyncio.run(exact_response_usage())
         asyncio.run(self._exercise_codex_advice_schema())
 
         async def submission_boundaries():
@@ -2751,6 +2819,13 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         "sessionId": _AGY_CONVERSATION,
                         "update": {"sessionUpdate": "config_option_update", "configOptions": options[:2]},
                     }}
+                if fault is None:
+                    yield {"method": "session/update", "params": {
+                        "sessionId": _AGY_CONVERSATION, "update": {
+                            "sessionUpdate": "usage_update", "used": 10_000, "size": 100_000,
+                            "inputTokens": 9500, "outputTokens": 500,
+                        },
+                    }}
                 if fault == "foreign_session":
                     yield {"method": "session/update", "params": {
                         "sessionId": "foreign-session", "update": {"sessionUpdate": "usage_update"},
@@ -3045,6 +3120,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 if fault in (None, "default-profile", "default-effort", "no-effort", "late-effort"):
                     result = await run()
                     self.assertEqual(result.response, {"response_text": "Consider pacing.", "cited_read_ids": ["r01", "r01"]})
+                    usage, = (call.args[1] for call in observer.call_args_list if call.args[0] == "response_usage")
+                    self.assertEqual(usage, {"provider": "antigravity", "call_id": invocation.call_id,
+                                             "thread_id": _AGY_CONVERSATION, "turn_id": None,
+                                             "input_tokens": None, "output_tokens": None})
                     receipt, = result.receipts
                     self.assertEqual((receipt.line_range, receipt.evidence), (target.line_range, "acp_same_turn"))
                     stop.assert_not_awaited()

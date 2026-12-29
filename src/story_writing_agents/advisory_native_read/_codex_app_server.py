@@ -21,7 +21,7 @@ from ..structured_output_validation import diagnose_value
 from ..writing_request_progress import mark_request_accepted
 from ._codex_executor import CodexReadExecutor
 from ._codex_witness import CodexTurnWitness, object_id
-from ._observation import ExchangeObserver, observe_exchange
+from ._observation import ExchangeObserver, observe_exchange, observe_response_usage
 from ._invocation import READ_IDS, NativeReadInvocation, NativeReadReceipt
 from ._snapshot import NativeReadSourceProof
 from ._wire import decode_evidence_line
@@ -659,7 +659,7 @@ class _AppServer:
             witness = CodexTurnWitness(thread_id, turn_id, invocation, executor, observer=observer)
             stage = "receive"
             for event in pending:
-                witness.observe_reasoning(event)
+                witness.observe_before_acknowledgement(event)
             pending.clear()
             while not witness.done:
                 event = await self._receive(
@@ -684,6 +684,11 @@ class _AppServer:
                 "status": "failed", "stage": stage, "error": type(error).__name__,
             })
             raise
+        input_tokens, output_tokens = witness.usage_counters
+        observe_response_usage(
+            observer, provider="codex", call_id=invocation.call_id, thread_id=thread_id, turn_id=turn_id,
+            input_tokens=input_tokens, output_tokens=output_tokens,
+        )
         observe_exchange(observer, "outcome", {"status": "completed", "stage": "turn"})
         return response
 
@@ -712,6 +717,7 @@ class _AppServer:
                         method == "turn/start" and notification in (
                             "item/started", "item/completed",
                             "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded",
+                            "rawResponse/completed", "rawResponseItem/completed",
                         )
                     ):
                         on_notification(event)

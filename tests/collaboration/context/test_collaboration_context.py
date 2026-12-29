@@ -1067,6 +1067,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                                                       "model": "reported-model", "model_provider": "reported-provider", "effort": "low"})
                 if first_loss:
                     raise RuntimeError("Connection dropped after submission")
+                if question in ("A", "B") and observer is not None:
+                    usage = {"provider": "codex", "call_id": invocation.call_id,
+                             "thread_id": "fixture-thread", "turn_id": invocation.call_id,
+                             "input_tokens": 120 if question == "A" else None,
+                             "output_tokens": 20 if question == "A" else 0}
+                    observer("response_usage", {**usage, "call_id": "prior-call", "input_tokens": 9500})
+                    observer("response_usage", usage)
+                    observer("response_usage", {**usage, "provider": "antigravity", "output_tokens": 900})
                 if question == "Preference pending":
                     preference_started.set()
                     await preference_release.wait()
@@ -1102,7 +1110,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 with patch("story_writing_agents.writing_history.monotonic", side_effect=[10.0, 12.5]):
                     initial = await submit(first, "A", 1)
                 self.assertIs(initial.result.status, status.COMPLETED)
-                self.assertEqual(initial.response_metadata, ResponseMetadata("reported-model", "low", 2.5))
+                self.assertEqual(initial.response_metadata, ResponseMetadata(
+                    "reported-model", "low", 2.5, input_tokens=120, output_tokens=20))
                 self.assertIs((await submit(first, "B", 2)).result.status, status.COMPLETED)
                 self.assertIs(observed[0][0], observed[1][0])
                 self.assertNotEqual(observed[0][1], observed[1][1])
@@ -1120,6 +1129,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     reopened, restored, _ = second.read_advisory_conversation(key)
                     self.assertEqual(reopened, conversation)
                     self.assertEqual(restored[0].response_metadata, initial.response_metadata)
+                    self.assertEqual((restored[1].response_metadata.input_tokens,
+                                      restored[1].response_metadata.output_tokens), (None, 0))
                     self.assertIs((await submit(second, "C", 4)).result.status, status.COMPLETED)
                     self.assertEqual(observed[-1][3:], (None, None))
                     self.assertEqual(conversation_timeouts[-1], 60)
@@ -1930,7 +1941,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
     def _assert_response_metadata_selection(self) -> None:
         from story_writing_agents.writing_editor_advice_panel import cell_width, response_footer_lines
-        from story_writing_agents.writing_response_metadata import ResponseMetadata, ResponseObservations, elapsed_label
+        from story_writing_agents.writing_response_metadata import (
+            ResponseMetadata, ResponseObservations, decode_response_metadata, elapsed_label,
+        )
+        legacy = {"model": "stored", "effort": "low", "elapsed": 8.43}
+        self.assertEqual(decode_response_metadata(legacy), ResponseMetadata("stored", "low", 8.43))
+        self.assertEqual(decode_response_metadata({**legacy, "input_tokens": -1, "output_tokens": 0}),
+                         ResponseMetadata("stored", "low", 8.43, output_tokens=0))
 
         observed = ResponseObservations("requested", "high")
 
@@ -4072,7 +4089,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, patch
 
-        from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint, transport
+        from story_writing_agents.writing_outline import (
+            OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint, encode_saved_review, transport,
+        )
+        from story_writing_agents.writing_response_metadata import ResponseMetadata
 
         text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
                 "## 주제 및 기획 의도\n\nListen carefully.\n\n"
@@ -4261,8 +4281,16 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(experience.assessment.satisfied)
         self.assertGreater(experience.reviewed_revision, checked["experience"])
         self.assertEqual(view.evaluated_sha256, whole_digest)
-        checkpoint = decode_checkpoint(encode_checkpoint(helper._frame()))
-        self.assertEqual(checkpoint.review.item_review_results, view.review.item_review_results)
+        items = view.review.item_review_results
+        usage = ResponseMetadata(input_tokens=221, output_tokens=6)
+        review = replace(view.review, item_review_results=(*items[:-1], replace(items[-1], response_metadata=usage)))
+        frame = replace(helper._frame(), review=review)
+        checkpoint = decode_checkpoint(encode_checkpoint(frame))
+        self.assertEqual(checkpoint.review.item_review_results, items)
+        self.assertEqual(checkpoint.review.item_review_results[-1].response_metadata, usage)
+        saved_review = encode_saved_review(frame, saved_outline_sha256=frame.draft_sha256)
+        self.assertIsNotNone(saved_review)
+        self.assertNotIn(b"response_metadata", saved_review)
         helper.discard(view.revision)
 
         genre = "work/f:main_genre"
