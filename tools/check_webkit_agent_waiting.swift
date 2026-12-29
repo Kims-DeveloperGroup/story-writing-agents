@@ -472,7 +472,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             state["todos"] = author.todos
             state["current_todo_id"] = (author.currentTodo as Any?) ?? NSNull()
             state["current_section"] = author.todos.first { $0["id"] as? String == author.currentTodo }?["scope"] ?? NSNull()
-            state["recommended_todo_id"] = "fixture-active"
+            state["recommended_todo_id"] = workSelectionFixture && author.completedTodo == "fixture-active" ? "fixture-idle" : "fixture-active"
             state["required_remaining"] = author.todos.filter { $0["status"] as? String == "open" }.count
             state["work_paused"] = author.paused
             state["feedback_pending"] = false
@@ -481,6 +481,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             state["proposal_history"] = []
             state["history_refs"] = []
             if workSelectionFixture {
+                state["recommendation_reason"] = "다음 작업으로 이 항목을 추천합니다."
+                state["auto_guide_retry_todo_id"] = NSNull()
                 func edit(_ id: String, _ original: String, _ replacement: String) -> [String: Any] {
                     ["id": id, "section": authorProposalScope, "basis_revision": revision,
                      "basis_sha256": state["draft_sha256"]!, "message": "인물의 목표를 검토합니다.",
@@ -726,8 +728,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             switch args["operation"] as? String {
             case "start":
                 if scenario == "outline-sections-recovery" { recovering = true }
-                if workSelectionFixture, (args["arguments"] as? [String: Any])?["item_review"] as? Bool != true {
-                    print("missing WebKit item review opt-in"); exit(2)
+                if workSelectionFixture {
+                    let arguments = args["arguments"] as? [String: Any] ?? [:]
+                    guard arguments["item_review"] as? Bool == true, arguments["auto_continue"] as? Bool == true else {
+                        print("missing WebKit item review or automatic continuation opt-in"); exit(2)
+                    }
                 }
                 reply["result"] = state()
             case "preview": preview = true; reply["result"] = state()
@@ -1207,8 +1212,23 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             function keyReply(key, options = {}) {
                 return reply.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...options}));
             }
-            assert(!(await first()).length && !visible(action('start-recommended')) && !visible(q('[data-outline-todo-action=start]')),
-                'Opening or recommendation started a task or exposed a separate start button');
+            const suggested = todo('fixture-active'), otherTodo = todo('fixture-idle');
+            assert(visible(suggested) && visible(otherTodo) &&
+                !q('#outline-todo-list [data-recommended], #outline-todo-list [data-current], #outline-todo-list [aria-pressed=true]') &&
+                !suggested.textContent.includes('추천'), 'Recommendation marked or selected an open TODO');
+            const suggestedStyle = getComputedStyle(suggested), otherStyle = getComputedStyle(otherTodo);
+            assert(['color', 'backgroundColor', 'borderColor', 'fontWeight'].every(key => suggestedStyle[key] === otherStyle[key]),
+                'Recommendation changed the TODO row appearance');
+            await pane('guide');
+            const initialWork = await observe();
+            assert(q('#outline-focus').textContent.trim() === '현재 작업 없음' &&
+                !visible(q('#outline-selected-target')) && !q('#outline-recommended, #outline-recommendation-reason') &&
+                !visible(action('start-recommended')) && !visible(q('[data-outline-todo-action=start]')),
+                'Initial recommendation appeared in the dialogue or exposed a start action');
+            assert(!initialWork.current_todo_id && !initialWork.first_turns.length && !initialWork.plot_requests.length &&
+                !initialWork.counts['outline.start-todo'] && !initialWork.counts['outline.reevaluate'] && !visible(q('#outline-composer-pending')),
+                'Opening started a provider request before the author selected a task');
+            await pane('todo');
             click(todo('fixture-active'));
             await until(() => active('fixture-active'), 'first click selects current work');
             await command('snapshot', {suffix:'accepted'});
@@ -1325,15 +1345,21 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 'Current-work review requested an unintended mode');
             await until(() => !visible(action('review-current-items')) && !visible(action('review-changed-items')),
                 'Review cannot be resubmitted while pending');
+            const countsBeforeSettlement = (await observe()).counts;
             await command('author-settle');
             const detail = await until(() => {
                 const card = q('[data-outline-item-review-id="fixture-review-1"]');
                 return visible(card) && !active('fixture-active') &&
                     visible(review) && visible(action('review-changed-items')) && card;
             }, 'review result retained after completion, other edited item available');
-            assert(!detail.querySelector('details') && detail.textContent.includes('목표와 결말의 관계 확인') &&
-                !(await observe()).current_todo_id && (await first()).length === 3,
-                'The completed work lost its detailed review or advanced to another task automatically');
+            const completed = await observe();
+            assert(!detail.querySelector('details') && detail.textContent.includes('목표와 결말의 관계 확인'),
+                'The completed work lost its detailed review');
+            assert(!completed.current_todo_id && q('#outline-focus').textContent.trim() === '현재 작업 없음' &&
+                completed.first_turns.length === 3 &&
+                completed.counts['outline.start-todo'] === countsBeforeSettlement['outline.start-todo'] &&
+                completed.plot_requests.length === 3 && !visible(q('#outline-composer-pending')),
+                'A completed review without an automatic handoff started another task');
             const broaderPending = () => action('review-changed-items').title.split(', ').includes('주요 인물 › 인물');
             assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표 · 검토 완료'),
                 'The pending parent suppressed the child’s current completed result');
@@ -1364,7 +1390,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 'Reviewing the parent again relabelled a finding from the earlier child version');
             earlierFinding.scrollIntoView({block: 'center'});
             await command('snapshot', {suffix:'child-historical-parent-reviewed'});
-            return {checks: ['explicit first selection, failure retry, restoration without a new provider turn',
+            return {checks: ['recommendation absent on open without starting a task',
+                'explicit first selection, failure retry, restoration without a new provider turn',
                 'inline wording and previous card actions', 'shared composer, key hints, Escape, modifiers and omission',
                 'distinct review scopes, completion and expandable summary',
                 'broader pending scope preserves a current child result until that child is edited',
