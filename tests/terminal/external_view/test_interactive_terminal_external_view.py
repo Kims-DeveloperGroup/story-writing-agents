@@ -48,7 +48,7 @@ class ExternalViewContractTests(unittest.TestCase):
 
         timestamp = "문체·표현 · 12-28 22:54"
         history = AdvicePanel(AdviceBounds(106, 0, 24, 3), focus="review")
-        history.button(0, "저장본 검토", "review", "2", column=1, height=3)
+        history.button(0, "저장본 검토", "review", "2", column=1, height=3, label_row=0)
         history.line(1, timestamp, role="paper")
         canvas = EditorCanvas(131, 3, MenuTheme.DARK, color=False)
         canvas.put(1, 130, "│")
