@@ -228,6 +228,7 @@ dialog h2 { font-size: 23px; line-height: 30px; }
 .agent-settings select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agent-settings select:disabled { color: var(--muted); opacity: .65; }
 #agent-settings-status { margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 18px; }
+#agent-settings-status[data-selection-unavailable] { color: var(--danger); }
 .setting-language { margin-top: 21px; }
 .setting-timeout { margin-top: 16px; }
 #timeout-status { color: var(--danger); font-size: 12px; line-height: 18px; }

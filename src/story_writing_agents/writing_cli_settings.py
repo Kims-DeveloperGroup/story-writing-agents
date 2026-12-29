@@ -188,10 +188,16 @@ class AdviceSettings:
                     qualified[index] = ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE)
         profiles = settings.profiles(root)
         decisions = settings.availability_for(profiles, current_scopes=scopes, executables=executables)
+        current_catalogs = tuple(discovery for discovery in qualified
+                                 if discovery is not None and discovery.provider == "antigravity" and discovery.ready)
         for agent, profile in profiles.items():
-            if (profile.provider == "antigravity" and (profile.model is None or profile.effort is None)
-                    and decisions[agent].state is AvailabilityState.SUPPORTED):
-                decisions[agent] = replace(decisions[agent], state=AvailabilityState.UNKNOWN)
+            decision = decisions[agent]
+            if profile.provider != "antigravity" or decision.scope is None:
+                continue
+            if _omits_exact_choice(profile, current_catalogs):
+                decisions[agent] = replace(decision, state=AvailabilityState.UNAVAILABLE)
+            elif (profile.model is None or profile.effort is None) and decision.state is AvailabilityState.SUPPORTED:
+                decisions[agent] = replace(decision, state=AvailabilityState.UNKNOWN)
         return profiles, decisions, tuple(qualified)
 
     def save(self, root: Path, *, ticket: PreferenceUpdateTicket | None = None) -> AdviceSettings:
@@ -530,6 +536,23 @@ class AdviceSettingsUpdate:
             # Explicit recheck can adopt only a complete verified v2 file.
             return self.previous.with_verified_snapshot(current)
         return None
+
+
+def _omits_exact_choice(
+    profile: AgentExecutionProfile, discoveries: tuple[ProviderCatalogDiscovery, ...],
+) -> bool:
+    if profile.model is None:
+        return False
+    models = tuple((discovery, discovery.catalog.model_for(profile.model)) for discovery in discoveries
+                   if discovery.catalog is not None)
+    if not any(model is not None for _, model in models):
+        return any(discovery.unavailable_model == profile.model for discovery, _ in models)
+    if profile.effort is None:
+        return False
+    effort_catalogs = tuple((discovery, model) for discovery, model in models
+                            if discovery.effort_model == profile.model and model is not None)
+    return (any(discovery.effort_options_complete for discovery, _ in effort_catalogs)
+            and all(effort.identity != profile.effort for _, model in effort_catalogs for effort in model.efforts))
 
 
 def _selected_executable(root: Path, provider: str) -> LocalPathIdentity | None:
