@@ -196,7 +196,7 @@ class WritingHistoryStore:
         started_at = datetime.now(timezone.utc).isoformat()
         recording = HistoryRecording(self, HistoryWarning(
             "unavailable", activity, None, command_id, request_id or command_id, group_id or conversation_id,
-        ), model=model, effort=effort)
+        ), model=model, effort=effort, provider=provider)
         lock = None
         try:
             try:
@@ -582,8 +582,9 @@ def is_local_outline_display(
     activity: str, response: dict[str, object], message: str | None, question: str | None,
 ) -> bool:
     """Identify explicit or legacy host notices without inferring provider metadata."""
-    if response.get("displayed_local_notice") is True:
-        return True
+    local_notice = response.get("displayed_local_notice")
+    if type(local_notice) is bool:
+        return local_notice
     provider_message = response.get("message")
     if not isinstance(provider_message, str) or message == provider_message:
         return False
@@ -613,7 +614,7 @@ def _completed_response_metadata(event: HistoryEvent) -> ResponseMetadata | None
 
 def _history_response_metadata(entry: HistoryEntry, events: Iterator[HistoryEvent]) -> ResponseMetadata:
     """Project only previously confirmed History observations for an accepted call."""
-    observed = ResponseObservations(entry.model, entry.effort)
+    observed = ResponseObservations(entry.model, entry.effort, provider=entry.provider)
     elapsed = entry.elapsed_seconds
     completed = None
     for event in events:
@@ -632,7 +633,7 @@ class HistoryRecording:
 
     def __init__(
         self, store: WritingHistoryStore, warning_identity: HistoryWarning, *,
-        model: str | None = None, effort: str | None = None,
+        model: str | None = None, effort: str | None = None, provider: str | None = None,
     ) -> None:
         self._store = store
         self.warning_identity = warning_identity
@@ -643,7 +644,7 @@ class HistoryRecording:
         self._count = 0
         self._bytes = 0
         self._started = monotonic()
-        self._observations = ResponseObservations(model, effort)
+        self._observations = ResponseObservations(model, effort, provider=provider)
         self.response_metadata: ResponseMetadata | None = None
 
     @property
@@ -661,7 +662,7 @@ class HistoryRecording:
             return
         if type(content) is dict:
             self._observations.observe(kind, content)
-        if self.binding is None:
+        if kind == "response_usage" or self.binding is None:
             return
         if kind == "recording_error":
             self._warn("incomplete")

@@ -738,6 +738,23 @@ def plot_response_payload(phase: str, guidance: OutlineGuidance) -> dict[str, ob
     }
 
 
+def _displayed_parts(response: dict[str, object]) -> tuple[str | None, str | None]:
+    displayed = response.get("displayed")
+    message = displayed.get("message") if isinstance(displayed, dict) else response.get("text")
+    question = displayed.get("question") if isinstance(displayed, dict) else None
+    return message if isinstance(message, str) else None, question if isinstance(question, str) else None
+
+
+def _displayed_response_metadata(
+    detail: HistoryDetail, message: str | None, question: str | None,
+) -> dict[str, str] | None:
+    if detail.entry.status != "completed" or not any(part and part.strip() for part in (message, question)):
+        return None
+    if is_local_outline_display(detail.entry.activity, detail.response or {}, message, question):
+        return None
+    return response_metadata_payload(detail.response_metadata)
+
+
 def outline_dialogue_turn(
     detail: HistoryDetail, *, work_key: str | None = None,
     plot_accepted: bool | None = None, proposal_id: str | None = None,
@@ -745,29 +762,18 @@ def outline_dialogue_turn(
     """Project one exact recorded outline turn without inferring proposal identity."""
     request, response = detail.request or {}, detail.response or {}
     author = request.get("answer") or request.get("directive")
-    displayed = response.get("displayed")
-    message = displayed.get("message") if isinstance(displayed, dict) else response.get("text")
-    question = displayed.get("question") if isinstance(displayed, dict) else None
-    if not isinstance(message, str):
-        message = None
-    if not isinstance(question, str):
-        question = None
+    message, question = _displayed_parts(response)
     action = request.get("action")
     action_kind = action.get("kind") if isinstance(action, dict) else None
     action_proposal = action.get("proposal_id") if isinstance(action, dict) else None
     timeout = next((event.content.get("message") for event in reversed(detail.events)
                     if event.kind == "outcome" and event.content.get("outcome") == "timeout"), None)
     displayed_response = "\n".join(filter(None, (message, question))) or None
-    local_notice = is_local_outline_display(detail.entry.activity, response, message, question)
-    execution = (
-        response_metadata_payload(detail.response_metadata)
-        if displayed_response and detail.entry.status == "completed" and not local_notice else None
-    )
     return {
         "id": detail.entry.record_id, "work_key": work_key,
         "text": author if isinstance(author, str) else None,
         "response": displayed_response,
-        "response_metadata": execution,
+        "response_metadata": _displayed_response_metadata(detail, message, question),
         "message": message, "question": question,
         "error": display_notice(timeout) if isinstance(timeout, str) else None,
         "accepted": detail.entry.acceptance == "accepted" or plot_accepted is True,
@@ -781,14 +787,20 @@ def outline_dialogue_turn(
 
 def detail_payload(detail: HistoryDetail) -> dict[str, object]:
     """Describe the stored transcript and list exchange sections without copying their bodies."""
-    transcript = [{"label": "제출된 요청", "text": _record_text(detail.request, transcript=True)
-                   if detail.request is not None else "요청 세부 정보 사용 불가."}]
+    transcript: list[dict[str, object]] = [
+        {"label": "제출된 요청", "text": _record_text(detail.request, transcript=True)
+         if detail.request is not None else "요청 세부 정보 사용 불가."},
+    ]
     if detail.response is None:
         transcript.append({"label": "표시된 응답", "text": "기록된 표시 응답 없음."})
     else:
         displayed = detail.response.get("text")
         if isinstance(displayed, str):
-            transcript.append({"label": "표시된 응답", "text": _literal(displayed)})
+            section: dict[str, object] = {"label": "표시된 응답", "text": _literal(displayed)}
+            execution = _displayed_response_metadata(detail, *_displayed_parts(detail.response)) if displayed.strip() else None
+            if execution is not None:
+                section["response_metadata"] = execution
+            transcript.append(section)
             metadata = {name: value for name, value in detail.response.items() if name not in ("text", "history_record_id")}
             sources = metadata.get("read_sources")
             if isinstance(sources, list):

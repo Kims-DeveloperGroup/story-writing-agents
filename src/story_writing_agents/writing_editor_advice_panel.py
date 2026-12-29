@@ -15,7 +15,9 @@ from .writing_commands import AskSpecialist
 from .writing_editor_canvas import EditorCanvas
 from .writing_history_presentation import WARNING_LABELS, warning_text
 from .writing_response_metadata import ResponseMetadata
-from .writing_ui_text import command_message, progress_label, response_metadata_payload, role_label, status_label
+from .writing_ui_text import (
+    ResponseUsageFooter, command_message, progress_label, response_metadata_payload, role_label, status_label,
+)
 
 
 def cell_width(text: str) -> int:
@@ -71,34 +73,83 @@ def split_cells(text: str, width: int, *, wrap_words: bool = False) -> list[str]
     return lines
 
 
-AdviceTranscript = tuple[str | ResponseMetadata, ...]
+AdviceTranscript = tuple[str | ResponseMetadata | ResponseUsageFooter, ...]
 
 
-def response_footer_lines(metadata: Mapping[str, object], width: int) -> list[str]:
-    """Wrap at the time separator first and align to the last usable cell."""
+@dataclass(frozen=True, slots=True)
+class ResponseFooterRow:
+    """One measured terminal row of semantic footer runs."""
+
+    runs: tuple[tuple[str, str], ...]
+
+    @property
+    def text(self) -> str:
+        return "".join(text for text, _ in self.runs)
+
+    def paint(self, canvas: EditorCanvas, row: int, col: int = 0) -> None:
+        for text, ink in self.runs:
+            canvas.put(row, col, text, ink=ink)
+            col += cell_width(text)
+
+
+def response_footer_rows(
+    metadata: Mapping[str, object], width: int, *, usage_only: bool = False,
+) -> list[ResponseFooterRow]:
+    """Align response usage and execution details within the usable terminal cells."""
+
     def value(name: str) -> str:
         text = metadata.get(name)
-        return text if isinstance(text, str) and text else "미확인"
+        return sanitize_terminal_text(text).replace("\n", " ") if isinstance(text, str) and text else "미확인"
+
+    def aligned(*runs: tuple[str, str]) -> ResponseFooterRow:
+        used = sum(cell_width(text) for text, _ in runs)
+        return ResponseFooterRow(((" " * (width - used), "muted"), *runs))
 
     width = max(1, width - 1)
     identity = f"{value('model')}/{value('effort')}"
     duration = value("elapsed")
-    joined = f"{identity}  {duration}"
-    pieces = [joined] if cell_width(joined) <= width else [
+    execution = f"{identity}  {duration}"
+    execution_lines = [execution] if cell_width(execution) <= width else [
         *split_cells(identity, width), *split_cells(duration, width),
     ]
-    return [" " * (width - cell_width(line)) + line for line in pieces]
+    if not usage_only and "input_tokens" not in metadata and "output_tokens" not in metadata:
+        return [aligned((line, "muted")) for line in execution_lines]
 
-
-def advice_text_lines(text: str | AdviceTranscript, width: int, *, wrap_words: bool = False) -> list[str]:
-    """Wrap plain text and response footers without changing recorded content."""
-    blocks = (text,) if isinstance(text, str) else text
-    return [
-        line for block in blocks for line in (
-            split_cells(sanitize_terminal_text(block), width, wrap_words=wrap_words)
-            if isinstance(block, str) else response_footer_lines(response_metadata_payload(block), width)
-        )
+    inputs = f"(입력) {value('input_tokens')}"
+    outputs = f"-> (출력) {value('output_tokens')}"
+    usage = f"{inputs} {outputs}"
+    rows = [ResponseFooterRow((("─" * width, "line"),))]
+    if not usage_only and cell_width(f"{usage} │ {execution}") <= width:
+        rows.append(aligned((usage, "usage"), (" │ ", "line"), (execution, "muted")))
+        return rows
+    usage_lines = [usage] if cell_width(usage) <= width else [
+        *split_cells(inputs, width), *split_cells(outputs, width),
     ]
+    if not usage_only:
+        rows.extend(aligned((line, "muted")) for line in execution_lines)
+    rows.extend(aligned((line, "usage")) for line in usage_lines)
+    return rows
+
+
+def response_footer_lines(metadata: Mapping[str, object], width: int) -> list[str]:
+    """Return right-aligned footer copy without the painted divider."""
+    return [row.text for row in response_footer_rows(metadata, width) if row.runs[0][1] != "line"]
+
+
+def advice_text_rows(
+    text: str | AdviceTranscript, width: int, *, wrap_words: bool = False,
+) -> list[str | ResponseFooterRow]:
+    """Wrap a transcript while retaining footer segments for the renderer."""
+    blocks = (text,) if isinstance(text, str) else text
+    rows: list[str | ResponseFooterRow] = []
+    for block in blocks:
+        if isinstance(block, str):
+            rows.extend(split_cells(sanitize_terminal_text(block), width, wrap_words=wrap_words))
+        elif isinstance(block, ResponseUsageFooter):
+            rows.extend(response_footer_rows(block.metadata, width, usage_only=True))
+        else:
+            rows.extend(response_footer_rows(response_metadata_payload(block), width))
+    return rows
 
 
 def history_warning_lines(warning: str, width: int, *, max_rows: int = 1) -> list[str]:
@@ -234,6 +285,16 @@ class AdvicePanel:
             for offset in range(1, size):
                 cells[col + offset] = "", role
             col += size
+
+    def content_line(
+        self, row: int, line: str | ResponseFooterRow, *, col: int = 0, role: str = "ink",
+    ) -> None:
+        if isinstance(line, str):
+            self.line(row, line, col=col, role=role)
+            return
+        for text, ink in line.runs:
+            self.line(row, text, col=col, role="rule" if ink == "line" else ink)
+            col += cell_width(text)
 
     def button(
         self, row: int, name: str, identity: str, key: str | None = None, *,
@@ -374,7 +435,8 @@ class AdvicePanel:
 def paint_advice_panel(canvas: EditorCanvas, panel: AdvicePanel) -> None:
     bounds = panel.bounds
     styles = {
-        "ink": ("ink", "side"), "muted": ("muted", "side"), "rule": ("line", "side"), "edge": ("edge", "side"),
+        "ink": ("ink", "side"), "muted": ("muted", "side"), "usage": ("usage", "side"),
+        "rule": ("line", "side"), "edge": ("edge", "side"),
         "accent": ("accent", "side"), "accent-strong": ("accent", "side"),
         "paper": ("ink", "paper"), "key": ("accent", "paper"),
         "strong-paper": ("ink", "paper"), "secondary": ("ink", "surface"), "secondary-key": ("accent", "surface"),
@@ -561,9 +623,9 @@ def request_active(request: AdviceRequestSnapshot) -> bool:
     return request.state in _ACTIVE_REQUEST_STATES
 
 
-def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> list[tuple[str, str]]:
+def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> list[tuple[str | ResponseFooterRow, str]]:
     """Project immutable submissions and their verified response in chronological order."""
-    lines: list[tuple[str, str]] = []
+    lines: list[tuple[str | ResponseFooterRow, str]] = []
     for request in requests:
         arguments = request.arguments
         status = "전송됨" if request.accepted else {
@@ -582,7 +644,7 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
             lines.extend((line, "heading") for line in split_cells("총괄 설명", width))
             lines.extend((line, "ink") for line in split_cells(lead.response_text, width, wrap_words=True))
             rendered = response_metadata_payload(lead.response_metadata)
-            lines.extend((line, "muted") for line in response_footer_lines(rendered, width))
+            lines.extend((line, "muted") for line in response_footer_rows(rendered, width))
         outcome = request.outcome
         if outcome is not None and not request_active(request):
             warning = warning_text(outcome.history_warnings)
@@ -596,7 +658,7 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
                 lines.extend((line, "ink") for line in split_cells(text, width, wrap_words=True))
                 if request.state == "completed" and (outcome.advice is not None or outcome.recorded_advice is not None):
                     rendered = response_metadata_payload(outcome.response_metadata)
-                    lines.extend((line, "muted") for line in response_footer_lines(rendered, width))
+                    lines.extend((line, "muted") for line in response_footer_rows(rendered, width))
         elif request.error and not request_active(request):
             lines.extend((line, "warning") for line in split_cells(command_message(request.error, request.state), width, wrap_words=True))
         lines.append(("", "ink"))
@@ -679,7 +741,7 @@ def waiting_advice(
         w - col, max(0, min(3, footer - top - reserved - 1)),
     )
     bottom = max(top, footer - reserved - len(summary))
-    lines = [(line, "ink") for line in advice_text_lines(saved_history, w - col, wrap_words=True)] if saved_history else []
+    lines = [(line, "ink") for line in advice_text_rows(saved_history, w - col, wrap_words=True)] if saved_history else []
     lines += request_lines(requests, max(1, w - col))
     if lines and not lines[-1][0]:
         lines.pop()
@@ -689,7 +751,7 @@ def waiting_advice(
     scroll = min(max(0, scroll), max(0, len(lines) - span))
     first = max(0, len(lines) - span - scroll)
     for row, (line, role) in enumerate(lines[first:first + span], top):
-        panel.line(row, line, col=col, role=role)
+        panel.content_line(row, line, col=col, role=role)
     if scroll_controls and bottom > top:
         panel.button(bottom - 1, "이전", "request earlier", "PgUp", column=col,
                      width=max(9, w // 2 - col), enabled=first > 0)

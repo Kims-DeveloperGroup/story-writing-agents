@@ -279,6 +279,7 @@ class _OutlineResult:
     record_id: str | None = None
     wire_response: dict[str, object] | None = field(default=None, repr=False)
     response_metadata: ResponseMetadata | None = None
+    history_local_notice: bool | None = None
 
     def history_response(self) -> dict[str, object]:
         guidance = self.displayed
@@ -288,7 +289,9 @@ class _OutlineResult:
         return {
             **response,
             "displayed": {"message": guidance.message, "question": guidance.question},
-            **({"displayed_local_notice": True} if guidance.response_metadata is None else {}),
+            "displayed_local_notice": (
+                guidance.response_metadata is None if self.history_local_notice is None else self.history_local_notice
+            ),
             "text": guidance.message + ("\n" + guidance.question if guidance.question else ""),
         }
 
@@ -1381,6 +1384,11 @@ class OutlineHelp:
                             if not failed:
                                 break
                             refused |= failed
+                        accepted_review_content = (
+                            any(item.coverage == "complete" for item in accepted_review.items)
+                            or (accepted_review.relationship is not None
+                                and accepted_review.relationship.coverage == "complete")
+                        )
                         if held:
                             self._retire_provider()
                             self._notice = held_results_notice(held)
@@ -1388,7 +1396,8 @@ class OutlineHelp:
                                 accepted_review.message + "\n\n" + self._notice
                             ))
                             updated = replace(updated, item_review_results=(*updated.item_review_results[:-1], accepted_review))
-                            response.displayed = OutlineGuidance(accepted_review.message, None)
+                        response.displayed = OutlineGuidance(accepted_review.message, None)
+                        response.history_local_notice = "message" in held or not accepted_review_content
                         self._review = updated
                         if response.record_id is not None:
                             self._history_refs = [
@@ -1419,7 +1428,7 @@ class OutlineHelp:
                             verified_last_apply or any(todo.resolved and todo.id in unresolved_required
                                                        for todo in updated.todos)
                         ))
-                if response.response_metadata is not None:
+                if accepted_review_content and response.response_metadata is not None:
                     with self._commit_guard(), self._guard:
                         self._check(revision, state_revision=captured)
                         review = self._review

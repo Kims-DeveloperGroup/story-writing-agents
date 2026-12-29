@@ -28,8 +28,8 @@ from .interactive_terminal import (
 from .interactive_terminal.action_shortcuts import ActionShortcuts
 from .writing_ui_text import status_label
 from .writing_editor_advice_panel import (
-    AdviceBounds, AdvicePanel, AdviceTranscript, advice_text_lines, history_warning_lines, paint_advice_panel,
-    ready_advice, request_fingerprint, waiting_advice,
+    AdviceBounds, AdvicePanel, AdviceTranscript, ResponseFooterRow, advice_text_rows, history_warning_lines,
+    paint_advice_panel, ready_advice, request_fingerprint, waiting_advice,
 )
 from .writing_advice_requests import AdviceRequestSnapshot
 from .writing_command_requests import WritingCommandRequestSnapshot, WritingCommandRequests
@@ -310,11 +310,19 @@ def _pad(text: str, width: int) -> str:
     return text + " " * max(0, width - editor_display_width(text, joined_emoji=False))
 
 
-def _themed_rows(rows: Iterable[str], width: int, theme: MenuTheme, color: bool) -> str:
+def _paint_response_footer(row: ResponseFooterRow, width: int, theme: MenuTheme, surface: str) -> str:
+    canvas = EditorCanvas(width, 1, theme, True)
+    canvas.fill(0, 0, width, 1, surface)
+    row.paint(canvas, 0)
+    return canvas.render()
+
+
+def _themed_rows(rows: Iterable[str | ResponseFooterRow], width: int, theme: MenuTheme, color: bool) -> str:
     if not color:
-        return "\n".join(rows)
+        return "\n".join(row if isinstance(row, str) else row.text for row in rows)
+    surface = "side" if theme is MenuTheme.DARK else "surface"
     return "\n".join(
-        theme.style(_pad(row, width))
+        theme.style(_pad(row, width)) if isinstance(row, str) else _paint_response_footer(row, width, theme, surface)
         for row in rows
     )
 
@@ -2003,7 +2011,7 @@ def _read_conversations(
     pressed = None
     first: int | None = None
     old_size = None
-    transcript: list[str] = []
+    transcript: list[str | ResponseFooterRow] = []
     while True:
         size = host.terminal_size()
         columns, height = size
@@ -2024,23 +2032,26 @@ def _read_conversations(
             first, pressed = None, None
             span_width = max(1, right_width)
             transcript = (_wrap(sanitize_terminal_text(history), span_width) if isinstance(history, str)
-                          else advice_text_lines(history, span_width))
+                          else advice_text_rows(history, span_width))
             old_size = size
         warnings = history_warning_lines(history_warning, width, max_rows=2 if height >= 24 else 1)
         body_height = max(1, height - 3 - len(warnings))
         hits: _Hits = {}
-        left_rows = [("", False)] * body_height
-        right_rows = [("", False)] * body_height
+        left_rows: list[tuple[str | ResponseFooterRow, bool]] = [("", False)] * body_height
+        right_rows: list[tuple[str | ResponseFooterRow, bool]] = [("", False)] * body_height
 
         def put(
-            row: int, column: int, text: str, span: int, target: str | None = None,
+            row: int, column: int, text: str | ResponseFooterRow, span: int, target: str | None = None,
             *, focused: bool = False,
         ) -> None:
             if not 0 <= row < body_height or span <= 0:
                 return
+            panel = right_rows if column or not show_listing else left_rows
+            if isinstance(text, ResponseFooterRow):
+                panel[row] = text, False
+                return
             text = _clip(text, span)
             count = _cells(text)
-            panel = right_rows if column or not show_listing else left_rows
             panel[row] = text, focused
             if target is not None and text:
                 hits.setdefault(row + 2 + len(warnings), []).append((column + 1, column + count + 1, target))
@@ -2148,9 +2159,14 @@ def _read_conversations(
 
 
 def _conversation_panel(
-    row: tuple[str, bool], width: int, theme: MenuTheme, color: bool, *, sidebar: bool,
+    row: tuple[str | ResponseFooterRow, bool], width: int, theme: MenuTheme, color: bool, *, sidebar: bool,
 ) -> str:
     text, focused = row
+    if isinstance(text, ResponseFooterRow):
+        if not color:
+            return _pad(text.text, width)
+        surface = ("side" if theme is MenuTheme.DARK else "surface") if sidebar else "paper"
+        return _paint_response_footer(text, width, theme, surface)
     if not color:
         return _pad(text, width)
     ink, surface = (252, 234 if sidebar else 233) if theme is MenuTheme.DARK else (17, 255 if sidebar else 231)
@@ -2293,7 +2309,7 @@ def _read_page(
         width = max(1, columns - 1)
         if size != observed_size:
             observed_size = size
-            rows = _wrap(sanitize_terminal_text(text), width) if isinstance(text, str) else advice_text_lines(text, width)
+            rows = _wrap(sanitize_terminal_text(text), width) if isinstance(text, str) else advice_text_rows(text, width)
             first, selected_ignore = 0, False
             pressed = None
 

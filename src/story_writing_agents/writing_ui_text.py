@@ -1,6 +1,8 @@
-"""Korean labels for Story's human-readable presentation boundaries."""
+"""Shared values and Korean labels for Story's human-readable presentation."""
 
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass
 
 from .writing_response_metadata import ResponseMetadata, elapsed_label
 
@@ -188,6 +190,22 @@ def progress_label(activity: str | None) -> str:
     }.get(activity, activity or "")
 
 
+def _token_count_label(count: int | None) -> str:
+    if type(count) is not int or count < 0:
+        return "미확인"
+    if count < 1_000_000:
+        return f"{count:,}"
+    millions, thousandths = divmod(count // 1_000, 1_000)
+    return f"{millions}.{thousandths:03d}M"
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseUsageFooter:
+    """A usage-only footer for a completed response in the History transcript."""
+
+    metadata: Mapping[str, object]
+
+
 def response_metadata_payload(metadata: ResponseMetadata | None) -> dict[str, str]:
     """Format inert response values consistently for both Story editors."""
     metadata = metadata if metadata is not None else ResponseMetadata()
@@ -195,4 +213,6 @@ def response_metadata_payload(metadata: ResponseMetadata | None) -> dict[str, st
         "model": metadata.model or "미확인",
         "effort": metadata.effort or "미확인",
         "elapsed": elapsed_label(metadata.elapsed),
+        "input_tokens": _token_count_label(metadata.input_tokens),
+        "output_tokens": _token_count_label(metadata.output_tokens),
     }
