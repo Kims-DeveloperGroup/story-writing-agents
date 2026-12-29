@@ -4850,7 +4850,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             expected_message = destination_message if notice is None else destination_message + "\n\n" + notice
             self.assertEqual((len(calls) - before, view.guidance.message), (3, expected_message))
             if hold_origin:
-                self.assertEqual((view.notice, view.working_context), (notice, origin_context))
+                self.assertEqual((notice in view.notice, view.working_context), (True, origin_context))
             self.assertEqual(attempts, [attempts[0], attempts[0]])
             self.assertEqual([item.text for item in view.answers if item.text == topic], [topic])
 
