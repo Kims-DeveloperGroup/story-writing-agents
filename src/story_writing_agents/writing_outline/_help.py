@@ -117,6 +117,7 @@ class OutlineGuidance:
     response_metadata: ResponseMetadata | None = field(default=None, compare=False)
     response_record_id: str | None = field(default=None, compare=False)
     response_id: str | None = field(default=None, compare=False)
+    work_key: str | None = field(default=None, compare=False)
 
 
 _plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
@@ -498,6 +499,7 @@ class OutlineHelp:
                 guidance = OutlineGuidance(
                     turn.plot_message, turn.plot_question, response_metadata=turn.response_metadata,
                     response_record_id=ref.record_id, response_id=ref.record_id,
+                    work_key=ref.work_key if turn.response_metadata is not None and ref.work_key != "scope:overall" else None,
                 )
                 if ref.work_key is None:
                     legacy_guidance = guidance
@@ -1101,7 +1103,8 @@ class OutlineHelp:
                         if result.record_id is not None:
                             self._history_refs = [
                                 replace(ref, plot_accepted=True,
-                                        work_key="evaluation" if reevaluate else accepted_work)
+                                        work_key="evaluation" if reevaluate else accepted_work,
+                                        output_work_key=self._guidance.work_key if self._guidance else None)
                                 if ref.record_id == result.record_id else ref
                                 for ref in self._history_refs
                             ]
@@ -3137,8 +3140,10 @@ class OutlineHelp:
             label = scope_label(proposal[0].section or "overall", structured=self._structure.structured)
             question_kind = "proposal_guide"
             question_text = f"{label}의 다른 표현을 보고 싶거나 직접 쓴 문장이 있다면 보내 주세요."
+        output_work = work_key if entered_work == "scope:overall" else entered_work
         self._guidance = OutlineGuidance(
             message, question_text, destination_, ResponseMetadata() if provider_text else None,
+            work_key=output_work if provider_text and output_work != "scope:overall" else None,
         )
         if not basis_overflow:
             todo_basis = self._todo_basis(work_key, previous) if provider_text else None

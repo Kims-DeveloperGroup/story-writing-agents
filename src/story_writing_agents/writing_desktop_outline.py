@@ -148,7 +148,8 @@ class DesktopOutline:
             return None
         view = session.view()
         records: dict[str, dict[str, object]] = {
-            ref.record_id: {"work_key": ref.work_key, "plot_accepted": ref.plot_accepted}
+            ref.record_id: {"work_key": ref.work_key, "plot_accepted": ref.plot_accepted,
+                            "accepted_work_key": ref.output_work_key}
             for ref in view.history_refs
         }
         for proposal in view.proposal_history:
@@ -522,7 +523,10 @@ class DesktopOutline:
             "progress": job.progress.snapshot(),
             "authentication": job.authentication.snapshot(),
             "error": error_text,
-            "responses": [] if superseded else [plot_response_payload(phase, guidance) for phase, guidance in job.responses],
+            "responses": [] if superseded else [
+                {**plot_response_payload(phase, guidance), "work_key": guidance.work_key}
+                for phase, guidance in job.responses
+            ],
         }
         queued, self._queued_review = self._queued_review, None
         if queued is not None and not selection_failed and self._help is not None and not self._help.closed:
@@ -594,6 +598,7 @@ class DesktopOutline:
                          if (item.response_metadata is not None or any(row.coverage == "complete" for row in item.items)
                              or item.relationship is not None and item.relationship.coverage == "complete") else None,
                          "current_todo_id": item.current_todo_id,
+                         "work_key": item.output_work_key, "completed_task": item.completed_task,
                          "items": [{"scope": row.scope, "coverage": row.coverage, "summary": row.summary,
                                     "source_current": review_sources.get((item.id, row.scope))}
                                    for row in item.items],

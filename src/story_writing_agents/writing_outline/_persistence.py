@@ -53,6 +53,7 @@ class OutlineHistoryRef:
     applied: bool
     work_key: str | None = None
     historical_scope: str | None = None
+    output_work_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,11 +399,17 @@ def _review_coverage(value: object) -> str:
 
 
 def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewResult:
-    if private and type(value) is dict and "response_metadata" in value:
+    metadata = None
+    work_key = None
+    completed_task = None
+    if private and type(value) is dict:
         value = dict(value)
-        metadata = decode_response_metadata(value.pop("response_metadata"))
-    else:
-        metadata = None
+        if "response_metadata" in value:
+            metadata = decode_response_metadata(value.pop("response_metadata"))
+        if "work_key" in value:
+            work_key = _work_key(value.pop("work_key"))
+        if "completed_task" in value:
+            completed_task = _text(value.pop("completed_task"))
     entry = _object(value, "id", "message", "items", "current", "current_todo_id", "relationship", "basis", "rule_version")
     items = []
     for value in _list(entry["items"]):
@@ -424,8 +431,13 @@ def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewRes
     if tuple(key for key, _ in basis) != current or rule_version is None:
         raise ValueError("Saved relationship does not match its review scope.")
     todo_id = None if entry["current_todo_id"] is None else _todo_id(entry["current_todo_id"])
+    if work_key is not None and todo_id is not None and work_key != "todo:" + todo_id:
+        raise ValueError("Saved item review work does not match its TODO.")
+    if completed_task is not None and (todo_id is None or work_key != "todo:" + todo_id):
+        raise ValueError("Saved item review completion has no exact TODO.")
     return OutlineItemReviewResult(_id(entry["id"]), _text(entry["message"]), tuple(items),
-                                   current, todo_id, relationship, basis, rule_version, metadata)
+                                   current, todo_id, relationship, basis, rule_version, metadata,
+                                   work_key, completed_task)
 
 
 def _review(value: object, *, private: bool = False) -> OutlineReviewState | None:
@@ -496,7 +508,7 @@ def _declined(value: object) -> OutlineDeclinedPreset:
 
 def _history_ref(value: object) -> OutlineHistoryRef:
     item = _object(value, "record_id", "answer_id", "plot_accepted", "applied",
-                   *(key for key in ("work_key", "historical_scope") if type(value) is dict and key in value))
+                   *(key for key in ("work_key", "historical_scope", "output_work_key") if type(value) is dict and key in value))
     answer = item["answer_id"]
     if answer is not None:
         _text(answer, limit=128)
@@ -506,7 +518,8 @@ def _history_ref(value: object) -> OutlineHistoryRef:
     historical = item.get("historical_scope")
     return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied,
                              _optional_text(item.get("work_key")),
-                             None if historical is None else _scope(historical, overall=True))
+                             None if historical is None else _scope(historical, overall=True),
+                             _work_key(item["output_work_key"]) if "output_work_key" in item else None)
 
 
 def _work_key(value: object) -> str:
@@ -646,12 +659,14 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     value = asdict(frame)
     if value["review"] is not None:
         for result in value["review"]["item_review_results"]:
-            if result["response_metadata"] is None:
-                del result["response_metadata"]
+            for key in ("response_metadata", "work_key", "completed_task"):
+                if result[key] is None:
+                    del result[key]
     _omit_empty_review_fields(value["review"])
     for ref in value["history_refs"]:
-        if ref["historical_scope"] is None:
-            del ref["historical_scope"]
+        for key in ("historical_scope", "output_work_key"):
+            if ref[key] is None:
+                del ref[key]
     for proposal in value["proposal_history"]:
         if not proposal["historical"]:
             del proposal["historical"]
@@ -757,6 +772,8 @@ def encode_saved_review(frame: OutlineCheckpointFrame, *, saved_outline_sha256: 
     review = asdict(frame.review)
     for result in review["item_review_results"]:
         del result["response_metadata"]
+        del result["work_key"]
+        del result["completed_task"]
     _omit_empty_review_fields(review)
     payload = (json.dumps({
         "schema_version": 1, "outline_sha256": saved_outline_sha256, "review": review,
