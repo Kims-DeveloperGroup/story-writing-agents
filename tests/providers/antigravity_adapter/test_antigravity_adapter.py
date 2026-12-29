@@ -30,6 +30,7 @@ from story_writing_agents.agent_context import (
     ProviderUsage,
     canonical_provider_json,
 )
+from story_writing_agents.agent_context.accounting import normalized_provider_usage
 from story_writing_agents.provider_adapter import (
     ProviderBinding,
     ProviderInvocation,
@@ -425,23 +426,17 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
             execution_workspace=self.execution_workspace("contextual-session"),
         )
         requests: list[ProcessRequest] = []
+        terminal = json.loads(self.result_bytes(
+            adapter, "contextual-session", "contextual-conversation",
+            structured_output={"action": "answer"}, json_schema=schema,
+            usage={"input_tokens": 0, "output_tokens": 4},
+        ))
+        terminal["num_turns"] = 1
+        wire = json.dumps(terminal).encode("utf-8")
 
-        async def capture_process(
-            request: ProcessRequest,
-            **_seams: object,
-        ) -> ProcessResult:
+        async def capture_process(request: ProcessRequest, **_seams: object) -> ProcessResult:
             requests.append(request)
-            return ProcessResult(
-                stdout=self.result_bytes(
-                    adapter,
-                    "contextual-session",
-                    "contextual-conversation",
-                    structured_output={"action": "answer"},
-                    json_schema=schema,
-                    usage={"input_tokens": 0, "output_tokens": 4},),
-                stderr=b"",
-                returncode=0,
-            )
+            return ProcessResult(stdout=wire, stderr=b"", returncode=0)
 
         with mock.patch(
             "story_writing_agents.antigravity_adapter.run_process",
@@ -455,6 +450,22 @@ class AntigravityAdapterTests(AntigravityAdapterFixture, unittest.IsolatedAsynci
         self.assertEqual(requests[0].command[requests[0].command.index("--print") + 1].encode("utf-8"), invocation.payload_json)
         self.assertEqual(result.actual_transport_utf8_bytes, len(invocation.payload_json))
         self.assertEqual(result.usage, ProviderUsage(0, 4))
+        self.assertIn("--new-project", requests[0].command)
+        self.assertNotIn("--conversation", requests[0].command)
+        self.assertEqual(normalized_provider_usage(result.usage_observation), result.usage)
+        again = adapter._provider_result(wire, expected_thread_id=None, expected_schema=schema)
+        self.assertEqual(normalized_provider_usage(again.usage_observation), result.usage)
+        resumed = adapter._provider_result(wire, expected_thread_id=result.thread_id, expected_schema=schema)
+        self.assertIsNone(normalized_provider_usage(resumed.usage_observation))
+        recovered = adapter._provider_result(
+            wire, expected_thread_id=None, expected_schema=schema, completion_required=True,
+            completion_check=lambda *_: True,
+        )
+        self.assertIsNone(normalized_provider_usage(recovered.usage_observation))
+        for turns in (0, 2, True, None):
+            other = json.dumps({**terminal, "num_turns": turns}).encode("utf-8")
+            ambiguous = adapter._provider_result(other, expected_thread_id=None, expected_schema=schema)
+            self.assertIsNone(normalized_provider_usage(ambiguous.usage_observation))
         self.assertEqual(
             invocation.payload_accounting.payload_utf8_bytes,
             len(invocation.payload_json),

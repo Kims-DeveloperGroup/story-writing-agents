@@ -66,6 +66,6 @@ WebKit 항목 검토는 확정된 결과와 같은 호출의 실행 정보만 �
 
 Codex CLI의 공식 `turn.completed.usage`는 턴 단위다. Codex App Server의 `rawResponse/completed`는 상위 공급자 완료 단위여서, 같은 스레드와 턴에 속하고 공개 응답에 기여한 호출이 확인되는 경우에만 값을 사용한다. `thread/tokenUsage/updated`의 누적 카운터나 직전 공급자 완료 값은 현재 답변 전체의 사용량으로 전달하지 않는다. [공식 exec 이벤트](https://github.com/openai/codex/blob/main/codex-rs/exec/src/exec_events.rs), [Codex App Server 0.179.0의 응답 관측](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L2358-L2369).
 
-AGY headless JSON의 `usage`는 연속 세션에서 누적되며, 현재 v3의 AGY ACP `usage_update`는 세션 단위다. 해당 프롬프트에 귀속된 공식 카운터를 확인할 수 없는 ACP 경로는 값을 제공하지 않는다. [AGY headless JSON](https://antigravity.google/docs/cli/headless/), [AGY ACP /usage](https://antigravity.google/docs/cli/commands/usage/).
+AGY headless JSON의 `usage`는 세션 누적값이다. 재개하지 않은 호출이 복구 없이 정상 완료되고 `num_turns`가 정확히 정수 1이면 그 값은 해당 요청에 귀속된다. 이어진 호출이나 턴 수를 확인할 수 없는 결과는 요청별 사용량으로 정규화하지 않는다. 현재 v3의 AGY ACP `usage_update`는 세션 단위다. 해당 프롬프트에 귀속된 공식 카운터를 확인할 수 없는 ACP 경로는 값을 제공하지 않는다. [AGY headless JSON](https://antigravity.google/docs/cli/headless/), [AGY ACP /usage](https://antigravity.google/docs/cli/commands/usage/).
 
 응답별 카운터는 수용된 응답의 메타데이터로만 보존한다. 모델이 생성하는 본문과 그 JSON 스키마, 통신 원문, 작업 공간의 공개 사이드카는 기존 계약을 따른다.

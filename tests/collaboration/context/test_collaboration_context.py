@@ -1038,6 +1038,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             if stage == "accepted":
                 observer("turn_started", {"thread_id": "fixture-thread", "turn_id": invocation.call_id})
 
+        def observe_usage(observer, call_id, input_tokens, output_tokens):
+            observer("response_usage", {"provider": "codex", "call_id": call_id, "thread_id": "fixture-thread",
+                                        "turn_id": call_id, "input_tokens": input_tokens, "output_tokens": output_tokens})
+
         class NativeAdvice:
             is_open = False
 
@@ -1068,16 +1072,22 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 if question == "Preference pending" and observer is not None:
                     observer("thread_configuration", {"source": "thread/settings/updated", "thread_id": "fixture-thread",
                                                       "model": model, "effort": "high"})
+                if observer is not None:
+                    call_id = invocation.call_id
+                    if question == "Lost" and not first_loss:
+                        # A late observation from the unacknowledged attempt is unrelated to this retry.
+                        observe_usage(observer, observed[-2][1], 9500, 900)
+                        observe_usage(observer, call_id, 240, 21)
+                    elif question in ("A", "B"):
+                        counts = (120, 20) if question == "A" else (None, 0)
+                        observer("response_usage", {"provider": "codex", "call_id": "prior-call",
+                                 "thread_id": "fixture-thread", "turn_id": call_id, "input_tokens": 9500})
+                        observe_usage(observer, call_id, *counts)
+                        observe_usage(observer, call_id, *counts)
+                        observer("response_usage", {"provider": "antigravity", "call_id": call_id,
+                                 "thread_id": "fixture-thread", "turn_id": call_id, "output_tokens": 900})
                 if first_loss:
                     raise RuntimeError("Connection dropped after submission")
-                if question in ("A", "B") and observer is not None:
-                    usage = {"provider": "codex", "call_id": invocation.call_id,
-                             "thread_id": "fixture-thread", "turn_id": invocation.call_id,
-                             "input_tokens": 120 if question == "A" else None,
-                             "output_tokens": 20 if question == "A" else 0}
-                    observer("response_usage", {**usage, "call_id": "prior-call", "input_tokens": 9500})
-                    observer("response_usage", usage)
-                    observer("response_usage", {**usage, "provider": "antigravity", "output_tokens": 900})
                 if question == "Preference pending":
                     preference_started.set()
                     await preference_release.wait()
@@ -1145,7 +1155,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertIs((await submit(first, "Other", 2)).result.status, status.FAILED)
                     self.assertEqual(len(observed), 4)
                     retained, last_call = observed[-1][:2]
-                    self.assertIs((await submit(second, "Lost", 5)).result.status, status.FAILED)
+                    lost = await submit(second, "Lost", 5)
+                    self.assertIs(lost.result.status, status.FAILED)
+                    self.assertIsNone(lost.response_metadata)
                     self.assertIs(observed[-1][0], retained)
                     self.assertNotEqual(observed[-1][1], last_call)
                     self.assertNotIn("historical_context", observed[-1][2])
@@ -1207,10 +1219,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 retried = await first.submit_advisory_turn(key, commands.AskSpecialist(PLOT_ARCHITECT, "Lost"),
                                                            request_id="5" * 32, retry_of_request_id=f"{5:032x}")
                 self.assertIs(retried.result.status, status.COMPLETED)
+                self._assert_response_tokens(retried.response_metadata, (240, 21))
                 retry_entry, *preserved = first.list_history(conversation_id=key).entries
                 self.assertEqual(tuple(preserved), explicit_entries)
                 self.assertEqual(retry_entry.retry_of_request_id, explicit_entries[0].request_id)
                 self.assertNotEqual(retry_entry.record_id, explicit_entries[0].record_id)
+                self.assertIsNone(first.read_history(explicit_entries[0].record_id).response_metadata)
+                self._assert_response_tokens(first.read_history(retry_entry.record_id).response_metadata, (240, 21))
+                saved_entries, issues = first._history._entries()
+                duplicate = replace(retry_entry, record_id="e" * 32)
+                with patch.object(first._history, "_entries", return_value=([*saved_entries, duplicate], issues)):
+                    duplicate_turn, = (turn for turn in first.read_advisory_conversation(key)[1]
+                                       if turn.request_id == retry_entry.request_id)
+                    self.assertIsNone(duplicate_turn.response_metadata)
                 self.assertIsNot(observed[-1][0], retained)
                 self.assertNotEqual(observed[-1][1], observed[-2][1])
                 self.assertEqual(conversation_timeouts[-1], 173)
@@ -1281,6 +1302,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual(earlier_detail.request, earlier)
                 self.assertEqual(earlier_detail.response["text"], "Earlier answer")
                 self.assertFalse(earlier_detail.events)
+                self.assertIsNone(first.read_advisory_conversation(legacy.conversation_id)[1][0].response_metadata)
 
                 for request_id, terminal in (("b" * 32, "failed"), ("c" * 32, "interrupted")):
                     request = {**earlier, "question": terminal}
@@ -1321,8 +1343,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     if request.get("question") in transmission_cases:
                         stage, _, _ = transmission_cases[request["question"]]
                         observe_submission(observer, invocation, user_request, stage)
+                        if observer is not None and stage == "accepted":
+                            observe_usage(observer, invocation.call_id, 9500, 900)
                         raise OSError("Fixture provider failure")
                     observe_submission(observer, invocation, user_request)
+                    if observer is not None:
+                        if request["purpose"] == "workflow_advice":
+                            observe_usage(observer, invocation.call_id, 73, 8)
+                        elif request.get("question", "").startswith("Held private question"):
+                            observe_usage(observer, invocation.call_id, 111, 12)
+                        elif request.get("question") == "Advice with no history space":
+                            observe_usage(observer, invocation.call_id, 143, 15)
                     if timeout_seconds == 300:
                         observer("recording_error", {"stage": "copy", "kind": "tool_result"})
                         raise AdvisoryResponseTimeout(timeout_seconds)
@@ -1365,6 +1396,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                             warning = await first.submit(held)
                             self.assertIs(warning.result.status, status.AWAITING_DECISION)
                             self.assertFalse(warning.history_warnings)
+                            self._assert_response_tokens(warning.response_metadata, (73, 8))
                             lead_entry = first.list_history(activity="workflow_advice").entries[0]
                             decided = await first.decide(commands.CommandDecision(warning.result.pending_id, choice))
                             detail = first.read_history(lead_entry.record_id)
@@ -1376,13 +1408,16 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                             self.assertEqual(detail.disposition.choice, choice.value)
                             self.assertEqual(detail.entry.timeout_seconds, 173)
                             self.assertGreaterEqual(detail.entry.elapsed_seconds, 0)
+                            self._assert_response_tokens(detail.response_metadata, (73, 8))
                             if choice is commands.DecisionChoice.CANCEL:
                                 self.assertIs(decided.result.status, status.CANCELLED)
                                 self.assertEqual(first.list_history(activity="ask").entries, prior_asks)
                                 self.assertIsNone(detail.disposition.related_record_id)
                             else:
                                 self.assertIs(decided.result.status, status.COMPLETED)
+                                self._assert_response_tokens(decided.response_metadata, (111, 12))
                                 follow_up = first.list_history(activity="ask").entries[0]
+                                self._assert_response_tokens(first.read_history(follow_up.record_id).response_metadata, (111, 12))
                                 self.assertEqual(follow_up.command_id, lead_entry.command_id)
                                 self.assertEqual(detail.disposition.related_record_id, follow_up.record_id)
                                 self.assertIn(follow_up.record_id, {entry.record_id for entry in detail.related_entries})
@@ -1409,6 +1444,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     for question_text, (_, transmission, acceptance) in transmission_cases.items():
                         failed = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, question_text))
                         self.assertIs(failed.result.status, status.FAILED)
+                        self.assertIsNone(failed.response_metadata)
                         self.assertFalse(failed.history_warnings)
                         entry = first.list_history(activity="ask").entries[0]
                         self.assertEqual((entry.transmission, entry.acceptance), (transmission, acceptance))
@@ -1418,6 +1454,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         self.assertEqual(record.entry.timeout_seconds, 173)
                         self.assertGreaterEqual(record.entry.elapsed_seconds, 0)
                         self.assertIsNone(record.response)
+                        self.assertIsNone(record.response_metadata)
                     notifications = []
                     progress = RequestProgress(lambda: notifications.append("reasoning_activity"))
                     with progress.observe():
@@ -1449,6 +1486,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                         failed_recording = await first.submit(commands.AskSpecialist(PLOT_ARCHITECT, "Advice with no history space"))
                     self.assertIs(failed_recording.result.status, status.COMPLETED)
                     self.assertIsNotNone(failed_recording.response_metadata.elapsed)
+                    self.assertEqual(failed_recording.advice.response_text, "Saved source advice.")
+                    self._assert_response_tokens(failed_recording.response_metadata, (143, 15))
                     self.assertEqual([warning.code for warning in failed_recording.history_warnings], ["unavailable"])
                     observed_failure = first.list_history()
                     self.assertTrue(observed_failure.recording_unavailable)
@@ -1620,12 +1659,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 finally:
                     history_root.chmod(0o700)
 
-                with WritingSession(root, "draft", **session_options) as reopened:
+                recorded_paths = tuple((history_root / reported_record.entry.record_id).glob("*.json"))
+                self.assertTrue(recorded_paths)
+                conversation_path = legacy_path.with_name(f"{key}.turns.json")
+                recorded_before = {file: file.read_bytes() for file in (*recorded_paths, conversation_path)}
+                with WritingSession(root, "draft", **session_options) as reopened, patch(
+                    "story_writing_agents.advisory_native_read.codex.run_codex_native_advice", new_callable=AsyncMock,
+                ) as provider_call, patch.object(NativeAdvice, "run", new_callable=AsyncMock) as retained_call:
                     self.assertEqual(reopened.list_history(limit=200).entries, entries)
                     self.assertEqual(reopened.read_history(legacy_entry.record_id), earlier_detail)
                     self.assertEqual(reopened.read_history(review_entry.record_id), first.read_history(review_entry.record_id))
-                    restored = reopened.read_history(explicit_entries[-1].record_id)
+                    restored = reopened.read_history(reported_record.entry.record_id)
                     self.assertEqual((restored.entry, restored.events), (reported_record.entry, reported_record.events))
+                    self._assert_response_tokens(restored.response_metadata, (120, 20))
+                    self._assert_response_tokens(reopened.read_advisory_conversation(key)[1][0].response_metadata, (120, 20))
+                    provider_call.assert_not_called()
+                    retained_call.assert_not_called()
+                self.assertEqual({file: file.read_bytes() for file in recorded_before}, recorded_before)
                 with WritingSession.create(root, "history-other", **session_options) as isolated:
                     self.assertFalse(isolated.list_history().has_records)
                     with self.assertRaises(ValueError):
@@ -1974,6 +2024,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                             settlement.set_result(None)
                         session.close()
 
+    def _assert_response_tokens(self, metadata, expected) -> None:
+        self.assertIsNotNone(metadata)
+        self.assertEqual((metadata.input_tokens, metadata.output_tokens), expected)
+
     def _assert_response_metadata_selection(self) -> None:
         from story_writing_agents.writing_editor_advice_panel import cell_width, response_footer_lines
         from story_writing_agents.writing_response_metadata import (
@@ -1983,6 +2037,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(decode_response_metadata(legacy), ResponseMetadata("stored", "low", 8.43))
         self.assertEqual(decode_response_metadata({**legacy, "input_tokens": -1, "output_tokens": 0}),
                          ResponseMetadata("stored", "low", 8.43, output_tokens=0))
+
+        synthetic = ResponseObservations(None, None, provider="fixture-provider")
+        identity = {"thread_id": "fixture-thread", "call_id": "fixture-call"}
+        synthetic.observe("turn_submit_attempt", identity)
+        synthetic.observe("turn_started", {**identity, "turn_id": "fixture-turn"})
+        usage = {**identity, "turn_id": "fixture-turn", "provider": "fixture-provider",
+                 "input_tokens": 67, "output_tokens": None}
+        synthetic.observe("response_usage", usage)
+        self._assert_response_tokens(synthetic.finish(None), (67, None))
+        synthetic.observe("response_usage", usage)
+        self._assert_response_tokens(synthetic.finish(None), (67, None))
 
         observed = ResponseObservations("requested", "high")
 
@@ -2350,7 +2415,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             if on_submit is not None:
                 on_submit()
             if observer is not None:
-                observer("turn_submit_attempt", {"call_id": invocation.call_id})
+                observer("turn_submit_attempt", {"call_id": invocation.call_id, "thread_id": "lane-fixture"})
                 observer("prompt", {"text": user_request, "call_id": invocation.call_id})
                 observer("turn_started", {"thread_id": "lane-fixture", "turn_id": invocation.call_id})
             specialist = request["purpose"] != "workflow_advice"
@@ -2371,6 +2436,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             elif question == "Response timed out":
                 request_progress_observer().append_reasoning_summary("Timed out summary")
                 raise AdvisoryResponseTimeout(timeout_seconds)
+            counts = {"First independent question": (601, 61), "Second document": (202, 22),
+                      "Other specialist": (303, 33)}.get(question)
+            if counts is not None and observer is not None:
+                observer("response_usage", {"provider": "codex", "thread_id": "lane-fixture",
+                         "call_id": invocation.call_id, "turn_id": invocation.call_id,
+                         "input_tokens": counts[0], "output_tokens": counts[1]})
             receipts = tuple(NativeReadReceipt(
                 invocation.call_id, read_id, proof.source.reference.path, proof.line_range, True,
                 proof.source_sha256, proof.source_sha256, 1, "lane-fixture",
@@ -2430,9 +2501,11 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 self.assertEqual((named_wait.activity, named_wait.reasoning_summary), (None, ""))
                 with self.assertRaises(ValueError):
                     start("Duplicate named request", path=part_path, conversation_id=named.conversation_id)
-                for independent in (second, other_agent):
+                for independent, counts in ((second, (202, 22)), (other_agent, (303, 33))):
                     received = await observe(independent, "completed")
                     self.assertEqual(received.outcome.advice.response_text, independent.arguments.question)
+                    self._assert_response_tokens(received.outcome.response_metadata, counts)
+                    self._assert_response_tokens(session.read_history(received.outcome.history_record_id).response_metadata, counts)
                 previous = session.load_document(part_path)
                 saved = await session.submit(commands.SaveDocument(part_path, previous.sha256, previous.text + "\nNew draft.\n"))
                 self.assertIs(saved.result.status, commands.CommandStatus.COMPLETED)
@@ -2449,6 +2522,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 named_finish.set()
             received = await observe(first, "completed")
             self.assertEqual(received.outcome.advice.response_text, first.arguments.question)
+            self._assert_response_tokens(received.outcome.response_metadata, (601, 61))
+            self._assert_response_tokens(session.read_history(received.outcome.history_record_id).response_metadata, (601, 61))
             self.assertTrue(received.accepted)
             self.assertTrue(received.reasoning_observed)
             self.assertEqual((received.activity, received.reasoning_summary), (None, ""))
