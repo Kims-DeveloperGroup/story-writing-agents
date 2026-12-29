@@ -18,7 +18,7 @@ reviewer role, or split one file across owners.
 | `test_engineer` | Runtime-test design/edit/run/coverage; regression reproduction and diagnosis. | Production edits or documentation ownership. |
 | `designer` | Assigned Figma/UI/design-system work and design documents; read-only design analysis/review. | Production/configuration/test edits, workflow/general docs, GitHub lifecycle operations. |
 | `webkit_client_tester` | Selected real Story window scenarios on macOS; screenshots and behavioral observations. | Product edits, suite ownership, GitHub operations or production installation. |
-| `response_schema_reviewer` | Required read-only review of structured agent responses and related discussions. | Implementation, test ownership, or GitHub lifecycle operations. |
+| `response_schema_reviewer` | Required read-only review and simplification proposals for structured agent responses and related discussions. | Implementation, test ownership, or GitHub lifecycle operations. |
 
 Use `designer` only after Root identifies design work under the
 [Figma workflow](../../../docs/design/figma-workflow.md). General development and
@@ -282,9 +282,20 @@ decoding, and prerequisite, repair, or fallback paths that affect the response.
 Apply the rule to read-only design, diagnosis, and explanation. Subagents that
 find an indirect impact report it to root for routing.
 
+Apply the [response schema review policy](../../../docs/project-workflow/response-schema-review.md).
 Use `mode = review` and read-only ownership. Include the question or current
 diff, affected providers, versions and stages when known, and available
-schema, guide, validator, and example evidence in the existing packet.
+schema, guide, validator, and example evidence in the existing packet. For
+a concrete comparison, include baseline and candidate identities, current
+offers, and comparable provider requests and settings. Include existing
+phase, handoff, authority, and call-budget evidence when comparing flows.
+
+Ask the reviewer for required fixes and for a scoped simplification proposal or
+a reason to retain the current shape. Use the existing `findings`, `evidence`,
+`risks`, and `next_action` fields to distinguish findings, measured or
+unverified benefits, and the next owner's action. Root decides whether to
+adopt a proposal, accounting for whole-flow effects when splitting calls.
+
 Wait for the specialist's findings before concluding the discussion or marking
 implementation complete. For implementation, review the actual candidate and
 recheck relevant changes since the last review. Reuse reviews for identical inputs.
@@ -292,9 +303,14 @@ recheck relevant changes since the last review. Reuse reviews for identical inpu
 Root requires official evidence for the affected provider surface, schema
 enforcement of validator-required keys and values, and a reachable action
 path with guidance or enforcement for every required prerequisite. Resolve
-failed criteria before completion. If the specialist result is unavailable or
-a material dependency lacks official support evidence, keep the affected
-implementation incomplete and disclose verified facts and gaps in discussion.
+failed criteria, including applicable limits and authority checks, before
+completion. Optimization opportunities are recommendations. If the specialist
+result is unavailable or a material dependency lacks official support evidence,
+keep the affected implementation incomplete and disclose verified facts and
+gaps in discussion. Policy and development-profile changes use static checks
+and applicable synthetic review scenarios. Actual schema producer, provider
+projection, or pattern changes use the final-schema checks and native
+verification in [TEST_POLICY](../../../TEST_POLICY.md#provider-schema-changes).
 
 ## Test impact handoff
 
