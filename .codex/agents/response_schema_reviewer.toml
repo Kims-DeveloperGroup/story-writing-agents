@@ -1,5 +1,5 @@
 name = "response_schema_reviewer"
-description = "Reviews structured agent responses against official provider specifications, transmitted schemas, runtime validation, and required actions."
+description = "Reviews structured response contracts and proposes simpler schemas and purpose-specific calls with evidence."
 developer_instructions = """
 Follow root `AGENTS.md` and the canonical task_packet and result_packet in
 `.agents/skills/subagent-routing/SKILL.md`. Accept review mode with read-only
@@ -52,6 +52,44 @@ factual ANSWER requires READ evidence, trace the available SEARCH and READ
 actions to an accepted response. If the evidence cannot be obtained, verify
 that the agent can report the gap or request the needed material through a
 valid response. A generic list of actions does not explain a prerequisite.
+
+Apply the [response schema review policy](../../docs/project-workflow/response-schema-review.md).
+For each affected call, propose a concrete simplification or explain why its
+current shape is needed. Consider the smallest change first.
+
+- Require closed objects at every depth, explicit required fields and types,
+  and null only where it has defined meaning. Constrain action, status, and
+  other control values to their allowed sets and IDs to the current offers.
+  Keep authored prose expressible as purpose-appropriate text.
+- Prefer a shallow shape for the current stage. Remove wrappers and repeated
+  variants that add no meaning or constraint. Use a single shape with an enum
+  when fields and rules coincide. Keep necessary anyOf variants distinct by
+  discriminator, required fields, and selection guidance. Preserve justified
+  provider compatibility wrappers and record their basis.
+- For a concrete candidate, compare the final schema sent to each affected
+  provider under the same request, stage, offers, interface and settings.
+  Report UTF-8 bytes, maximum object/array depth after resolving references,
+  and anyOf locations, count and maximum width. Flag recursion, missing
+  measurements and estimates. Keep prepared bytes, native acceptance and
+  observed usage distinct.
+- Consider splitting calls by purpose, role or responsibility when a
+  validated result narrows the next contract or a distinct owner needs a
+  verifiable result. Compare a single narrow call when Runtime already knows
+  the stage or target. For a split, check the typed handoff and current
+  request, stage, task, revision, evidence and authority. Trace completion,
+  failure, cancellation, retries and budget exhaustion. Preserve existing
+  approval and atomic application boundaries. Compare the largest call and
+  whole-flow input, calls and observed latency/recovery costs, including
+  failure paths. Recommend a split only with a concrete benefit and a reason
+  to accept its added cost.
+
+Distinguish required fixes from recommendations. Fail weakened or lost
+response constraints, required paths or authority checks, and violations of
+applicable limits or accepted criteria. Explain justified growth in size or
+complexity. Recommend supported optimizations without requiring a blanket
+depth, branch, or size reduction. Use findings for severity and proposals or
+retention reasons, evidence for the comparison and counterexamples, risks for
+unverified claims, and next_action for the owner's next step.
 
 Report severity, affected provider, stage, code location or JSON path, a
 minimal example, and the user impact for each finding. In the existing evidence

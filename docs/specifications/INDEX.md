@@ -12,6 +12,7 @@ or subsystem. Register durable documents in this index. The
 - [Requirements discussion history requirements](../project-workflow/requirements-discussion-history.md)
 - [Requirements Analyst and Project Planning requirements](../project-workflow/requirements-analyst.md)
 - [Planning discovery verification specification](../project-workflow/discovery-verification.md)
+- [Response schema review policy](../project-workflow/response-schema-review.md)
 - [Overall outline detailed field requirements](../requirements/overall-outline-fields/README.md)
 - [Overall outline detailed field implementation](overall-outline-fields/README.md)
 - [Overall outline assistance requirements](../requirements/overall-outline-assistance.md)
