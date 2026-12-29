@@ -16,6 +16,9 @@ if TYPE_CHECKING:
     from .advisory_native_read import NativeReadInvocation, NativeReadReceipt
 
 
+# After native response validation, implementations offer "response_usage"
+# with provider, call_id, thread_id, turn_id (when available), and independent
+# input_tokens/output_tokens. Only exact counts for this invocation are usable.
 AdvisoryObserver = Callable[[str, dict[str, object]], None]
 
 

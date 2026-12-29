@@ -259,12 +259,21 @@ def bind_provider_result(hooks: ProviderResultHooks[_Receiver]) -> _ProviderResu
                 taint_existing_thread=True,
             )
         raw_usage = hooks.provider_usage(cls)(terminal.get("usage"))
+        # The headless result reports session totals. A completed fresh session
+        # containing exactly one prompt has no prior request to include.
+        turns = terminal.get("num_turns")
+        usage_scope = (
+            ProviderUsageScope.CALL
+            if expected_thread_id is None and not recoverable_error and not completion_required
+            and type(turns) is int and turns == 1
+            else ProviderUsageScope.UNKNOWN
+        )
         return ProviderResult(
             thread_id=thread_id,
             response_text=response_text,
             usage=raw_usage,
             usage_observation=(None if raw_usage is None else ProviderUsageObservation(
-                raw_usage, ProviderUsageScope.UNKNOWN, "antigravity.completed.usage")),
+                raw_usage, usage_scope, "antigravity.completed.usage")),
             response_diagnostic=(
                 response_diagnostic if recoverable_error or completion_required else None
             ),

@@ -24,7 +24,7 @@ from ._antigravity_acp_witness import (
     AntigravityAcpError, AntigravityAcpWitness, _identifier, requires_deferred_saved_reads, stage_approved_reads,
 )
 from ._invocation import NativeReadInvocation, NativeReadReceipt
-from ._observation import ExchangeObserver, observe_exchange
+from ._observation import ExchangeObserver, observe_exchange, observe_response_usage
 from ._wire import decode_evidence_line
 
 _MAX_RPC_BYTES = 1024 * 1024
@@ -894,5 +894,11 @@ async def _submit_turn(
     receipts = plan.witness.qualify_reads()
     if plan.confirm_reads is not None:
         plan.confirm_reads(response, receipts)
+    # AGY ACP publishes session context updates, with no verified per-prompt token counters.
+    assert client.session_id is not None
+    observe_response_usage(
+        observer, provider="antigravity", call_id=invocation.call_id, thread_id=client.session_id, turn_id=None,
+        input_tokens=None, output_tokens=None,
+    )
     observe_exchange(observer, "outcome", {**fields, "status": "completed", "stage": "turn"})
     return response
