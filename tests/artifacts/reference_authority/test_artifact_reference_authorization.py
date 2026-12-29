@@ -1006,6 +1006,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         observer=None, raw_answer: str | None = None, tool_input: object = None, reused_thread: bool = False,
         progress=None,
         before_ack=(), after_ack=(), extra_completions=(), model_frames=None, completion_overrides=None,
+        response_schema=None, final_answer=None, prompt_text: str | None = None,
     ) -> None:
         turn_id = _CODEX_TURN if connection is None else f"{_CODEX_TURN}-{sequence}"
         correlation = {"threadId": _CODEX_THREAD, "turnId": turn_id}
@@ -1027,7 +1028,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             "output": (model_frames if model_frames is not None else
                        [] if model_output is None else [{"type": "input_text", "text": model_output}]),
         }
-        answer = {"message": "Check the saved outline."}
+        answer = {"message": "Check the saved outline."} if final_answer is None else final_answer
         events = (
             *before_ack,
             {"id": sequence, "result": {"turn": {"id": turn_id}}},
@@ -1136,14 +1137,16 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             side_effect=(json.dumps(event).encode("utf-8") + b"\n"
                          for event in (events if progress is None else wire_events())),
         )
-        schema = {
+        schema = response_schema if response_schema is not None else {
             "type": "object",
             "properties": {"message": {"type": "string"}},
             "required": ["message"],
             "additionalProperties": False,
         }
         server = connection if connection is not None else _AppServer(process)
-        prompt = "Review outline." if connection is None else read.request.read_id
+        prompt = prompt_text
+        if prompt is None:
+            prompt = "Review outline." if connection is None else read.request.read_id
         result = await server.turn(
             _CODEX_THREAD, prompt, schema, invocation, executor, use_current_environment=connection is not None,
             effort=effort, observer=observer, reused_thread=reused_thread,
@@ -1151,6 +1154,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         self.assertEqual(result, answer)
         sent = json.loads(process.stdin.write.call_args.args[0])
         self.assertEqual((sent["method"], sent["params"]["outputSchema"]), ("turn/start", schema))
+        self.assertEqual(sent["params"]["input"], [{"type": "text", "text": prompt}])
         self.assertEqual(sent["params"]["summary"], "auto")
         if effort is None:
             self.assertNotIn("effort", sent["params"])
@@ -1158,7 +1162,6 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             self.assertEqual(sent["params"]["effort"], effort)
         if connection is not None:
             self.assertEqual(sent["params"]["environments"][0]["cwd"], executor.cwd)
-            self.assertEqual(sent["params"]["input"], [{"type": "text", "text": read.request.read_id}])
 
     @staticmethod
     def _codex_final_answer_frames(raw_answer: str) -> tuple[bytes, ...]:
@@ -2272,19 +2275,28 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 asyncio.run(service.advise(review))
             self.assertEqual(api.await_count, 1)
         (self.root / _MANUSCRIPT_PATH).write_bytes(self.manuscript_bytes)
-        ask = AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.")
-        uncited_reply = {"response_text": "Required source unavailable.", "cited_read_ids": []}
+        optional = ArtifactReference("core_documents/character_sheets.md")
+        (self.root / optional.path).write_bytes(b"Optional character fixture\n")
+        ask = AskSpecialist(EXECUTION_SPECIALIST, "Consider pacing.", (optional,))
+        uncited_reply = {"response_text": "Keep the exchange short.", "cited_read_ids": []}
         with mock.patch(boundary, return_value=CodexNativeAdviceResult(uncited_reply, ())):
             for arguments in (ask, review):
                 with self.assertRaisesRegex(AdviceSourceFailure, "required saved source range did not reach the provider"):
                     asyncio.run(service.advise(arguments))
+        missing_source_reply = {"response_text": "Required source unavailable.", "cited_read_ids": []}
+        with mock.patch(boundary, return_value=CodexNativeAdviceResult(missing_source_reply, ())):
+            with self.assertRaisesRegex(AdviceSourceFailure, "required saved source range did not reach the provider"):
+                asyncio.run(service.advise(ask))
 
         async def answer_without_citations(invocation, *, user_request, **options):
             self.assertEqual(json.loads(user_request)["purpose"], "specialist_answer")
-            proof, = invocation.source_proofs
+            proofs = {proof.source.reference.path: proof for proof in invocation.source_proofs}
+            self.assertEqual(set(proofs), {core, optional.path})
+            self.assertEqual(proofs[optional.path].source.reference, optional)
+            proof = proofs[core]
             read_id = invocation.read_ids[0]
             digest = hashlib.sha256(core_body).hexdigest()
-            self.assertEqual((proof.source.reference.path, proof.source.source_sha256), (core, digest))
+            self.assertEqual(proof.source_sha256, digest)
             receipt = NativeReadReceipt(
                 invocation.call_id, read_id, core, proof.line_range, True, digest, digest,
                 len(core_body), _CODEX_EXECUTION,
@@ -2303,6 +2315,113 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         with mock.patch(boundary) as api, self.assertRaises(AdviceUnavailable):
             asyncio.run(disabled.advise(review))
         api.assert_not_called()
+        asyncio.run(self._exercise_codex_review_source_failures(core))
+
+    async def _exercise_codex_review_source_failures(self, core: str) -> None:
+        from story_writing_agents.advisory_native_read import CodexNativeAdviceResult
+        from story_writing_agents.writing_advice import (
+            AdviceFailure, AdviceProviderBinding, AdvicePurpose, AdviceSourceFailure, WritingAdviceService,
+            _response_schema,
+        )
+        from story_writing_agents.writing_commands import ReviewDocument
+
+        pilot = "manuscript/part-01/pilot.md"
+        marker = "Pilot line five: the bell remains unanswered."
+        content = ("\n".join([*(f"Line {line}" for line in range(1, 5)), marker,
+                              "Line six", "Line seven", "Line eight", "Line nine"]) + "\n").encode()
+        (self.root / pilot).write_bytes(content)
+        target = ArtifactReference(pilot, ArtifactLineRange(5, 8))
+        required_core = (core, None)
+        full_target = (pilot, target.line_range)
+        optional = ArtifactReference("core_documents/character_sheets.md")
+        read_failure = "required saved source range did not reach the provider"
+        review = ReviewDocument(EXECUTION_SPECIALIST, target, hashlib.sha256(content).hexdigest(), (optional,))
+        service = WritingAdviceService(self.repository, bindings={
+            EXECUTION_SPECIALIST: AdviceProviderBinding("codex", Path("/fixture/codex")),
+        })
+
+        async def complete(invocation, ranges, answer, schema, prompt):
+            proofs = {proof.source.reference.path: proof for proof in invocation.source_proofs}
+            with invocation:
+                invocation._bind_stream()
+                executor = CodexReadExecutor(invocation)
+                executor.bind_thread(_CODEX_THREAD)
+                sources = {source.reference.path: source.source_id for source in invocation.approved_sources}
+                reads = []
+                for index, (path, span) in enumerate(ranges):
+                    request = NativeReadRequest(invocation.read_ids[index], sources[path], span)
+                    rpc = self._codex_read_rpc(executor, request)
+                    rpc["metadata"]["toolCallId"] = f"review-execution-{index}"
+                    rpc["processId"] = f"review-process-{index}"
+                    _, read = executor._dispatch("process/start", rpc, initializing=False)
+                    self.assertIsNotNone(read)
+                    self.assertIsNone(read.error_code)
+                    reads.append(read)
+                extra = ({
+                    "type": "commandExecution", "id": read.execution_id, "cwd": executor.cwd,
+                    "command": f"/bin/zsh -c '{read.request.command}'", "status": "completed",
+                    "exitCode": 0, "aggregatedOutput": read.stdout,
+                } for read in reads[1:])
+                frames = [{"type": "input_text", "text": json.dumps({
+                    "i": index, "status": "fulfilled", "value": {
+                        "chunk_id": f"review-{index}", "wall_time_seconds": 0.01, "exit_code": 0,
+                        "original_token_count": 47, "output": read.stdout,
+                    },
+                })} for index, read in enumerate(reads)]
+                await self._read_advisory_stdio(
+                    invocation, executor, reads[0], model_output=None, extra_completions=extra,
+                    tool_input="; ".join(item.request.command for item in reads),
+                    model_frames=frames,
+                    final_answer=answer, response_schema=schema, prompt_text=prompt,
+                )
+                invocation._record_native_outcome(success=True)
+            self.assertEqual(
+                [(receipt.path, receipt.line_range, receipt.source_sha256) for receipt in invocation.receipts],
+                [(path, span or proofs[path].line_range, proofs[path].source_sha256) for path, span in ranges],
+            )
+            return CodexNativeAdviceResult(answer, invocation.receipts)
+
+        prior = NativeReadInvocation.capture(self.repository, (target,), max_output_utf8_bytes=1024, unique_ids=True)
+        prior_id = prior.read_ids[0]
+        prior_response = {"response_text": "Earlier review.", "cited_read_ids": [prior_id]}
+        await complete(prior, (full_target,), prior_response,
+                       _response_schema(AdvicePurpose.SPECIALIST_REVIEW, prior.read_ids), "Earlier review.")
+
+        for label, ranges, citation, message, failure in (
+            ("complete", (full_target, required_core), "current", "Current review.", None),
+            ("missing line 7", ((pilot, ArtifactLineRange(5, 6)), (pilot, ArtifactLineRange(8, 8)), required_core),
+             "current", "Current review.", read_failure),
+            ("marker only", (required_core,), "current", marker, read_failure),
+            ("previous read ID", (full_target, required_core), "prior", "Earlier review.",
+             "Codex writing advice could not be completed"),
+            ("unread optional", (full_target, required_core), "optional", "I read the character notes.",
+             "cites a source the provider did not receive"),
+            ("empty citations with full delivery", (full_target, required_core), None, "Current review.",
+             "review requires at least one verified citation"),
+        ):
+            async def deliver(invocation, *, user_request, output_schema, **_):
+                self.assertEqual({proof.source.reference.path for proof in invocation.source_proofs},
+                                 {pilot, core, optional.path})
+                self.assertNotIn(prior_id, invocation.read_ids)
+                ids = {"current": invocation.read_ids[0], "optional": invocation.read_ids[-1], "prior": prior_id}
+                answer = {"response_text": message, "cited_read_ids": [ids[citation]] if citation else []}
+                if citation == "prior":
+                    with self.assertRaisesRegex(RuntimeError, "Codex advisory response violates its schema") as rejected:
+                        await complete(invocation, ranges, answer, output_schema, user_request)
+                    self.assertEqual(invocation.receipts, ())
+                    raise rejected.exception
+                return await complete(invocation, ranges, answer, output_schema, user_request)
+
+            boundary = "story_writing_agents.advisory_native_read.codex.run_codex_native_advice"
+            with mock.patch(boundary, side_effect=deliver):
+                if failure is None:
+                    result = await service.advise(review)
+                    cited, = result.cited_sources
+                    self.assertEqual((cited.path, cited.line_range), (pilot, target.line_range))
+                else:
+                    error = AdviceFailure if label == "previous read ID" else AdviceSourceFailure
+                    with self.assertRaisesRegex(error, failure, msg=label):
+                        await service.advise(review)
 
     def _exercise_acp_same_turn(self, target: ArtifactReference, expected_receipt: NativeReadReceipt) -> None:
         from tempfile import TemporaryDirectory
