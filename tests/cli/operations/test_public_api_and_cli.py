@@ -4442,6 +4442,8 @@ class CliTests(unittest.TestCase):
         }}))
         stored = preference.read_bytes()
         probe_started, probe_stopped, release_probe = Event(), Event(), Event()
+        wait_for_deadline, deadline_submitted, advance_deadline = Event(), Event(), Event()
+        deadline_loop = []
         processes, prompts, refused_settings = [], [], []
         requested_configurations = []
         configure, exchange = acp._AcpClient.configure, acp._AcpClient.request
@@ -4511,6 +4513,13 @@ class CliTests(unittest.TestCase):
             prompts.append(method)
             if on_submit is not None:
                 on_submit()
+            if wait_for_deadline.is_set():
+                loop = asyncio.get_running_loop()
+                clock = loop.time
+                with mock.patch.object(loop, "time", side_effect=lambda: clock() + (61 if advance_deadline.is_set() else 0)):
+                    deadline_loop.append(loop)
+                    deadline_submitted.set()
+                    await asyncio.Future()
             text = params["prompt"][0]["text"]
             approved = json.loads(text.split("Approved source manifest: ", 1)[1].split("\n\n", 1)[0])
             cited = []
@@ -4561,19 +4570,24 @@ class CliTests(unittest.TestCase):
                 saved = request(lobby, "editor-save", path=path, expected_sha256=original["sha256"], buffer=outline)
                 self.assertEqual(saved["status"], "completed")
 
-                def review(attached=lobby):
-                    started = request(attached, "editor-advice-start", action="editor-review", document_path=path, arguments={
+                def start_review(attached):
+                    return request(attached, "editor-advice-start", action="editor-review", document_path=path, arguments={
                         "agent_id": PLOT_ARCHITECT, "path": path, "expected_sha256": saved["document"]["sha256"],
                         "sources": [], "line_range": {"start": 1, "end": 2},
-                    })
+                    })["request_id"]
+
+                def finish_review(attached, request_id):
                     deadline = monotonic() + 5
                     while monotonic() < deadline:
-                        settled = request(attached, "editor-advice-poll", request_id=started["request_id"])
+                        settled = request(attached, "editor-advice-poll", request_id=request_id)
                         self.assertNotIn("authentication", settled)
                         if settled["state"] in {"completed", "failed", "cancelled", "awaiting_decision"}:
                             return settled
                         sleep(0.01)
                     self.fail(f"Review did not settle: {settled}")
+
+                def review(attached=lobby):
+                    return finish_review(attached, start_review(attached))
 
                 def await_offers(selected_model):
                     deadline = monotonic() + 5
@@ -4685,7 +4699,6 @@ class CliTests(unittest.TestCase):
                     replacement = lobby._session._profiles[PLOT_ARCHITECT]
                     self.assertEqual((replacement.provider, replacement.model, replacement.effort),
                                      ("antigravity", replacement_model, "high"))
-                    confirmed = preference.read_bytes()
                     self.assertEqual(prompts, ["session/prompt"] * 2)
                     configuration_start = len(requested_configurations)
                     accepted = review()
@@ -4693,12 +4706,41 @@ class CliTests(unittest.TestCase):
                     self.assertNotEqual(accepted["request_id"], denied["request_id"])
                     self.assertEqual(prompts, ["session/prompt"] * 3)
                     self.assertEqual(requested_configurations[configuration_start:], [(replacement_model, "high")])
+
+                    wait_for_deadline.set()
+                    timed_request = start_review(lobby)
+                    self.assertTrue(deadline_submitted.wait(5))
+                    request(lobby, "timeout", value="180")
+                    self.assertEqual(request(lobby)["timeoutSeconds"], 180)
+                    self.assertEqual(request(lobby, "editor-advice-poll", request_id=timed_request)["request_id"], timed_request)
+                    deadline_loop[0].call_soon_threadsafe(advance_deadline.set)
+                    timed_out = finish_review(lobby, timed_request)
+                    wait_for_deadline.clear()
+                    self.assertEqual(timed_out["state"], "failed", timed_out)
+                    self.assertIn("60", timed_out["outcome"]["message"])
+                    self.assertEqual(lobby._session.load_document(path).text, outline)
+                    history = request(lobby, "editor-history-list", conversation_id=None, agent_id=PLOT_ARCHITECT,
+                                      activity=None, limit=50, before=None)["entries"]
+                    timeout_events = []
+                    for entry in history:
+                        if entry["status"] == "failed":
+                            detail = request(lobby, "editor-history-read", record_id=entry["record_id"])
+                            for event in detail["events"]:
+                                if event["label"] == "응답 시간 초과":
+                                    timeout_events.append(request(lobby, "editor-history-event", record_id=entry["record_id"],
+                                                                  event_index=event["ordinal"])["content"])
+                    self.assertEqual([event["timeout_seconds"] for event in timeout_events], [60])
+                    recovered = review()
+                    self.assertEqual(recovered["state"], "completed", recovered)
+                    self.assertNotEqual(recovered["request_id"], timed_request)
+                    self.assertEqual(prompts, ["session/prompt"] * 5)
+                    confirmed = preference.read_bytes()
                     request(lobby, "back")
                     with contextlib.closing(writing_desktop._DesktopLobby(root, None)) as reopened:
                         request(reopened, "open-session", name="probe-handoff")
                         self.assertEqual(reopened._session._profiles, {**profiles, PLOT_ARCHITECT: replacement})
                         self.assertEqual(preference.read_bytes(), confirmed)
-                        self.assertEqual(prompts, ["session/prompt"] * 3)
+                        self.assertEqual(prompts, ["session/prompt"] * 5)
                     try:
                         for damage, expected in (
                             ({"effort_model": model}, (replacement_model, None)),
