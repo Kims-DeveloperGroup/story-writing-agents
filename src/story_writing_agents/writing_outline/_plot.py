@@ -40,13 +40,14 @@ from ._references import (
     OutlineProviderResult, OutlineReference, OutlineReferenceIndex, build_reference_index,
     history_reference_json, review_reference_json, relevant_scopes,
 )
+from ._guide_admission import GUIDE_SCALAR_EFFECTS, valid_current_author_quote
 from ._work import (
     MAX_BASIS_IDEAS, MAX_BASIS_REFERENCES, MAX_BASIS_SCOPES, MAX_BASIS_UNAVAILABLE, QUESTION_KINDS,
 )
 from ._review import (
     ISSUE_KEY_PATTERN, MAX_TODO_EVIDENCE_QUOTES, MAX_TODO_QUOTE_LENGTH, QUALITY_AXES,
     OutlineReviewState, OutlineTodoStatus, conditional_review_scopes, evaluation_keys, is_current_scope,
-    omitted_optional_scopes, optional_scope_blank, quality_scope_written, review_payload, scope_is_omitted,
+    omitted_optional_scopes, optional_scope_blank, quality_missing_scopes, quality_scope_written, review_payload, scope_is_omitted,
     scope_keys, todo_status, _structural_todos,
 )
 
@@ -118,16 +119,34 @@ _SUPPORT = {
         "the section remains incomplete. Explain any wider effects as advice and TODOs. Ask for "
         "additional information or a creative decision only when needed. Follow explicit writer "
         "requests before continuing the current TODO, prerequisites, open required work and "
-        "optional improvements. focus_requested is an explicit writer selection; current_section "
+        "optional improvements. If the writer explicitly wants only to discuss a section and declines evaluation, "
+        "continue that topic as advice or a question. Keep any new concerns in the answer; leave assessments and "
+        "task changes empty unless the writer separately requests them. Apply this also after routing to the section. "
+        "focus_requested is an explicit writer selection; current_section "
         "in previous_review is the continuing work context. For a new author request to change "
         "sections, reply with that section even if it has no TODO; use overall for an explicit "
         "whole-outline direction. Do not recommend deferred, completed, excluded or withdrawn tasks. "
         "Creative discussion can propose alternatives, but use only supplied or author-confirmed "
         "facts in a writing proposal. Keep undecided ideas distinct from confirmed facts. "
         "Only author_input is the current author statement. Earlier dialogue, review and draft are "
-        "context. Confirmation and rejection require an exact quote of an explicit choice or "
-        "unambiguous stated fact in author_input. Maybe, perhaps, questions, hypothetical and "
-        "tentative statements are pending; do not strip uncertainty from a quote. "
+        "context. Interpret the full current utterance, including negation, reported speech, conditions and questions. "
+        "Quote an exact current excerpt for a choice you identified. Creative preferences, exploration and suggestions "
+        "do not confirm a particular story decision. Leave those ideas pending or record the creative intent. "
+        "An explicit choice still counts when a title or quoted passage contains a question mark. "
+        "For an added section outside the preset, author_scope names that exact section and quotes the current direct "
+        "request to draft or add it. A mention, comparison, prohibition, or quoted request does not authorize a proposal. "
+        "Use null for author_scope without such a request or when the writer explicitly selected the scope. "
+        "In dependencies declare each meaningful output using {effect, requires}. Use requires:[] only when that result "
+        "stands independently. Reference effects the result relies on, including a decision or a prior finding in this "
+        "response. Keys message, question, proposal, suggested_preset, switch, author_scope, evaluation_request, "
+        "work_transition, recommendation, review_recommendation, continuity_basis and relationship_review refer to those "
+        "output parts. The context_updates effect covers only focus, detail, intent, open questions and next direction. "
+        "An idea entry does not activate that effect. Use idea:<zero-based index> for a new idea, idea:<existing ID> for an idea change, "
+        "new_todo:<zero-based index>, todo:<existing ID>, assessment:<section>, impact:<section> and item_review:<section>. "
+        "If the first new idea records the author's title choice, declare idea:0 separately and list idea:0 in requires "
+        "for any message that reports the title was confirmed. Declare message and question independently only if the text "
+        "is still accurate without a rejected decision. "
+        "Declare all dependencies of proposed text, judgments, task changes and requests. A null or unchanged effect cannot be a prerequisite. "
         "Use context_updates.ideas only for new ideas with idea_id null. Use existing_ideas for "
         "updates to previously offered idea IDs; return null for every unchanged idea. Without "
         "author_input, leave confirmed and rejected existing ideas null. Existing pending ideas "
@@ -525,7 +544,7 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "not a question about recommendation. State why a recommendation helps. Return work_transition only when "
             "the current author clearly chooses another known open TODO or directly chooses a valid outline scope. Use its "
             "actual work_key (todo:<ID> for a specific task, scope:<key> for direct scope work) and exact current author's "
-            "direct-request statement as author_evidence. If the writer names a specific available TODO, locate its exact "
+            "direct-request excerpt as author_evidence. If the writer names a specific available TODO, locate its exact "
             "title and identity in outline/index and outline/review and use todo:<ID>, even if the scope also matches. "
             "Use a scope when the writer selects that outline target generally without naming a specific task. "
             "inspection_scope is the item the writer is viewing and may give meaning to 'this item'; it does not select work. "
@@ -537,7 +556,7 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "Identify the destination named in the actual direction to change work. A secondary field mentioned for comparison, "
             "as in 'move to the destination and check what overlaps with the resolution', is not the destination. "
             "If the actual destination is ambiguous or cannot be selected, keep the current work and ask or explain; do not "
-            "substitute an available comparison field. Quote the complete statement selecting the destination as author_evidence. "
+            "substitute an available comparison field. Quote the exact excerpt selecting the destination as author_evidence. "
             "Carry a separate destination topic statement as continuation_input when it stands on its own. "
             "For a request to return to an earlier ongoing TODO, use its existing identity from the dialogue and TODO records. "
             "Use null for hypothetical, negated or merely quoted choices, "
@@ -550,9 +569,8 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "substantive meaning are joined. Do not produce a creative answer, question, or proposal in the routing turn. "
             "If the author separately completed a decision in the current TODO before switching, preserve its explicit "
             "originating disposition with exact current draft evidence and a confirmed or rejected context update whose "
-            "author_evidence quotes the complete, separate author statement making that origin choice. Its words must not "
-            "overlap the selection statement or the destination direction. An origin clause inside the selection statement "
-            "does not provide separate decision authority. A bare selection provides no origin decision authority. "
+            "author_evidence quotes the distinct current author excerpt making that origin choice. Its words must not "
+            "overlap the selection evidence or the destination direction. A bare selection provides no origin decision authority. "
             "Do not invent a task or decide an unrelated issue here. "
             "On an author_transition start, the writer already selected the work; continue directly without repeating the "
             "transition. The original author_input, if present, is the recorded transition author turn. Its "
@@ -566,12 +584,9 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "acknowledge that choice and continue the current creative discussion. A recommendation never authorizes automatic review. "
             "Classify the current author's own explicit request in evaluation_request. Use reevaluate only when the author "
             "directly requests whole-outline evaluation now, confirm_completion only when the author explicitly asks to "
-            "check whether the whole outline is complete now, and none otherwise. Use the entire containing statement as "
-            "the exact author_evidence, preserving negation, conditions and question punctuation. Interpret the entire "
-            "current utterance: a hypothetical, negated or merely quoted request, indirect mention, deferred request, "
-            "recommendation, or question about why evaluation is useful is not an instruction to evaluate. Quote only the "
-            "complete direct-request statement, not the rest of a longer message. If that single statement is longer than "
-            "the evidence limit, give an exact bounded excerpt of the explicit directive while interpreting the entire statement. "
+            "check whether the whole outline is complete now, and none otherwise. Interpret the entire current utterance, "
+            "including negation, conditions, reported speech and questions. A hypothetical, deferred request or a recommendation "
+            "does not request an evaluation. For an actual direct request quote its exact bounded author_evidence excerpt. "
             "Do not infer authority from history, proposal feedback "
             "reason, or your own review_recommendation. For none return an empty author_evidence string. For a direct "
             "request acknowledge it in the dialogue; the app will invoke separate whole evaluation or reuse a valid review "
@@ -608,8 +623,14 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "exact anchors, prioritizing the most consequential issue. For connections ground both ends of the same link, using separate anchors when they occur in separate passages, "
             "including the affected missing target when genuinely blank. Quote the relevant text verbatim in its exact scope. "
             "For a clear outcome explain why each judgment holds using a positive representative example. "
-            "Use stable issue keys beginning quality.roles. or quality.connections. for matching new TODOs. Use the most "
-            "relevant axis and existing issue identity when both axes touch one fix. For improvement include the affected "
+            "For each axis list its current linked work in work_refs: todo:<ID> for existing work and issue:<issue_key> "
+            "for a new task in this response. If a required structural target is truly unwritten, identify it in missing_scopes "
+            "and cite that precise position as a null-quote anchor. For a missing core connection endpoint, its current "
+            "scope assessment must cite the other anchor's exact scope and quote as related_evidence, or linked work "
+            "must include both endpoint scopes. A gap unrelated to this axis cannot support it. "
+            "Clear uses empty links. Improvement connects to open improvement work and no required gap. Required connects to "
+            "open required work or its precise structural absence. Both axes may name the same task; keep one task identity. "
+            "Do not connect resolved, withdrawn, completed or excluded tasks. For improvement include the affected "
             "passages, concrete effect, and a specific question (decision) or meaning-preserving edit direction (writing). "
             "Do not create two tasks for a single fix or report an axis clear with a matching active issue. "
             "In field_roles.conditional_gaps list each independently unmet conditional target activated by the current draft, "
@@ -961,10 +982,14 @@ def continuity_keys(basis: dict[str, object]) -> tuple[str, ...]:
 
 def _quality_review_schema(
     structure: OutlineStructure, scopes: tuple[str, ...], target_scopes: tuple[str, ...],
-    definitions: dict[str, object],
+    definitions: dict[str, object], work_ids: tuple[str, ...],
 ) -> dict[str, object]:
-    written = tuple(key for key in scopes if quality_scope_written(structure, key))
-    missing = tuple(key for key in scopes if key not in written)
+    mechanical_missing = quality_missing_scopes(structure)
+    # Unwritten repeat groups can be structural gaps without being individual
+    # assessment targets. Only concrete, independently known gaps qualify.
+    quality_scopes = tuple(dict.fromkeys((*scopes, *(key for key in target_scopes if key in mechanical_missing))))
+    written = tuple(key for key in quality_scopes if quality_scope_written(structure, key))
+    missing = tuple(key for key in quality_scopes if key not in written)
     conditional = set(conditional_review_scopes(structure, scopes))
     variants, scope_variants, conditional_variants = [], [], []
     for name, keys, quote in (
@@ -991,27 +1016,50 @@ def _quality_review_schema(
     if structure.structured:
         # Share the leaf scope IDs with existing evidence; counting them twice
         # would lower Codex's capacity for outlines with repeated records.
-        residual = tuple(key for key in target_scopes if key not in scopes)
+        residual = tuple(key for key in target_scopes if key not in quality_scopes)
         if residual:
             scope_variants.append(_enum(residual))
         definitions["targetScope"] = scope_variants[0] if len(scope_variants) == 1 else {"anyOf": scope_variants}
     definitions["qualityAnchor"] = variants[0] if len(variants) == 1 else {"anyOf": variants}
-    observation = {
-        "conclusion": _guide_text(300),
-        "anchors": {**_array({"$ref": "#/$defs/qualityAnchor"}, 2), "minItems": 1},
-    }
-    statuses = ("clear", "improvement", "required")
+    new_work = {**_text(166), "pattern": "^issue:" + ISSUE_KEY_PATTERN[1:]}
+    definitions["qualityWorkRef"] = (
+        {"anyOf": [_exact_scope_pattern(work_ids), new_work]} if work_ids else new_work
+    )
+    work_refs = _array({"$ref": "#/$defs/qualityWorkRef"}, 64)
     empty = _array(_NULL, 0)
-    field_roles = _object(status=_enum(statuses), **observation, conditional_gaps=empty)
-    if conditional_variants:
-        gap_scope = conditional_variants[0] if len(conditional_variants) == 1 else {"anyOf": conditional_variants}
-        field_roles = {"anyOf": [
-            _object(status=_enum(statuses[:2]), **observation, conditional_gaps=empty),
-            _object(status=_enum(("required",)), **observation, conditional_gaps=_array(gap_scope, len(conditional))),
-        ]}
+    concrete_missing = tuple(key for key in missing if key in mechanical_missing)
+    missing_refs = _array(_exact_scope_pattern(concrete_missing), 2) if concrete_missing else empty
+
+    def findings(conditional_scope: dict[str, object] | None = None) -> dict[str, object]:
+        base = {
+            "conclusion": _guide_text(300),
+            "anchors": {**_array({"$ref": "#/$defs/qualityAnchor"}, 2), "minItems": 1},
+        }
+        optional_gaps = (_array(conditional_scope, len(conditional)) if conditional_scope is not None else empty)
+
+        def finding(
+            status: str, work: dict[str, object], absences: dict[str, object],
+        ) -> dict[str, object]:
+            item = _object(status=_enum((status,)), **base, work_refs=work, missing_scopes=absences)
+            if conditional_scope is not None:
+                item = _object(**item["properties"], conditional_gaps=optional_gaps if status == "required" else empty)
+            return item
+
+        nonempty_work = {**work_refs, "minItems": 1}
+        variants = [
+            finding("clear", empty, empty),
+            finding("improvement", nonempty_work, empty),
+            finding("required", nonempty_work, missing_refs),
+        ]
+        if concrete_missing:
+            variants.append(finding("required", empty, {**missing_refs, "minItems": 1}))
+        return {"anyOf": variants}
+
+    gap_scope = {"anyOf": conditional_variants} if len(conditional_variants) > 1 else (
+        conditional_variants[0] if conditional_variants else _NULL
+    )
     definitions["qualityReview"] = _object(
-        field_roles=field_roles,
-        core_connections=_object(status=_enum(statuses), **observation),
+        field_roles=findings(gap_scope), core_connections=findings(),
     )
     return {"$ref": "#/$defs/qualityReview"}
 
@@ -1307,6 +1355,22 @@ def _guide_schema(
                 work_key=_enum(transition_keys), author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE),
                 continuation_input=_nullable(_guide_text(_MAX_EVALUATION_EVIDENCE)),
             ))
+        author_scope = _NULL
+        if author_input is not None and not author_transition and author_sections:
+            author_scope = _nullable(_object(scope=_enum(author_sections),
+                                             author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE)))
+        known_effects = (
+            *GUIDE_SCALAR_EFFECTS,
+            *("idea:" + key for key in existing_ideas),
+            *("todo:" + key for key in dispositions),
+            *(prefix + key for prefix in ("assessment:", "impact:") for key in assessment_scopes),
+            *("item_review:" + key for key in (item_action["required_scopes"] if item_action else ())),
+        )
+        indexed_effect = {
+            **_text(11), "pattern": r"^(?:idea|new_todo):(?:[0-9]|[1-5][0-9]|6[0-3])\z",
+        }
+        definitions["guideEffect"] = {"anyOf": [_exact_scope_pattern(known_effects), indexed_effect]}
+        effect_key = {"$ref": "#/$defs/guideEffect"}
         body = _object(
             **common, question=_nullable(_object(kind=_enum(QUESTION_KINDS), text=_guide_text())),
             continuity_basis=_object(
@@ -1326,7 +1390,8 @@ def _guide_schema(
                                            related_evidence={**related_evidence, "minItems": 1}), len(assessment_scopes)),
             review_recommendation=_nullable(_guide_text()),
             evaluation_request=evaluation_request,
-            work_transition=work_transition,
+            work_transition=work_transition, author_scope=author_scope,
+            dependencies=_array(_object(effect=effect_key, requires=_array(effect_key, 64)), 512),
         )
     else:
         insufficient = _object(coverage=_enum(("insufficient",)), reason=_guide_text(),
@@ -1334,7 +1399,8 @@ def _guide_schema(
         if structure.preset is not None:
             complete = _object(coverage=_enum(("complete",)), reason=_guide_text(),
                                overall_observation=_guide_text(), scope_assessments=scope_assessments,
-                               quality_review=_quality_review_schema(structure, assessment_scopes, scopes, definitions))
+                               quality_review=_quality_review_schema(structure, assessment_scopes, scopes, definitions,
+                                                                    recommendation_ids))
             evaluation = {"anyOf": [complete, insufficient]}
         else:
             evaluation = insufficient
@@ -1420,7 +1486,7 @@ def _source_payload(units: tuple[SourceUnit, ...]) -> dict[str, object]:
     }
 
 
-def _explicit_foreign_sections(structure: OutlineStructure, focus: str | None, answer: str | None) -> tuple[str, ...]:
+def _foreign_section_candidates(structure: OutlineStructure, focus: str | None, answer: str | None) -> tuple[str, ...]:
     if structure.preset is None:
         return ()
     selected = focus.split("/", 1)[0] if focus is not None else ""
@@ -1467,9 +1533,9 @@ def guide_request(
 ) -> OutlineRequest:
     required = {key: {"status": structure.structural_status(key)} for key in evaluation_keys(structure)}
     current_focus = focus or (review.current_section if review else None)
-    foreign_sections = _explicit_foreign_sections(structure, focus, answer)
-    # A retained work selection does not override a writer's expressly named
-    # additional section. An explicit focus in this request remains binding.
+    foreign_sections = _foreign_section_candidates(structure, focus, answer)
+    # Names make possible targets expressible. Publication still requires a
+    # current author scope proof or an explicit focus for the actual edit.
     author_sections = foreign_sections if focus is None and answer is not None and not reevaluate else ()
     allowed = relevant_scopes(structure, None, ())
     review_context = review_payload(review)
@@ -1547,6 +1613,8 @@ def guide_request(
     if not reevaluate:
         if inspection_scope is not None:
             payload["inspection_scope"] = inspection_scope
+        if author_sections and not continued:
+            payload["author_scope_candidates"] = author_sections
         basis_ideas = tuple(idea.id for idea in (() if review is None else review.working_context.ideas)
                             if idea.status in ("confirmed", "rejected"))
         basis_references = tuple(entry["key"] for entry in continuity_references)
@@ -1727,46 +1795,10 @@ def _valid_json_scalars(value: object) -> bool:
     return True
 
 
-def _valid_current_author_quote(
-    evidence: str, author_input: str | None, *, independent_of: tuple[str, ...] = (),
-) -> bool:
-    if author_input is None or not evidence.strip():
-        return False
-    other_spans = tuple(
-        (match.start(), match.start() + len(quote))
-        for quote in independent_of
-        for match in re.finditer(r"(?=" + re.escape(quote) + ")", author_input)
-    )
-    # A complete statement may be unpunctuated or part of a longer author
-    # message. An extracted fragment cannot turn a containing negation into
-    # a directive. Semantic classification still belongs to Plot.
-    boundaries = ".!?。！？\r\n"
-    for match in re.finditer(re.escape(evidence), author_input):
-        if any(match.start() < end and start < match.end() for start, end in other_spans):
-            continue
-        before = author_input[:match.start()].rstrip(" \t")
-        after = author_input[match.end():].lstrip(" \t")
-        starts = not before or before[-1] in boundaries or evidence.startswith(("\r", "\n"))
-        ends = not after or after[0] in boundaries or evidence.rstrip(" \t")[-1] in boundaries
-        if starts and ends:
-            return True
-        if independent_of:
-            continue
-        # A single unusually long statement cannot fit the bounded response
-        # quote. Permit an exact excerpt only when that containing statement
-        # itself exceeds the bound, leaving its full semantics to Plot.
-        left = max(author_input.rfind(stop, 0, match.start()) for stop in boundaries) + 1
-        following = (author_input.find(stop, match.start()) for stop in boundaries)
-        right = min((position + 1 for position in following if position >= 0), default=len(author_input))
-        if match.end() <= right and len(author_input[left:right].strip()) > _MAX_EVALUATION_EVIDENCE:
-            return True
-    return False
-
-
 def _valid_evaluation_request(value: dict[str, str], author_input: str | None) -> bool:
     if value["kind"] == "none":
         return value["author_evidence"] == ""
-    return _valid_current_author_quote(value["author_evidence"], author_input)
+    return valid_current_author_quote(value["author_evidence"], author_input)
 
 
 def quality_response_error(request: OutlineRequest, response: object) -> str | None:
@@ -1804,7 +1836,7 @@ def validate_response(request: OutlineRequest, response: object) -> None:
         transition = response["work_transition"]
         if (not _valid_evaluation_request(response["evaluation_request"], author_input)
                 or transition is not None and (
-                    not _valid_current_author_quote(transition["author_evidence"], author_input)
+                    not valid_current_author_quote(transition["author_evidence"], author_input)
                     or transition["continuation_input"] is not None and transition["continuation_input"] not in author_input
                 )):
             raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")

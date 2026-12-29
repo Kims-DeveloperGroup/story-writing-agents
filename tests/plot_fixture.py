@@ -77,8 +77,9 @@ def plot_fixture_quality(turn, assessments):
                    for scope in scope_keys(definitions.get("qualityMissingScope", {}))[:2 - len(anchors)])
     return {
         "field_roles": {"status": "clear", "conclusion": "Fixture checked field roles.", "anchors": anchors[:1],
-                        "conditional_gaps": []},
-        "core_connections": {"status": "clear", "conclusion": "Fixture checked outline connections.", "anchors": anchors},
+                        "conditional_gaps": [], "work_refs": [], "missing_scopes": []},
+        "core_connections": {"status": "clear", "conclusion": "Fixture checked outline connections.", "anchors": anchors,
+                             "work_refs": [], "missing_scopes": []},
     }
 
 
@@ -98,7 +99,8 @@ def plot_fixture_reply(turn, reply):
             disposition.setdefault("work_type", "writing")
             disposition.setdefault("prerequisite_issue_keys", [])
     if turn.phase == "review":
-        for key in ("question", "focus", "detail", "suggested_preset", "switch", "proposal", "context_updates", "evaluation_request", "work_transition", "continuity_basis"):
+        for key in ("question", "focus", "detail", "suggested_preset", "switch", "proposal", "context_updates", "evaluation_request", "work_transition", "continuity_basis",
+                    "author_scope", "dependencies"):
             result.pop(key, None)
         evaluation = result["evaluation"]
         if evaluation["coverage"] == "insufficient":
@@ -134,6 +136,8 @@ def plot_fixture_reply(turn, reply):
         result.setdefault("review_recommendation", None)
         result.setdefault("evaluation_request", {"kind": "none", "author_evidence": ""})
         result.setdefault("work_transition", None)
+        result.setdefault("author_scope", None)
+        result.setdefault("dependencies", [])
         basis = result.get("continuity_basis", [])
         if isinstance(basis, list):
             offered = {"scopes": [], "ideas": [], "references": [], "unavailable": []}

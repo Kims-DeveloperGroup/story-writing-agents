@@ -2577,6 +2577,7 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
                                  "later_document": "Manuscript.", "condensed_version": "Bread scent."}}
             return {
                 "message": "Develop the intention.", "question": None, "focus": selected, "detail": None,
+                "dependencies": [{"effect": "message", "requires": []}],
                 "assessment": {key: {"satisfied": key in evidence, "evidence": evidence.get(key), "reason": "Verified."}
                                for key in payload["required"]},
                 "suggested_preset": None, "switch": None,
