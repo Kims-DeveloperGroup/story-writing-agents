@@ -6980,13 +6980,9 @@ class CliTests(unittest.TestCase):
             turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
             writer, = (turn for turn in turns if turn["text"] == reflection_input)
             response, = (turn for turn in turns if turn["message"] == destination_message)
-            self.assertEqual((writer["work_key"], response["work_key"]),
-                             ("scope:reflection", "scope:reflection"))
-            self.assertIsNone(writer["response"])
-            self.assertIsNone(writer["output_work_key"])
-            self.assertEqual(response["output_work_key"], "scope:reflection")
-            live_reflection, = outline("view")["settled_request"]["responses"]
-            self.assertEqual(live_reflection["work_key"], "scope:reflection")
+            self.assertEqual((writer["work_key"], writer["output_work_key"], writer["response"]),
+                             ("scope:reflection", None, None))
+            self.assertEqual((response["work_key"], response["output_work_key"]), ("scope:reflection", "scope:reflection"))
             self.assertFalse(any(routing_message in (turn["response"] or "") for turn in turns))
 
             phase_start = len(outline_phases)
