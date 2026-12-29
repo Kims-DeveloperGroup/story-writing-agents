@@ -30,10 +30,12 @@ from .interactive_terminal import (
     build_stream_terminal,
 )
 from .interactive_terminal.selected_commit_view import SelectedCommitView
+from .provider_catalog import ProviderCatalogState
 from .workspace.schema import validate_workspace_identifier
 from .workspace.session_resources import require_ready_session_resources
 from .workspace.writing_workspace import initialize_writing_workspace, require_writing_workspace, workspace_format
 from .writing_advice import AdviceMessage
+from .writing_advice_availability import AvailabilityState
 from .writing_advice_catalog import WritingAdviceCatalog
 from .writing_command_requests import WritingCommandRequests
 from .writing_command_terminal import run_file_command
@@ -595,11 +597,18 @@ class _WritingMenu:
         discovery = self.catalog.snapshot()
         settings = self.settings.for_catalog(discovery)
         profile = next(choice for choice in settings.agent_choices(self.root) if choice["agent"] == agent)
-        if profile["provider"] == "antigravity" and field in ("model", "effort"):
-            discovery = self.catalog.antigravity_snapshot(self.root, profile["model"], retry_failed=True)
-            settings = self.settings.for_catalog(discovery)
-        catalog = discovery.catalog if discovery is not None else None
+        agy = profile["provider"] == "antigravity"
         empty = None
+        missing = "지원 여부 미확인"
+        if agy and field in ("model", "effort"):
+            discovery = self.catalog.antigravity_snapshot(self.root, profile["model"])
+            _, decisions, (discovery,) = self.settings.execution_with_qualified_catalogs(self.root, (discovery,))
+            if decisions[agent].state is AvailabilityState.UNAVAILABLE:
+                empty = "현재 사용 불가 · 기본값 선택"
+                missing = "저장값"
+            elif discovery is not None and discovery.state is ProviderCatalogState.AUTHENTICATION_REQUIRED:
+                empty = "AGY Google 로그인 필요"
+        catalog = discovery.catalog if discovery is not None else None
         match field:
             case "provider":
                 title = "제공자"
@@ -609,11 +618,14 @@ class _WritingMenu:
                 options = tuple(Choice(f"value:{model.identity}", model.label) for model in catalog.models) if catalog else ()
             case "effort":
                 title = "추론 수준"
-                model = catalog.model_for(profile["model"]) if catalog is not None else None
+                model = catalog.model_for(profile["model"]) if catalog is not None and discovery is not None and (
+                    not agy or discovery.effort_model == profile["model"]
+                ) else None
                 options = tuple(Choice(f"value:{effort.identity}", effort.label) for effort in model.efforts) if model else ()
-                if not options and catalog is not None:
-                    empty = ("이 모델의 추론 수준 미확인" if profile["provider"] == "antigravity" else
-                             "이 모델의 추론 수준 없음") if model else "목록에서 모델 선택"
+                if not options and catalog is not None and empty is None:
+                    empty = "이 모델의 추론 수준 미확인" if agy else (
+                        "이 모델의 추론 수준 없음" if model else "목록에서 모델 선택"
+                    )
             case _:
                 raise ValueError("에이전트 설정을 선택하세요.")
         if not options:
@@ -626,7 +638,7 @@ class _WritingMenu:
         current = profile[f"{field}Override"]
         selected = "default" if current is None else f"value:{current}"
         if current is not None and not any(item.identity == selected for item in choices):
-            choices += (Choice(selected, f"{current} · 지원 여부 미확인", enabled=False),)
+            choices += (Choice(selected, f"{current} · {missing}", enabled=False),)
         if not any(item.enabled and item.identity == selected for item in choices):
             selected = None
         action = self.ui.choose(

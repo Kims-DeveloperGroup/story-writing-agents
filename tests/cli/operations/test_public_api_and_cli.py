@@ -3247,7 +3247,9 @@ class CliTests(unittest.TestCase):
         from story_writing_agents import writing_advice_catalog as advice_catalog
         from story_writing_agents import writing_advice_preferences, writing_desktop as desktop
         from story_writing_agents.agents import CHARACTER_CUSTODIAN, LEAD_ORCHESTRATOR
+        from story_writing_agents.interactive_terminal import MenuTheme
         from story_writing_agents.writing_cli_settings import AdviceSettings
+        from story_writing_agents.writing_cli_terminal import _WritingMenu
         from story_writing_agents.provider_catalog import (
             ProviderCatalog, ProviderCatalogDiscovery, ProviderCatalogState, ProviderEffort, ProviderModel,
         )
@@ -3316,7 +3318,8 @@ class CliTests(unittest.TestCase):
                 mock.patch.object(capabilities, "current_antigravity_authorization_generation",
                                   return_value=observed.authorization_generation) as generation,
                 mock.patch.object(capabilities, "observe_antigravity_capabilities",
-                                  side_effect=(observed, omitted, AdvisoryProviderAuthenticationRequired("Sign in"))) as observe,
+                                  side_effect=(observed, omitted, replace(omitted, unavailable_model=selected.identity),
+                                               AdvisoryProviderAuthenticationRequired("Sign in"))) as observe,
                 contextlib.closing(desktop._DesktopLobby(isolated, None)) as lobby,
             ):
                 observe.assert_not_awaited()
@@ -3374,14 +3377,51 @@ class CliTests(unittest.TestCase):
                 refreshed_catalog = refreshed["catalogsByAgent"][CHARACTER_CUSTODIAN]
                 self.assertEqual((refreshed_catalog["state"], refreshed_catalog["availability"]), ("ready", "unknown"))
                 self.assertEqual([model["identity"] for model in refreshed_catalog["models"]], [alternative.identity])
+                terminal = mock.Mock()
+                terminal.choose.return_value = "back"
+                menu = _WritingMenu(isolated, terminal, intact, preference=isolated / "theme",
+                                    theme=MenuTheme.LIGHT, catalog=lobby._catalog)
+
+                def terminal_choices(field):
+                    menu._show_agent_values(CHARACTER_CUSTODIAN, field)
+                    return {choice.identity: (choice.label, choice.enabled) for choice in terminal.choose.call_args.args[1]}
+
+                self.assertEqual(terminal_choices("model")["value:other-A"], ("other-A · 지원 여부 미확인", False))
+                revision = read_agy()
+                request(lobby, recheck=True)
+                self.assertIsNot(await_snapshot(read_agy), revision)
+                denied = request(lobby)
+                self.assertEqual(denied["agents"], initial["agents"])
+                self.assertEqual(denied["catalogsByAgent"][CHARACTER_CUSTODIAN]["availability"], "unavailable")
+                denied_choices = terminal_choices("model")
+                self.assertEqual(denied_choices["value:other-A"], ("other-A · 저장값", False))
+                self.assertEqual(denied_choices["unavailable"], ("현재 사용 불가 · 기본값 선택", False))
+                self.assertEqual(denied_choices["default"], ("기본값", True))
+                self.assertEqual(denied_choices["value:new-A"], ("New AGY", True))
+                qualified_denial = read_agy()
+                unqualified_model = replace(selected, default_effort=None, efforts=())
+                later_offer = replace(qualified_denial, unavailable_model=None, effort_model=alternative.identity,
+                                      catalog=ProviderCatalog("antigravity", (unqualified_model, alternative)))
+                for snapshots in ((qualified_denial, later_offer), (later_offer, qualified_denial)):
+                    _, decisions, _ = intact.execution_with_qualified_catalogs(isolated, snapshots)
+                    self.assertIs(decisions[CHARACTER_CUSTODIAN].state, AvailabilityState.UNKNOWN)
+                qualified_effort = replace(
+                    qualified_denial, unavailable_model=None, effort_model=selected.identity,
+                    effort_options_complete=True, catalog=later_offer.catalog,
+                )
+                with mock.patch.object(lobby._catalog, "antigravity_snapshot", return_value=qualified_effort):
+                    effort_choices = terminal_choices("effort")
+                    self.assertEqual(effort_choices["value:max"], ("max · 저장값", False))
+                    self.assertEqual(effort_choices["default"], ("기본값", True))
                 generation.return_value = None
                 request(lobby, recheck=True)
                 self.assertIs(await_snapshot(read_agy).state, ProviderCatalogState.AUTHENTICATION_REQUIRED)
                 signed_out = request(lobby)
                 self.assertEqual(signed_out["agents"], initial["agents"])
                 self.assertEqual(signed_out["catalogsByAgent"][CHARACTER_CUSTODIAN]["state"], "authentication_required")
-                self.assertEqual([call.args for call in observe.await_args_list], [(agy_identity.path,)] * 3)
-                self.assertEqual([call.kwargs["selected_model"] for call in observe.await_args_list], ["other-A"] * 3)
+                self.assertEqual(terminal_choices("model")["unavailable"], ("AGY Google 로그인 필요", False))
+                self.assertEqual([call.args for call in observe.await_args_list], [(agy_identity.path,)] * 4)
+                self.assertEqual([call.kwargs["selected_model"] for call in observe.await_args_list], ["other-A"] * 4)
                 self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 10 for call in observe.await_args_list))
                 self.assertEqual(current.read_bytes(), confirmed_bytes)
 
