@@ -17,7 +17,8 @@ from .writing_editor_advice_panel import (
     AdviceBounds,
     AdvicePanel,
     AdviceTranscript,
-    advice_text_lines,
+    ResponseFooterRow,
+    advice_text_rows,
     cell_width,
     history_warning_lines,
     ready_advice,
@@ -269,10 +270,10 @@ class InlineAdvice:
                     panel.line(start + offset, line, col=col, role="warning")
                 top = max(top, start + len(warnings))
             note_text = (note, response_metadata) if response_metadata is not None else note
-            note_lines = advice_text_lines(note_text, w - int(not compact)) if note_text else []
+            note_lines = advice_text_rows(note_text, w - int(not compact)) if note_text else []
             note_count = min(4, len(note_lines), max(0, bottom - top - button_h - 1))
             for i, line in enumerate(note_lines[note_first:note_first + note_count]):
-                panel.line(top + i, line, col=int(not compact))
+                panel.content_line(top + i, line, col=int(not compact))
             top += note_count
             available = bottom - top
             count = max(1, min(panel.keys.capacity, (available - button_h) // stride + 1))
@@ -641,7 +642,7 @@ class InlineAdvice:
         first = 0
         focus = "back"
         previous = None
-        lines: list[str] = []
+        lines: list[str | ResponseFooterRow] = []
         wrapped_width = None
         while True:
             bounds = self._host.advice_bounds()
@@ -661,7 +662,7 @@ class InlineAdvice:
                     panel.line(start + offset, line, col=col, role="warning")
                 top = max(top, start + len(warnings))
             if width != wrapped_width:
-                lines = advice_text_lines(text, width)
+                lines = advice_text_rows(text, width)
                 wrapped_width = width
             refs_height = 2 if not bounds.compact and bounds.width < 29 else 1
             end = submit_y
@@ -673,7 +674,7 @@ class InlineAdvice:
             span = max(1, end - top - int(paged))
             first = min(first, max(0, len(lines) - span))
             for i, line in enumerate(lines[first:first + span]):
-                panel.line(top + i, line, col=col)
+                panel.content_line(top + i, line, col=col)
             more = first + span < len(lines)
             if paged:
                 _page_buttons(panel, end - 1, first > 0, more)

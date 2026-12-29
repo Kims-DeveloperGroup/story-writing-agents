@@ -52,7 +52,7 @@ def clip_excerpt(text: str, width: int) -> str:
 _COLORS = {
     MenuTheme.LIGHT: {
         "paper": ("fcfdff", 231), "surface": ("f4f7fc", 255), "side": ("eef3fa", 254),
-        "ink": ("142136", 17), "muted": ("435674", 60), "subtle": ("526580", 60),
+        "ink": ("142136", 17), "muted": ("435674", 60), "subtle": ("526580", 60), "usage": ("526580", 242),
         "line": ("95a1b4", 109), "edge": ("718199", 66), "divider": ("8d9aad", 103),
         "accent": ("1852cc", 26), "accentSoft": ("e5eeff", 189),
         "white": ("ffffff", 231), "success": ("09644e", 23), "successSoft": ("e1f4ed", 194),
@@ -60,7 +60,7 @@ _COLORS = {
     },
     MenuTheme.DARK: {
         "paper": ("111821", 233), "surface": ("171f29", 235), "side": ("151d27", 234),
-        "ink": ("e6eef8", 255), "muted": ("a8b8cb", 250), "subtle": ("92a5bd", 247),
+        "ink": ("e6eef8", 255), "muted": ("a8b8cb", 250), "subtle": ("92a5bd", 247), "usage": ("92a5bd", 247),
         "line": ("616e7d", 60), "edge": ("818e9f", 103), "divider": ("6b7887", 66),
         "accent": ("69dbee", 81), "accentSoft": ("183544", 24),
         "white": ("0b1820", 16), "success": ("76e0ad", 115), "successSoft": ("19342e", 22),
