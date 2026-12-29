@@ -3579,18 +3579,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from unittest import mock
         from story_writing_agents.advisory_native_read import _codex_app_server as native
-        from story_writing_agents.advisory_native_read import NativeReadRequest
+        from story_writing_agents.advisory_native_read import NativeReadRequest, NativeVirtualSnapshot
         from story_writing_agents.advisory_native_read._codex_executor import CodexReadExecutor
         from story_writing_agents.structured_output_validation import diagnose_value
+        from story_writing_agents.writing_artifacts.references import ArtifactLineRange
         from story_writing_agents.writing_outline import OutlineError, OutlineHelp, OutlinePreset, OutlineStale
         from story_writing_agents.writing_outline import _help, transport
         from story_writing_agents.writing_outline._assembly import source_units
-        from story_writing_agents.writing_outline._plot import edit_request
+        from story_writing_agents.writing_outline._document import inspect_outline
+        from story_writing_agents.writing_outline._plot import edit_request, guide_request
 
         text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
                 "## 경험 또는 관찰\n\n관찰한 장면입니다.\n")
         current = None
         calls, processes, pipes = [], [], []
+        observed_reads, reuse_events = [], []
+        pilot_path = "saved/manuscript/part-01/pilot.md"
+        read_span = None
 
         # Lease waiters are cancellable and cannot enter before host acceptance.
         lease = transport.PlotConversation()
@@ -3778,16 +3783,23 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             pipes.append(pipe)
             return process, pipe
 
-        async def turn(_thread_id, prompt, schema, invocation, _executor, **_):
+        async def turn(thread_id, prompt, schema, invocation, _executor, *, observer=None, reused_thread=False, **_):
             self.assertEqual(schema, current.output_schema)
             payload = json.loads(json.loads(prompt)["user_request"])
             calls.append(payload)
+            if read_span is not None:
+                observer("prompt", {"call_id": invocation.call_id, "thread_id": thread_id, "reused_thread": reused_thread})
             for ordinal, (read_id, proof) in enumerate(zip(invocation.read_ids, invocation.source_proofs)):
-                request = NativeReadRequest(read_id, proof.source.source_id, proof.line_range)
+                if read_span is not None and proof.source.reference.path != pilot_path:
+                    continue
+                request = NativeReadRequest(read_id, proof.source.source_id, read_span or proof.line_range)
                 returned = invocation.serve(request)
                 execution = f"recovery-read-{ordinal}"
                 invocation._observe_completion(request, execution, returned, success=True)
-                self.assertIsNotNone(invocation._observe_model_delivery(invocation.call_id, execution, returned.encode()))
+                receipt = invocation._observe_model_delivery(invocation.call_id, execution, returned.encode())
+                self.assertIsNotNone(receipt)
+                if read_span is not None:
+                    observed_reads.append(receipt)
             if current.phase == "edit":
                 source_id = next(key for key, unit in current.payload["source"].items() if unit["kind"] != "heading")
                 reply = {"message": "관찰을 다듬습니다.", "edit": {"source_id": source_id, "replacement": "다국어 🙂 관찰입니다.\n"}}
@@ -3882,6 +3894,57 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 finally:
                     helper.close()
                     conversation.close()
+
+            pilot = NativeVirtualSnapshot(pilot_path, (
+                b"The harbor was empty at dawn.\nMina counted the mooring ropes.\n"
+                b"A letter waited beneath the door.\nShe recognized its blue seal.\n"
+                b"The tide crossed the lowest step.\nMina folded the letter twice.\n"
+                b"A bell sounded beyond the mist.\nShe chose to leave the lantern lit.\n"
+                b"The quay grew quiet again.\nA boat appeared on the horizon.\n"
+                b"Its sail was bright against the clouds.\nMina waited until it reached shore.\n"
+            ), writer_selected=True)
+            structure = inspect_outline(text)
+            conversation = transport.PlotConversation()
+            baseline = len(processes)
+            results = []
+            try:
+                for read_span, question in (
+                    (ArtifactLineRange(5, 6), "Pilot 5–6행을 읽고 사건을 설명해 주세요."),
+                    (ArtifactLineRange(7, 8), "앞선 구간을 다시 읽지 않고 7–8행과 비교해 주세요."),
+                ):
+                    current = guide_request(structure, text, (), None, (), answer=question,
+                                            answer_id=f"a{len(results) + 1}", selected_references=(pilot,))
+                    results.append(await transport.run_plot_outline(
+                        current, provider="codex", executable=Path(sys.executable),
+                        model="gpt-6.1-sol", effort="low", language=None, timeout_seconds=30,
+                        conversation=conversation, scope=("partial-pilot-delivery",),
+                        observer=lambda kind, content: reuse_events.append((kind, content)),
+                    ))
+            finally:
+                read_span = None
+                conversation.close()
+            self.assertEqual(len(processes), baseline + 1)
+            first, second = observed_reads
+            self.assertEqual([(item.line_range, item.selected_utf8_bytes) for item in (first, second)],
+                             [(ArtifactLineRange(5, 6), 64), (ArtifactLineRange(7, 8), 68)])
+            pilot_sha = "698c35ef1beac6a5a5595a5208459f3544cecaf24c1bfd819bc2d7cb5c13c42c"
+            self.assertEqual((first.source_sha256, second.source_sha256), (pilot_sha, pilot_sha))
+            self.assertNotEqual(first.call_id, second.call_id)
+            self.assertEqual((first.selected_sha256, second.selected_sha256),
+                             ("b916d4e431d4f015510993d204071af40c157549243b68e0a79ff472eb3836a3",
+                              "dd7470cc12b6461e6fbe20cff1a59d258270d552a193bd144aca5bb4427ec4b0"))
+            self.assertNotIn("previously_delivered", calls[-2])
+            self.assertEqual(calls[-1]["previously_delivered"],
+                             [{"path": pilot.path, "sha256": pilot_sha, "ranges": [[5, 6]]}])
+            self.assertEqual([(content["thread_id"], content["reused_thread"])
+                              for kind, content in reuse_events if kind == "prompt"],
+                             [("recovery-thread", False), ("recovery-thread", True)])
+            reused, = [content for kind, content in reuse_events if kind == "source_reused"]
+            self.assertEqual((reused["path"], reused["line_range"], reused["previous_call_id"], reused["call_id"]),
+                             (pilot.path, [5, 6], first.call_id, second.call_id))
+            self.assertNotIn("selected_utf8_bytes", reused)
+            self.assertEqual([[(row.start_line, row.end_line, row.prior) for row in result.delivered]
+                              for result in results], [[(5, 6, False)], [(7, 8, False), (5, 6, True)]])
 
             # Observation wrappers preserve both the actual native path and the
             # original generation check, pausing only A's post-native host check.
