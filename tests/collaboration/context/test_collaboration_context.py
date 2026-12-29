@@ -4171,6 +4171,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from unittest.mock import AsyncMock, patch
 
         from story_writing_agents.writing_outline import OutlineHelp, OutlineStale, decode_checkpoint, encode_checkpoint, transport
+        from story_writing_agents.writing_outline._plot import plot_session_instructions
 
         text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
                 "## 주제 및 기획 의도\n\nListen carefully.\n\n"
@@ -4248,11 +4249,33 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         async def adopted(request):
             self.assertEqual(request.payload["action"]["proposal_id"], proposal_id)
             self.assertIn(proposed_line, plot_fixture_source(request, "outline/draft"))
-            return scoped(request, relation, covered=relation, relation_complete=False, resolution=True)
+            return scoped(request, ("intent",), covered=("intent",), relation_complete=False, resolution=True)
 
-        responses.append(adopted)
+        async def cross_paragraph_quote(request):
+            reply = scoped(request, relation, covered=relation, relation_complete=False)
+            quote = quotes["intent"] + "\n\n" + proposed_line
+            self.assertIn(quote, plot_fixture_source(request, "outline/draft"))
+            reply["assessment"]["intent"]["evidence"] = quote
+            return reply
+
+        responses.append(cross_paragraph_quote)
         view = helper.apply_edit(view.revision, proposal_id, state_revision=view.state_revision, item_review=True)
+        applied_text = view.text
         view = await helper.review_items(view.revision, view.state_revision, mode="current", proposal_id=proposal_id)
+        first_attempt = view.review.item_review_results[-1]
+        self.assertEqual({item.scope: item.coverage for item in first_attempt.items},
+                         {"intent": "insufficient", "reflection": "complete"})
+        self.assertEqual(view.text, applied_text)
+        self.assertEqual(view.feedback.state, "failed")
+        verified_reflection = next(item for item in view.review.scope_reviews if item.assessment.section == "reflection")
+        responses.append(adopted)
+        view = await helper.review_items(view.revision, view.state_revision, mode="current", proposal_id=proposal_id)
+        self.assertEqual(view.text, applied_text)
+        retry_items = view.review.item_review_results[-1].items
+        self.assertEqual({item.scope: item.coverage for item in retry_items}, {"intent": "complete"})
+        self.assertIn(verified_reflection, view.review.scope_reviews)
+        quote_instruction = "substantive Markdown paragraph (including a paragraph in a list item)"
+        self.assertIn(quote_instruction, plot_session_instructions())
         fresh = SimpleNamespace(provider_id="antigravity", supports_plot=True, supports_retained_plot=False,
                                 plot_evidence="acp_same_turn", run_once=AsyncMock(
                                     return_value=SimpleNamespace(response={}, receipts=())))
@@ -4265,6 +4288,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 )
                 flags = fresh.run_once.await_args.kwargs
                 self.assertEqual((flags["whole_review"], flags["review_response_budget"]), expected)
+                if expected == (False, True):
+                    self.assertIn(quote_instruction, flags["instructions"])
         self.assertEqual(view.text.count(proposed_line), 1)
         self.assertEqual(view.working_context, context_before_review)
         first_result = view.review.item_review_results[-1].id
