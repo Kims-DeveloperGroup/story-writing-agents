@@ -156,6 +156,7 @@ class ProviderCatalogDiscovery:
     executable_stamp: tuple[int, int, int, int] | None = None
     effort_model: str | None = None
     effort_options_complete: bool = False
+    unavailable_model: str | None = None
 
     def __post_init__(self) -> None:
         _require_provider(self.provider)
@@ -202,6 +203,11 @@ class ProviderCatalogDiscovery:
             self.effort_options_complete and self.effort_model is None
         ):
             raise ValueError("complete effort options require an exact AGY model observation")
+        if self.unavailable_model is not None:
+            _require_model_identity(self.unavailable_model)
+            if (self.authorization_generation is None or self.catalog is None or self.effort_model is not None
+                    or self.catalog.model_for(self.unavailable_model) is not None):
+                raise ValueError("unavailable model requires a scoped AGY observation of that exact omission")
         if self.authorization_generation is not None and (
             self.executable_stamp is None or self.catalog is None
             or any(model.efforts and model.identity != self.effort_model for model in self.catalog.models)

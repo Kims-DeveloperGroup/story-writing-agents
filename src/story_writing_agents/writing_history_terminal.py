@@ -11,7 +11,9 @@ from .writing_editor_view import WritingEditorView
 from .writing_commands import AuthoringTarget
 from .writing_history import HistoryDetail, HistoryPage
 from .writing_ui_text import role_label, status_label
-from .writing_history_presentation import ACTIVITY_LABELS, AGENT_LABELS, detail_payload, event_payload, page_payload
+from .writing_history_presentation import (
+    ACTIVITY_LABELS, AGENT_LABELS, SOURCE_EVIDENCE_LABELS, detail_payload, event_payload, page_payload,
+)
 
 _ACTIVITIES = tuple(ACTIVITY_LABELS.items())
 _READ_ERRORS = (StoryWritingAgentsError, OSError, ValueError, RuntimeError)
@@ -241,7 +243,7 @@ class HistoryBrowser:
                     stack = stack[:next(index + 1 for index, (record_id, _) in enumerate(stack) if record_id == choice)]
 
     @staticmethod
-    def _references(view: WritingEditorView, detail: HistoryDetail, payload: dict[str, object]) -> None:
+    def _references(view: WritingEditorView, _detail: HistoryDetail, payload: dict[str, object]) -> None:
         evidence = payload["reference_evidence"]
         if not evidence:
             view.page("참고 자료", "기록된 참고 근거 없음.")
@@ -256,16 +258,9 @@ class HistoryBrowser:
                 return
             selected = choice
             item = evidence[int(choice)]
-            ordinal = item["ordinal"]
-            if ordinal is not None:
-                try:
-                    event = event_payload(detail, ordinal)
-                    context = f'{item["path"]}\n{item["range_label"]}\n버전 · {item["sha256"] or "사용할 수 없음"}'
-                    view.page(event["label"], "\n\n".join((event["label"], context, event["text"])))
-                except _READ_ERRORS:
-                    view.page("참고 자료 사용 불가", "기록된 이벤트를 안전하게 읽을 수 없습니다.")
-            else:
-                view.page(item["label"], f'{item["path"]}\n{item["range_label"]}\n버전 · {item["sha256"] or "사용할 수 없음"}')
+            version = item["sha256"] or "사용할 수 없음"
+            state = SOURCE_EVIDENCE_LABELS[item["evidence"]]
+            view.page(item["label"], f'{item["path"]}\n{item["range_label"]}\n버전 · {version}\n근거 · {state}')
 
     @staticmethod
     def _exchanges(view: WritingEditorView, detail: HistoryDetail, payload: dict[str, object]) -> None:

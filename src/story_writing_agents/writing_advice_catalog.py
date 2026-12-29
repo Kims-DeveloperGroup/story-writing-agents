@@ -286,6 +286,7 @@ class WritingAdviceCatalog:
                 (executable.path, executable.device, executable.inode), digest,
                 observation.authorization_generation, stamp, observation.effort_model,
                 effort_options_complete=observation.effort_options_complete,
+                unavailable_model=observation.unavailable_model,
             )
         except asyncio.CancelledError:
             return ProviderCatalogDiscovery("antigravity", ProviderCatalogState.UNAVAILABLE)

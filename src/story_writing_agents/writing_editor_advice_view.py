@@ -75,13 +75,15 @@ class InlineAdvice:
 
     def __init__(self, host: AdviceHost, references: Callable[[], None], summary: Callable[[], str],
                  *, specialist: Callable[[], str] | None = None, confirm_scope: bool = False,
-                 more_context: Callable[[], tuple[str, str]] | None = None) -> None:
+                 more_context: Callable[[], tuple[str, str]] | None = None,
+                 more_provider: Callable[[], str] | None = None) -> None:
         self._host = host
         self._references = references
         self._summary = summary
         self._specialist = specialist
         self._confirm_scope = confirm_scope
         self._more_context = more_context
+        self._more_provider = more_provider
 
     def progress(self, title: str, detail: str, *, working: bool = False) -> None:
         for _ in range(2):
@@ -255,7 +257,8 @@ class InlineAdvice:
                 panel.line(start, "저장된 파일 선택", col=1, role="muted")
             if compact and title == "에이전트 메뉴" and h >= 10:
                 status, latest = self._more_context() if self._more_context else ("미확인", "")
-                panel.line(2, "제공자 · Codex · " + status, role="muted")
+                provider = self._more_provider() if self._more_provider else "Codex"
+                panel.line(2, "제공자 · " + provider + " · " + status, role="muted")
                 panel.line(4, "최근 응답 · " + (latest or "응답 없음"), role="muted")
                 top = 5
             bottom = submit_y - 1 - int(range_actions) if marked is not None else back_y

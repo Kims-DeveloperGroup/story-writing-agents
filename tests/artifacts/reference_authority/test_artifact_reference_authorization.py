@@ -2496,7 +2496,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
 
         async def exercise(cwd, fault):
             observing = fault is not None and fault.startswith("observe-")
-            selecting_observed_model = observing and fault not in ("observe-omission", "observe-timeout")
+            omitted_model = fault in ("observe-omission", "observe-partial-model")
+            selecting_observed_model = observing and not omitted_model and fault not in ("observe-alias", "observe-timeout")
             checking_suffix = fault in ("model-suffix", "model-suffix-conflict")
             missing_effort_rejected = fault in ("no-effort-explicit", "no-effort-suffix")
             without_effort = missing_effort_rejected or fault in (
@@ -2591,12 +2592,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 if observing:
                     plan, model, effort = options
                     neon = {"value": "gemini-4-neon", "name": "Neon"}
-                    models = [neon] if fault == "observe-omission" else [neon, {"value": choices["model"], "name": "Hydrogen"}]
+                    models = [neon] if omitted_model else [neon, {"value": choices["model"], "name": "Hydrogen"}]
                     selected = {**model, "currentValue": neon["value"], "options": models}
                     unselected_effort = {**effort, "currentValue": "medium", "options": [{"value": "medium"}]}
                     initial_mode = {**plan, "currentValue": "fast", "options": [*plan["options"], {"value": "fast"}]}
                     yield {"id": 2, "result": {**opened, "configOptions": [initial_mode, selected, unselected_effort]}}
-                    yield {"id": 3, "result": {"configOptions": [plan, selected, unselected_effort]}}
+                    mode_result = {"configOptions": [plan, selected, unselected_effort]}
+                    if fault == "observe-partial-model":
+                        mode_result["_meta"] = {"hasMore": True}
+                    yield {"id": 3, "result": mode_result}
                     if selecting_observed_model:
                         levels = {**effort, "currentValue": "high", "options": [*effort["options"], {"value": "high"}]}
                         selected_options = [plan, {**selected, "currentValue": choices["model"]}]
@@ -2828,7 +2832,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 if observing:
                     stop.side_effect = lambda process: setattr(process, "returncode", 0)
                     timeout = 0.01 if fault == "observe-timeout" else 5
-                    call = observe_antigravity_capabilities(executable, selected_model=choices["model"], timeout_seconds=timeout)
+                    observed_model = choices["model"] + "-low" if fault == "observe-alias" else choices["model"]
+                    call = observe_antigravity_capabilities(executable, selected_model=observed_model, timeout_seconds=timeout)
                     with mock.patch.object(NativeReadInvocation, "capture") as capture, mock.patch.object(
                         NativeReadInvocation, "capture_virtual",
                     ) as capture_virtual:
@@ -2844,6 +2849,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                             self.assertEqual(observation.authorization_generation, launch.authorization_generation)
                             self.assertEqual(observation.catalog.provider, "antigravity")
                             self.assertEqual(observation.catalog.models[0].efforts, ())
+                            self.assertEqual(observation.unavailable_model,
+                                             choices["model"] if fault == "observe-omission" else None)
                             self.assertEqual(observation.effort_options_complete,
                                              selecting_observed_model and fault not in
                                              ("observe-partial-effort", "observe-category-effort", "observe-partial-group"))
@@ -2858,7 +2865,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                     self.assertEqual(tuple(level.identity for level in model.efforts), ("low", "high"))
                             else:
                                 self.assertIsNone(observation.effort_model)
-                                self.assertIsNone(observation.catalog.model_for(choices["model"]))
+                                self.assertIsNone(observation.catalog.model_for(observed_model))
                     capture.assert_not_called()
                     capture_virtual.assert_not_called()
                     methods = ["initialize", "session/new"]
@@ -3122,7 +3129,8 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                           "repeated_denied_page", "unclosed_denied_page", "default-profile", "default-effort",
                           "configuration-effort", "observe-options", "observe-no-effort", "observe-partial-effort", "observe-category-effort",
                            "observe-partial-group", "observe-duplicate-effort",
-                          "observe-invalid-effort", "observe-omission", "observe-timeout", "model-suffix",
+                          "observe-invalid-effort", "observe-omission", "observe-partial-model", "observe-alias",
+                          "observe-timeout", "model-suffix",
                           "model-suffix-conflict", "no-effort", "late-effort", "no-effort-explicit", "no-effort-suffix",
                            "malformed-effort", "partial-model", "malformed-model-ack"):
                 with TemporaryDirectory() as folder:
