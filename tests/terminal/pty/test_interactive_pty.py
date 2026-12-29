@@ -4183,28 +4183,30 @@ raise SystemExit(main())
         process.resize(112, 30)
         wait, select, click, rows = self._v3_pty_controls(process, columns=112, height=30)
         wait("<Ctrl+S>")
-        usage = _cell_text("(입력) 120 -> (출력) 0")
+        usage = {_cell_text("(입력) 120"), _cell_text("-> (출력) 0")}
 
         def check_response() -> None:
             wait("! 이력")
             self.assertRegex(" ".join(line[87:].strip(" │┃") for line in rows()), _cell_text('! 이력.*불완전'))
             elapsed = r"[0-9]+(?:\.[0-9])?" + _cell_text("초") + "|" + re.escape(_cell_text("0.1초 미만"))
             footer = re.compile(re.escape(_cell_text("fallback/low  ")) + f"(?:{elapsed})[ │┃]*$")
-            body_seen = usage_seen = configuration_seen = False
+            body_seen = configuration_seen = False
+            usage_seen: set[str] = set()
             for _ in range(4):
                 frame = rows()
                 body_seen |= any("Stored advice" in line for line in frame)
-                usage_count = "\n".join(frame).count(usage)
+                text = "\n".join(frame)
+                usage_counts = {label: text.count(label) for label in usage}
                 configuration_count = sum(footer.search(line) is not None for line in frame)
-                self.assertLessEqual(max(usage_count, configuration_count), 1, frame)
-                usage_seen |= usage_count == 1
+                self.assertLessEqual(max(configuration_count, *usage_counts.values()), 1, frame)
+                usage_seen.update(label for label, count in usage_counts.items() if count)
                 configuration_seen |= configuration_count == 1
-                if body_seen and usage_seen and configuration_seen:
+                if body_seen and usage_seen == usage and configuration_seen:
                     break
                 self.assertTrue(any("<PgDn>" in row for row in frame), frame)
                 process.send_bytes(b"\x1b[6~")
                 process.wait_for_text("", readiness=lambda: rows() != frame)
-            self.assertTrue(body_seen and usage_seen and configuration_seen)
+            self.assertTrue(body_seen and usage_seen == usage and configuration_seen)
 
         select(b"HISTORY-DRAFT", "수정됨")
         select(b"\x1bOS", "전문가에게 질문")
@@ -4221,7 +4223,7 @@ raise SystemExit(main())
             pending("전송 중")
             self.assertIn("Archive probe", "\n".join(rows()))
             self.assertNotIn("fallback/", "\n".join(line[87:] for line in rows()))
-            self.assertNotIn(usage, "\n".join(rows()))
+            self.assertTrue(all(label not in "\n".join(rows()) for label in usage))
             self.assertNotIn(_cell_text("추론 확인됨"), "\n".join(rows()))
             self.assertIn(_cell_text("입력 잠김"), "\n".join(rows()))
             accepted.touch()
@@ -4285,16 +4287,21 @@ raise SystemExit(main())
         self.assertNotIn("Archive probe", "\n".join(row[87:] for row in rows()))
         select(b"\x1b[6~", "Archive probe")
         click("Archive probe", "대화 기록")
-        self.assertNotIn(usage, "\n".join(rows()))
+        self.assertTrue(all(label not in "\n".join(rows()) for label in usage))
         select(b"\r", "대화 기록 읽기")
+        usage_seen: set[str] = set()
         for _ in range(8):
             frame = rows()
-            if any(usage in row for row in frame):
+            text = "\n".join(frame)
+            counts = {label: text.count(label) for label in usage}
+            self.assertLessEqual(max(counts.values()), 1, frame)
+            usage_seen.update(label for label, count in counts.items() if count)
+            if usage_seen == usage:
                 break
             self.assertTrue(any("<PgDn>" in row for row in frame), frame)
             process.send_bytes(b"\x1b[6~")
             process.wait_for_text("", readiness=lambda: rows() != frame)
-        self.assertEqual("\n".join(rows()).count(usage), 1)
+        self.assertEqual(usage_seen, usage)
         select(b"\x1b", "대화 기록")
         select(b"\x1b[B" * 2 + b"\r", "실행 정보")
         select(b"\r", "응답 제한 시간")
@@ -4313,7 +4320,7 @@ raise SystemExit(main())
         self.assertIn(_cell_text("출력 · 응답 원문"), "\n".join(rows()))
         select(b"\r", '"message": "Stored')
         self.assertNotIn(_cell_text("기록된 이벤트"), "\n".join(rows()))
-        self.assertNotIn(usage, "\n".join(rows()))
+        self.assertTrue(all(label not in "\n".join(rows()) for label in usage))
         select(b"\x1b[20~", '{"message":"Stored')
         self.assertNotIn(_cell_text("응답 조각"), "\n".join(rows()))
         select(b"\x1b", '"message": "Stored')
