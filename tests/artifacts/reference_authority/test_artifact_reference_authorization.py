@@ -1882,6 +1882,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                                         "next_direction": None},
                     "affected_scopes": [], "review_recommendation": None,
                     "evaluation_request": {"kind": "none", "author_evidence": ""}, "work_transition": None,
+                    "author_scope": None, "dependencies": [],
                 }
                 self.assertEqual(diagnose_value(answer, schema), ())
                 await self._read_advisory_stdio(

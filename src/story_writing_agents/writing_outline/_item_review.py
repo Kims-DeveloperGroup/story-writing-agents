@@ -266,8 +266,8 @@ def _resolution_evidence(
 
 def reconcile_item_review(
     review: OutlineReviewState, structure: OutlineStructure, draft: str, reply: dict,
-    plan: ItemReviewPlan, *, revision: int, result_id: str,
-) -> tuple[OutlineReviewState, OutlineItemReviewResult]:
+    plan: ItemReviewPlan, *, revision: int, result_id: str, original_todos: list[dict],
+) -> tuple[OutlineReviewState, OutlineItemReviewResult, frozenset[str]]:
     requirements = item_assessment_requirements(review, structure, plan)
     allowed = {key for scopes in requirements.values() for key in scopes}
     context = (*plan.scopes, *(plan.current if plan.relationship_required else ()))
@@ -389,4 +389,17 @@ def reconcile_item_review(
     )
     result = OutlineItemReviewResult(result_id, message, tuple(findings), plan.current, plan.current_todo_id,
                                     relationship, plan.basis, FIELD_SPEC_REVISION)
-    return replace(updated, item_review_results=(*review.item_review_results, result)), result
+    premises = {key for item in reply["dependencies"] for key in item["requires"]}
+    unavailable = {
+        key for key in premises if key.startswith("idea:") or key in ("context_updates", "review_recommendation")
+    }
+    unavailable.update(f"assessment:{row['section']}" for row in reply["scope_assessments"]
+                       if row not in filtered["scope_assessments"])
+    unavailable.update(f"todo:{key}" for key, row in decisions.items() if row is not None and key not in judgments)
+    unavailable.update(f"new_todo:{index}" for index, row in enumerate(original_todos)
+                       if any(row is offered for offered in reply["new_todos"]) and all(row is not task for task in new))
+    unavailable.update(f"item_review:{item.scope}" for item in findings
+                       if reply["item_reviews"][item.scope]["coverage"] == "complete" and item.coverage != "complete")
+    if relationship is not None and reply["relationship_review"]["coverage"] == "complete" and relationship.coverage != "complete":
+        unavailable.add("relationship_review")
+    return replace(updated, item_review_results=(*review.item_review_results, result)), result, frozenset(unavailable & premises)

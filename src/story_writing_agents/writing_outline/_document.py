@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
@@ -233,48 +235,33 @@ def _metadata(
     return tuple(presets), tuple(deferrals), tuple(formats)
 
 
-def _substantive(tokens: list[Token]) -> bool:
+def _body_tokens(tokens: list[Token]) -> Iterator[Token]:
     for index, token in enumerate(tokens):
         if token.type == "inline" and (index == 0 or tokens[index - 1].type != "heading_open"):
-            if token.content.strip() and _PLACEHOLDER.fullmatch(token.content.strip()) is None:
-                return True
-        if token.type in {"fence", "code_block"} and token.content.strip():
-            return True
-    return False
+            yield token
+        elif token.type in ("fence", "code_block"):
+            yield token
 
 
-def substantive_text(text: str) -> bool:
-    """Use the same Markdown and placeholder rules as section inspection."""
+def _substantive(tokens: list[Token]) -> bool:
+    return any(token.content.strip() and (
+        token.type != "inline" or _PLACEHOLDER.fullmatch(token.content.strip()) is None
+    ) for token in _body_tokens(tokens))
+
+
+def substantive_text(text: str, *, literal: bool = False) -> bool:
+    """Detect written Markdown body, with literal values in named free-text fields."""
     tokens, _ = markdown_tokens(text)
-    return _substantive(tokens)
+    return any(token.content.strip() for token in _body_tokens(tokens)) if literal else _substantive(tokens)
 
 
 def substantive_evidence(text: str, evidence: str) -> bool:
-    """Qualify a verbatim quote within an actual substantive Markdown span."""
-    if evidence not in text or not substantive_text(evidence):
+    """Verify exact evidence falls in Markdown body, leaving meaning to Plot."""
+    if not evidence.strip() or evidence not in text:
         return False
     tokens, _ = markdown_tokens(text)
     quote = _LINE_END.sub("\n", evidence)
-    for index, token in enumerate(tokens):
-        if token.type == "inline" and (index == 0 or tokens[index - 1].type != "heading_open"):
-            content = token.content
-        elif token.type in ("fence", "code_block"):
-            content = token.content
-        else:
-            continue
-        # Work within a Markdown inline/code unit. A placeholder line cannot
-        # borrow substantive evidence from a different line in that unit.
-        run: list[str] = []
-        for line in _LINE_END.sub("\n", content).split("\n"):
-            if line.strip() and _PLACEHOLDER.fullmatch(line.strip()) is not None:
-                if quote in "\n".join(run):
-                    return True
-                run = []
-            else:
-                run.append(line)
-        if quote in "\n".join(run):
-            return True
-    return False
+    return any(quote in _LINE_END.sub("\n", token.content) for token in _body_tokens(tokens))
 
 
 _FIELD_LINE = re.compile(r"- ([^:\r\n]+):[ \t]*([^\r\n]*)")
@@ -445,6 +432,8 @@ def field_value_valid(section: str, rule: FieldRule, value: str) -> bool:
     value = value.strip()
     if rule.validation.kind == "title_status":
         return value in rule.validation.allowed_values
+    if rule.validation.kind == "text":
+        return bool(value and substantive_text(value, literal=True))
     if not value or _FIELD_PLACEHOLDER.fullmatch(value) or not substantive_text(value):
         return False
     if rule.validation.kind == "single_genre":
