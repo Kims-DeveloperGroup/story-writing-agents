@@ -5262,6 +5262,7 @@ class CliTests(unittest.TestCase):
         from story_writing_agents.writing_codex_path import LocalPathIdentity
 
         approval_received, finish_login = Event(), Event()
+        late_approval = Event()
         attempts, writes, replies = [], [], []
         code = "synthetic-advice-login-code"
         held_question, uncertain_question = "Advice held during sign-in", "Advice with uncertain delivery"
@@ -5278,8 +5279,12 @@ class CliTests(unittest.TestCase):
         async def google_login(_executable, *, open_browser, request_code):
             self.assertEqual(await request_code(), code)
             approval_received.set()
-            while not finish_login.is_set():
-                await asyncio.sleep(0.01)
+            try:
+                while not finish_login.is_set():
+                    await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                # An external approval can arrive after the client withdrew this request.
+                late_approval.set()
 
         def dispatch(action, /, *, ok=True, **data):
             reply, = exchange(frame(action, action, **data))
@@ -5305,6 +5310,17 @@ class CliTests(unittest.TestCase):
                 sleep(0.01)
             self.fail(f"Advice did not reach {state}/{authentication}: {result}")
 
+        def hold_for_google(question):
+            approval_received.clear()
+            finish_login.clear()
+            request_id = start(question)
+            self.assertFalse(poll(request_id, authentication="required")["accepted"])
+            dispatch("editor-advice-sign-in", request_id=request_id)
+            poll(request_id, authentication="code_required")
+            dispatch("editor-advice-sign-in-code", request_id=request_id, code=code)
+            self.assertTrue(approval_received.wait(5))
+            return request_id
+
         profiles, languages = session._profiles, session._languages
         model = "gemini-4-hydrogen"
         plot = replace(profiles[PLOT_ARCHITECT], provider="antigravity", model=model, effort="low")
@@ -5318,12 +5334,7 @@ class CliTests(unittest.TestCase):
             ):
                 session.update_advice_settings({**profiles, PLOT_ARCHITECT: plot}, languages)
                 try:
-                    held = start(held_question)
-                    self.assertFalse(poll(held, authentication="required")["accepted"])
-                    dispatch("editor-advice-sign-in", request_id=held)
-                    poll(held, authentication="code_required")
-                    dispatch("editor-advice-sign-in-code", request_id=held, code=code)
-                    self.assertTrue(approval_received.wait(5))
+                    held = hold_for_google(held_question)
                     session.update_advice_settings({**profiles, PLOT_ARCHITECT: replace(plot, effort="high")}, languages)
                     finish_login.set()
                     stale = poll(held, state="failed", authentication="authenticated")
@@ -5345,10 +5356,38 @@ class CliTests(unittest.TestCase):
                     entries = history(activity="ask", limit=2)["entries"]
                     self.assertEqual({entry["display_title"] for entry in entries}, {held_question, uncertain_question})
                     details = [dispatch("editor-history-read", record_id=entry["record_id"]) for entry in entries]
+
+                    cancelled_question = "Withdraw the request before Google responds"
+                    cancelled = hold_for_google(cancelled_question)
+                    dispatch("editor-advice-cancel", request_id=cancelled)
+                    cancelled_result = poll(cancelled, state="cancelled", authentication="stopped")
+                    self.assertTrue(late_approval.is_set())
+                    self.assertIsNone(cancelled_result["outcome"]["advice"])
+                    dispatch("editor-advice-sign-in-code", ok=False, request_id=cancelled, code=code)
+
+                    replacement_question = "A different request after withdrawal"
+                    replacement = hold_for_google(replacement_question)
+                    self.assertNotEqual(replacement, cancelled)
+                    late_approval.clear()
+                    detached, = exchange(frame("leave-advice", "back"))
+                    self.assertEqual((detached["ok"], detached["state"]["session"]), (True, None))
+                    self.assertTrue(late_approval.is_set())
+                    dispatch("editor-advice-sign-in-code", ok=False, request_id=replacement, code=code)
+                    reopened, = exchange(frame("reopen-advice", "open-session", name=session.session_id))
+                    self.assertEqual((reopened["ok"], reopened["state"]["session"]), (True, session.session_id))
+                    self.assertEqual(dispatch("editor-advice-list"), {"requests": []})
+                    self.assertEqual(attempts[-2:], [(cancelled_question, model, "high"),
+                                                     (replacement_question, model, "high")])
+                    self.assertEqual((len(attempts), writes, login.await_count), (4, [uncertain_question], 3))
+                    self.assertEqual(document.read_bytes(), saved)
+                    retired = history(activity="ask", limit=2)["entries"]
+                    self.assertEqual({entry["display_title"] for entry in retired},
+                                     {cancelled_question, replacement_question})
+                    self.assertEqual({entry["status"] for entry in retired}, {"cancelled"})
+                    details.extend(dispatch("editor-history-read", record_id=entry["record_id"]) for entry in retired)
                     self.assertNotIn(code, json.dumps((replies, details, attempts)))
                 finally:
                     finish_login.set()
-                    session.update_advice_settings(profiles, languages)
 
     def _assert_graphical_provider_auth(self, request, exchange, frame):
         from time import monotonic, sleep
@@ -6109,11 +6148,13 @@ class CliTests(unittest.TestCase):
 
     def _assert_graphical_outline_help(self, request, exchange, frame, path: str, worktree: Path) -> None:
         import asyncio
+        from concurrent.futures import ThreadPoolExecutor
         from threading import Event
         from time import monotonic, sleep
         from story_writing_agents import writing_history
         from story_writing_agents.advisory_provider import AdvisoryProviderSelectionUnavailable
         from story_writing_agents.errors import AdvisoryResponseTimeout
+        from story_writing_agents.writing_desktop_outline import _PlotJob
         from story_writing_agents.writing_outline import inspect_outline
         from story_writing_agents.writing_outline._document import substantive_evidence
         from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
@@ -6168,6 +6209,36 @@ class CliTests(unittest.TestCase):
                 self.assertFalse(await request_browser_authentication("antigravity", browser))
             self.assertEqual(submissions, ["submitted"])
             browser.assert_awaited_once()
+
+            plot_session = mock.Mock()
+            plot_session.capture_plot_responses.return_value = contextlib.nullcontext()
+            external_started = Event()
+
+            async def late_browser():
+                external_started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    return
+
+            async def interrupted_plot():
+                await request_browser_authentication("antigravity", late_browser)
+                self.fail("An interrupted Plot request resumed after Google approval.")
+
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                job = _PlotJob(plot_session, "guide", worker, interrupted_plot, evaluating=False,
+                               execution_context=contextlib.nullcontext)
+                try:
+                    deadline = monotonic() + 5
+                    while job.authentication.status != "required" and monotonic() < deadline:
+                        await asyncio.sleep(0.01)
+                    self.assertTrue(job.authentication.begin())
+                    self.assertTrue(external_started.wait(5))
+                finally:
+                    job.retire()
+                with self.assertRaises(asyncio.CancelledError):
+                    job.future.result(timeout=5)
+                self.assertEqual(job.authentication.status, "stopped")
 
         asyncio.run(check_authentication_lifetime())
         browser_started, browser_release = Event(), Event()
