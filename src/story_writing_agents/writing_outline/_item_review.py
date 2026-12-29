@@ -206,6 +206,21 @@ def plan_item_review(
     return ItemReviewPlan(requested, current, selected, relationship, basis)
 
 
+def item_review_covers_work(result: OutlineItemReviewResult, todo: OutlineTodo) -> bool:
+    """Require the accepted scope and relationship findings for one exact task."""
+    if result.current_todo_id != todo.id:
+        return False
+    targets = _todo_scopes(todo)
+    if not targets:
+        return False
+    if todo.scope == "overall" or len(targets) > 1:
+        return (
+            result.relationship is not None and result.relationship.coverage == "complete"
+            and all(_under(target, result.current) for target in targets)
+        )
+    return any(item.coverage == "complete" and _under(targets[0], (item.scope,)) for item in result.items)
+
+
 def applied_review_complete(
     review: OutlineReviewState, structure: OutlineStructure, applied: tuple[str, ...], todo_id: str | None,
 ) -> bool:

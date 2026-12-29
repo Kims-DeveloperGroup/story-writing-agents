@@ -5070,7 +5070,7 @@ class CliTests(unittest.TestCase):
 
             self._assert_graphical_outline_help(request, exchange, frame, path, worktree)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
-            outline_entries = history(agent_id=PLOT_ARCHITECT)["entries"]
+            outline_entries = history(agent_id=PLOT_ARCHITECT, limit=200)["entries"]
             self.assertEqual({entry["activity"] for entry in outline_entries},
                              {"outline_guide", "outline_review", "outline_placement", "outline_edit", "outline_transform"})
             guide = next(entry for entry in reversed(outline_entries) if entry["activity"] == "outline_guide")
@@ -6311,10 +6311,34 @@ class CliTests(unittest.TestCase):
         policy_scope = "experience/r:observation:산책/f:observation"
         policy_excerpt = "동작의 상세 순서를 정리한다."
         policy_text = structured_text.replace("- 핵심 주제: 주의 깊은 삶", "- 핵심 주제: 주의 깊은 삶\n- 창작 의도: " + structured_value).replace("빵 냄새.", "빵 냄새. " + policy_excerpt)
+        auto_quotes = {
+            "intent": "Trace how the shopkeeper builds trust.",
+            "experience": "A customer leaves an empty jar.",
+            "reflection": "Returning a jar makes cooperation visible.",
+        }
+        auto_text = ("# 전체 개요\n\n- 기본 조합: 에세이\n\n"
+                     f'## 주제 및 기획 의도\n\n{auto_quotes["intent"]}\n\n'
+                     f'## 경험 또는 관찰\n\n{auto_quotes["experience"]}\n\n'
+                     f'## 성찰\n\n{auto_quotes["reflection"]}\n')
+        auto_replacement = "She notices who brings a jar back."
+        auto_tasks = {
+            "first.intent": ("intent", "Explain how the shopkeeper recognizes trust."),
+            "other.reflection": ("reflection", "Explain why the return matters."),
+            "next.experience": ("experience", "Describe the return of the jar."),
+        }
+        auto_calls = []
+        auto_review_fails = False
+        auto_guide_mode = "succeed"
+        auto_whole_mode = None
+        auto_review_resolves_first = False
+        auto_resolving_answer = "The shopkeeper knows that a returning customer is willing to help."
+        auto_ready, auto_release = Event(), Event()
+        auto_question = "What does the customer do when the shopkeeper accepts the jar?"
+        late_question = "This delayed question belongs to the retired task."
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
             nonlocal placement_observer, feedback_failed, item_review_failed
-            nonlocal authentication_needed
+            nonlocal authentication_needed, auto_review_fails
             if authentication_needed:
                 authentication_requests.append(turn)
                 self.assertTrue(await request_browser_authentication("antigravity", browser_login))
@@ -6471,6 +6495,70 @@ class CliTests(unittest.TestCase):
                 if payload["author_input"] == reference_topic:
                     reply["proposal"] = {"operation": "append", "section": "experience", "detail": None,
                                          "replacement": "A watchman sees the clouds.", "reason": "Compare the observation."}
+                if auto_quotes["intent"] in payload["draft"]:
+                    kind, target = action.get("kind"), action.get("todo_id")
+                    previous = (payload["previous_review"] or {}).get("todos", ())
+                    by_key = {todo["issue_key"]: todo["id"] for todo in previous}
+                    auto_calls.append((turn.phase, kind, target, payload["author_input"]))
+                    reply["assessment"] = {
+                        scope: {"satisfied": True, "evidence": quote, "reason": "Reviewed the draft."}
+                        for scope, quote in auto_quotes.items()
+                    }
+                    if turn.phase == "review" and not previous:
+                        required_key = "next.experience" if auto_whole_mode is None else "first.intent"
+                        reply["new_todos"] = [
+                            {"issue_key": key, "scope": scope, "related_sections": [scope], "task": task,
+                             "importance": "required" if key == required_key else "improvement",
+                             "reason": "Develop the essay.", "evidence": auto_quotes[scope]}
+                            for key, (scope, task) in auto_tasks.items()
+                        ]
+                    if turn.phase == "review" and previous and auto_whole_mode is not None:
+                        if auto_whole_mode == "fail":
+                            raise RuntimeError("Fixture completion review failed")
+                        reply["todo_dispositions"][by_key["first.intent"]] = {
+                            "disposition": "continuing" if auto_whole_mode == "reopen" else "resolved",
+                            "reason": "Rechecked the original purpose.",
+                            "evidence": auto_replacement,
+                        }
+                        reply["new_todos"] = [{
+                            "issue_key": "after.whole", "scope": "reflection", "related_sections": ["reflection"],
+                            "task": "Explain why cooperation changes the outcome.", "importance": "required",
+                            "reason": "A further deciding detail is needed.", "evidence": auto_quotes["reflection"],
+                        }]
+                    if kind == "start" and target == by_key.get("first.intent"):
+                        reply["proposal"] = {"operation": "append", "section": "intent", "detail": None,
+                                             "replacement": auto_replacement, "reason": "Make trust observable."}
+                    if kind == "start" and target == by_key.get("next.experience"):
+                        reply["question"] = auto_question
+                        reply["continuity_basis"] = ["scope:experience"]
+                        if auto_guide_mode in ("hold", "hold-fail"):
+                            auto_ready.set()
+                            try:
+                                while not auto_release.is_set():
+                                    await asyncio.sleep(0.01)
+                            except asyncio.CancelledError:
+                                reply["question"] = late_question
+                                reply["proposal"] = {
+                                    "operation": "append", "section": "experience", "detail": None,
+                                    "replacement": "This draft arrived after the task stopped.", "reason": "Too late.",
+                                }
+                        if auto_guide_mode in ("fail", "hold-fail"):
+                            raise RuntimeError("Fixture next guide failed")
+                    if payload["author_input"] == auto_resolving_answer or (
+                        turn.phase == "review" and previous and auto_review_resolves_first
+                    ):
+                        reply["todo_dispositions"][by_key["first.intent"]] = {
+                            "disposition": "resolved", "reason": "The revised purpose is supported.",
+                            "evidence": auto_replacement,
+                        }
+                    if kind == "review_items" and action["current_todo_id"] == by_key.get("first.intent"):
+                        if auto_review_fails:
+                            auto_review_fails = False
+                            raise RuntimeError("Fixture applied review failed")
+                        reply["todo_dispositions"][action["current_todo_id"]] = {
+                            "disposition": "resolved", "reason": "The shopkeeper's action is concrete.",
+                            "evidence": auto_replacement,
+                        }
                 if action.get("kind") == "review_items":
                     item_review_calls.append(action)
                     if action.get("proposal_id") and replacement in payload["draft"] and not item_review_failed:
@@ -7390,6 +7478,206 @@ class CliTests(unittest.TestCase):
             self.assertEqual(fresh["reference_selections"], [])
             self.assertFalse(fresh["outline"]["restored_work"])
             outline("discard", **revisions(fresh["outline"]))
+
+            def start_auto_work():
+                calls_before = len(auto_calls)
+                opened = outline("start", path=path, buffer=auto_text, item_review=True, auto_continue=True)
+                self.assertIsNone(opened["pending"])
+                self.assertEqual(len(auto_calls), calls_before)
+                preview = outline("preview", **revisions(opened["outline"]), preset=None)["outline"]
+                outline("reevaluate", **revisions(preview))
+                evaluated = settled()
+                self.assertIsNone(evaluated["current_todo_id"])
+                self.assertEqual([row[0] for row in auto_calls[calls_before:]], ["review"])
+                tasks = {todo["issue_key"]: todo["id"] for todo in evaluated["todos"]}
+                outline("start-todo", **revisions(evaluated), todo_id=tasks["first.intent"])
+                return settled(), tasks
+
+            def await_auto_guide():
+                deadline = monotonic() + 5
+                while monotonic() < deadline:
+                    waiting = outline("view")
+                    if waiting["pending"] == "auto-guide" and auto_ready.is_set():
+                        return waiting
+                    sleep(0.01)
+                self.fail("The next task's guide did not reach the provider gate.")
+
+            active, tasks = start_auto_work()
+            first, next_todo = tasks["first.intent"], tasks["next.experience"]
+            auto_review_fails = True
+            auto_guide_mode = "hold-fail"
+            previous_calls = len(auto_calls)
+            proposal_id = active["proposed_edit"]["id"]
+            applying = outline("apply-edit", **revisions(active), proposal_id=proposal_id, review_items=True)
+            self.assertEqual(applying["pending"], "review-items")
+            review_failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            self.assertEqual(review_failed["current_todo_id"], first)
+            self.assertIsNone(review_failed["auto_guide_retry_todo_id"])
+            self.assertEqual([row[1] for row in auto_calls[previous_calls:]], ["review_items"])
+            self.assertEqual(outline("document", source="draft")["buffer"].count(auto_replacement), 1)
+
+            retried = outline("follow-up", **revisions(review_failed), proposal_id=proposal_id)
+            self.assertEqual(retried["pending"], "review-items")
+            try:
+                waiting = await_auto_guide()
+                self.assertEqual(waiting["outline"]["current_todo_id"], next_todo)
+                self.assertEqual(waiting["settled_request"]["request_id"], retried["request_id"])
+                self.assertNotEqual(waiting["request_id"], retried["request_id"])
+            finally:
+                auto_release.set()
+            guide_failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            self.assertEqual(guide_failed["current_todo_id"], next_todo)
+            self.assertEqual(guide_failed["auto_guide_retry_todo_id"], next_todo)
+            self.assertFalse(guide_failed["pending_feedback"])
+            self.assertEqual(next(todo["status"] for todo in guide_failed["todos"] if todo["id"] == first), "completed")
+            self.assertEqual(guide_failed["item_review"]["results"][-1]["current_todo_id"], first)
+            failed_guide = outline("view")["settled_request"]
+            self.assertEqual(failed_guide["operation"], "auto-guide")
+            self.assertNotEqual(failed_guide["request_id"], retried["request_id"])
+            self.assertEqual([row[1:3] for row in auto_calls[previous_calls:]],
+                             [("review_items", None), ("review_items", None), ("start", next_todo)])
+
+            auto_release.clear()
+            auto_ready.clear()
+            auto_guide_mode = "hold"
+            retry_guide = outline("retry-auto-guide", **revisions(guide_failed), todo_id=next_todo)
+            try:
+                waiting = await_auto_guide()
+                self.assertEqual(waiting["request_id"], retry_guide["request_id"])
+                self.assertEqual(waiting["outline"]["current_todo_id"], next_todo)
+                self.assertEqual(outline("view")["request_id"], retry_guide["request_id"])
+            finally:
+                auto_release.set()
+            guided = settled()
+            self.assertEqual(guided["guidance"]["question"], auto_question)
+            self.assertIsNone(guided["auto_guide_retry_todo_id"])
+            self.assertEqual(auto_calls[previous_calls + 3:], [("guide", "start", next_todo, None)])
+            outline("discard", **revisions(guided))
+
+            active, tasks = start_auto_work()
+            before_defer = len(auto_calls)
+            deferred = outline("decide-todo", **revisions(active), todo_id=tasks["first.intent"],
+                               action="defer", reason="Return to this later.")
+            self.assertIsNone(deferred["outline"]["current_todo_id"])
+            self.assertIsNone(outline("view")["pending"])
+            self.assertEqual(len(auto_calls), before_defer)
+            outline("discard", **revisions(deferred["outline"]))
+
+            for operator in ("start-todo", "finish-work"):
+                active, tasks = start_auto_work()
+                first, next_todo, other = (tasks[key] for key in ("first.intent", "next.experience", "other.reflection"))
+                auto_release.clear()
+                auto_ready.clear()
+                previous_calls = len(auto_calls)
+                outline("decide-todo", **revisions(active), todo_id=first,
+                        action="complete", reason="The current task was resolved.")
+                try:
+                    waiting = await_auto_guide()
+                    self.assertEqual(waiting["outline"]["current_todo_id"], next_todo)
+                    self.assertEqual(auto_calls[previous_calls:], [("guide", "start", next_todo, None)])
+                    arguments = {"todo_id": other} if operator == "start-todo" else {}
+                    changed = outline(operator, **revisions(waiting["outline"]), **arguments)
+                finally:
+                    auto_release.set()
+                superseded = changed["settled_request"]
+                self.assertEqual((superseded["request_id"], superseded["superseded"], superseded["responses"], superseded["error"]),
+                                 (waiting["request_id"], True, [], None))
+                if operator == "start-todo":
+                    selected = settled()
+                    self.assertEqual(selected["current_todo_id"], other)
+                    self.assertEqual(auto_calls[previous_calls + 1:], [("guide", "start", other, None)])
+                else:
+                    selected = changed["outline"]
+                    self.assertTrue(selected["work_paused"])
+                    self.assertIsNone(changed["pending"])
+                    self.assertEqual(len(auto_calls), previous_calls + 1)
+                self.assertNotEqual((selected["guidance"] or {}).get("question"), late_question)
+                self.assertIsNone(selected["proposed_edit"])
+                self.assertIsNone(selected["auto_guide_retry_todo_id"])
+                self.assertEqual(next(todo["status"] for todo in selected["todos"] if todo["id"] == first), "completed")
+                outline("discard", **revisions(selected))
+
+            auto_guide_mode = "succeed"
+            for operation in ("guide", "reevaluate"):
+                active, tasks = start_auto_work()
+                first, next_todo = tasks["first.intent"], tasks["next.experience"]
+                outline("start-todo", **revisions(active), todo_id=next_todo)
+                earlier = settled()
+                self.assertEqual(earlier["guidance"]["question"], auto_question)
+                outline("start-todo", **revisions(earlier), todo_id=first)
+                active = settled()
+                previous_calls = len(auto_calls)
+                edited_text = auto_text.replace(auto_quotes["intent"], auto_quotes["intent"] + "\n\n" + auto_replacement)
+                edited = outline("edit", **revisions(active), buffer=edited_text)
+                self.assertEqual((edited["outline"]["current_todo_id"], edited["pending"]), (first, None))
+                self.assertEqual(len(auto_calls), previous_calls)
+                active = edited["outline"]
+                auto_review_resolves_first = operation == "reevaluate"
+                arguments = {"answer": auto_resolving_answer, "focus": None} if operation == "guide" else {}
+                outline(operation, **revisions(active), **arguments)
+                restored_guide = settled()
+                self.assertEqual(next(todo["status"] for todo in restored_guide["todos"] if todo["id"] == first),
+                                 "completed", operation)
+                self.assertEqual((restored_guide["current_todo_id"], restored_guide["guidance"]["question"]),
+                                 (next_todo, auto_question), operation)
+                self.assertEqual(len(auto_calls), previous_calls + 1)
+                outline("discard", **revisions(restored_guide))
+            auto_review_resolves_first = False
+
+            active, tasks = start_auto_work()
+            first, next_todo = tasks["first.intent"], tasks["next.experience"]
+            auto_guide_mode = "fail"
+            outline("decide-todo", **revisions(active), todo_id=first,
+                    action="complete", reason="The purpose is clear.")
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            self.assertEqual(failed["auto_guide_retry_todo_id"], next_todo)
+            author_answer = "The customer returns with a jar because the shopkeeper offered to refill it."
+            calls_before_manual = len(auto_calls)
+            outline("guide", **revisions(failed), answer=author_answer, focus=None)
+            accepted = settled()
+            self.assertEqual(accepted["current_todo_id"], next_todo)
+            self.assertEqual(accepted["guidance"]["question"], "다음에는 어떤 장면을 보았나요?")
+            self.assertIsNone(accepted["auto_guide_retry_todo_id"])
+            self.assertEqual(auto_calls[calls_before_manual:], [("guide", "guide", None, author_answer)])
+            obsolete, = exchange(frame(
+                "obsolete-auto-guide-retry", "editor-outline", operation="retry-auto-guide",
+                arguments={**revisions(accepted), "todo_id": next_todo},
+            ))
+            self.assertFalse(obsolete["ok"])
+            outline("discard", **revisions(accepted))
+            auto_guide_mode = "succeed"
+
+            auto_whole_mode = "fail"
+            active, tasks = start_auto_work()
+            first = tasks["first.intent"]
+            previous_calls = len(auto_calls)
+            outline("apply-edit", **revisions(active), proposal_id=active["proposed_edit"]["id"], review_items=True)
+            unconfirmed = settled()
+            self.assertEqual([row[0] for row in auto_calls[previous_calls:]], ["guide", "review"])
+            self.assertIsNone(unconfirmed["current_todo_id"])
+            self.assertEqual(next(todo["status"] for todo in unconfirmed["todos"] if todo["id"] == first), "completed")
+
+            auto_whole_mode = "succeed"
+            outline("reevaluate", **revisions(unconfirmed))
+            verified = settled()
+            next_todo = next(todo["id"] for todo in verified["todos"] if todo["issue_key"] == "after.whole")
+            self.assertEqual(verified["current_todo_id"], next_todo)
+            self.assertEqual([row[0] for row in auto_calls[previous_calls:]], ["guide", "review", "review", "guide"])
+            self.assertEqual(auto_calls[-1], ("guide", "start", next_todo, None))
+            outline("discard", **revisions(verified))
+
+            auto_whole_mode = "reopen"
+            active, tasks = start_auto_work()
+            first = tasks["first.intent"]
+            previous_calls = len(auto_calls)
+            outline("apply-edit", **revisions(active), proposal_id=active["proposed_edit"]["id"], review_items=True)
+            reopened = settled()
+            self.assertEqual(reopened["evaluation_state"], "current")
+            self.assertEqual(next(todo["status"] for todo in reopened["todos"] if todo["id"] == first), "open")
+            self.assertIsNone(reopened["current_todo_id"])
+            self.assertEqual([row[0] for row in auto_calls[previous_calls:]], ["guide", "review"])
+            self.assertIsNone(outline("view")["pending"])
+            outline("discard", **revisions(reopened))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

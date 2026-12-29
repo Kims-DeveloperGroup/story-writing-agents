@@ -31,7 +31,7 @@ from ._guide_admission import (
     HELD_GUIDANCE, admit_guide, held_results_notice, invalid_idea_effects, valid_current_author_quote,
 )
 from ._item_review import (
-    applied_review_complete, changed_items, item_assessment_requirements, item_todo_requirements,
+    applied_review_complete, changed_items, item_assessment_requirements, item_review_covers_work, item_todo_requirements,
     pending_item_review, plan_item_review,
     reconcile_item_review, require_item_review, track_item_changes,
 )
@@ -174,6 +174,7 @@ class OutlineView:
     pending_feedback: tuple[OutlineFeedback, ...] = ()
     history_refs: tuple[OutlineHistoryRef, ...] = ()
     discussion_restored: bool = False
+    auto_guide_retry_todo_id: str | None = None
 
     def editor_projection(self) -> EditorProjection:
         """Return the exact current draft's read-only direct-edit projection."""
@@ -281,6 +282,7 @@ class _OutlineResult:
     wire_response: dict[str, object] | None = field(default=None, repr=False)
     response_metadata: ResponseMetadata | None = None
     history_local_notice: bool | None = None
+    displayed_work_key: str | None = None
 
     def history_response(self) -> dict[str, object]:
         guidance = self.displayed
@@ -306,6 +308,22 @@ class _GuideDirection:
     resolved_last_required: bool = False
     transition_input: str | None = None
     admission_notice: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _AutoCompletion:
+    todo_id: str
+    revision: int
+    state_revision: int
+    waiting_for_evaluation: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _AutoAppliedWork:
+    todo: OutlineTodo
+    proposal_id: str
+    revision: int
+    state_revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,6 +390,10 @@ class OutlineHelp:
         self._work_paused = False
         self._initial_evaluation_started = False
         self._item_review_enabled = False
+        self._auto_continue = False
+        self._auto_completion: _AutoCompletion | None = None
+        self._auto_applied_work: _AutoAppliedWork | None = None
+        self._auto_guide_retry: tuple[int, str] | None = None
         self._evaluation_attempt = 0
         self._last_local_verified = False
         self._last_feedback_valid = False
@@ -515,9 +537,31 @@ class OutlineHelp:
         with self._guard:
             self._item_review_enabled = True
 
+    def enable_auto_continuation(self) -> None:
+        """Let the attached editor advance after an admitted task completion."""
+        with self._guard:
+            self._auto_continue = True
+
     def _work_key(self) -> str:
         review = self._review or OutlineReviewState()
         return "todo:" + review.current_todo_id if review.current_todo_id else "scope:" + (review.current_section or "overall")
+
+    def _guide_work_key(self, entered_work: str) -> str:
+        if self._auto_continue and entered_work.startswith("todo:"):
+            return entered_work
+        return self._work_key()
+
+    def _todo_basis(self, work_key: str, review: OutlineReviewState) -> str | None:
+        if not self._auto_continue or not work_key.startswith("todo:"):
+            return None
+        todo = next((item for item in review.todos if item.id == work_key[5:]), None)
+        if todo is None:
+            return None
+        return _digest(repr((
+            todo.issue_key, todo.task, todo.scope, todo.related_sections, todo.importance, todo.work_type,
+            todo.prerequisite_issue_keys, todo.policy_version, todo.basis_sources,
+            tuple(scope_version(self._structure, scope) for scope in (todo.scope, *todo.related_sections)),
+        )))
 
     @staticmethod
     def _reference_basis_key(status: ArtifactSelectionStatus) -> str:
@@ -731,12 +775,12 @@ class OutlineHelp:
 
     def _store_proposal(
         self, proposal: tuple[OutlineEdit, str] | None, *, history_record_id: str | None = None,
-        continuity_basis: tuple[tuple[str, str | None], ...] = (),
+        continuity_basis: tuple[tuple[str, str | None], ...] = (), work_key: str | None = None,
     ) -> None:
         if proposal is None:
             self._activate_proposal()
             return
-        key = self._work_key()
+        key = work_key or self._work_key()
         self._proposal_history = [replace(record, status="superseded", candidate=None)
                                   if record.work_key == key and record.status == "pending" else record
                                   for record in self._proposal_history]
@@ -745,7 +789,10 @@ class OutlineHelp:
                                                             self._decision_digest(edit.section), FIELD_SPEC_REVISION,
                                                             history_record_id=history_record_id,
                                                             continuity_basis=continuity_basis))
-        self._proposal = proposal
+        if key == self._work_key():
+            self._proposal = proposal
+        else:
+            self._activate_proposal()
 
     def _mark_proposal(self, proposal_id: str, status: str, reason: str | None = None) -> None:
         self._proposal_history = [replace(record, status=status, candidate=None, reason=reason)
@@ -860,6 +907,7 @@ class OutlineHelp:
                 self._active_feedback(),
                 tuple(replace(ref, applied=ref.answer_id in self._applied) for ref in self._history_refs),
                 self._discussion_restored and guidance is not None and not self._work_paused,
+                self._retry_auto_todo(),
             )
 
     def _frame(self) -> OutlineCheckpointFrame:
@@ -942,11 +990,13 @@ class OutlineHelp:
                 return self.view()
             else:
                 directed = await self._guide(revision, answer, focus=focus, state_revision=state_revision,
-                                             reevaluate=_reevaluate, action=_action, inspection_scope=inspection_scope)
+                                             reevaluate=_reevaluate, action=_action, inspection_scope=inspection_scope,
+                                             track_completion=_reevaluate or answer is not None)
             if not _reevaluate:
-                if directed is not None and directed.transition_work_key is not None:
+                routed = directed is not None and directed.transition_work_key is not None
+                if routed:
                     directed = await self._continue_author_transition(revision, directed)
-                await self._maybe_complete(revision, before, requested=directed)
+                await self._maybe_complete(revision, before, requested=directed, track_completion=not routed)
         return self.view()
 
     async def _guide(
@@ -954,15 +1004,19 @@ class OutlineHelp:
         state_revision: int | None = None, reevaluate: bool = False,
         action: dict[str, object] | None = None, transition: OutlineTransition | None = None,
         inspection_scope: str | None = None, admission_notice: str | None = None,
+        track_completion: bool = False, auto_guide: bool = False,
     ) -> _GuideDirection | None:
         """Run a Plot turn under the caller's existing operation lease."""
         if transition is not None:
             admission_notice = transition.admission_notice
         captured = None
         directed = None
+        evaluating_completion = None
         try:
             with self._commit_guard(), self._guard:
                 self._check(revision, state_revision=state_revision)
+                if reevaluate and track_completion:
+                    evaluating_completion = self._current_auto_completion()
                 required_before = self.view().required_remaining
                 if focus is not None and not is_current_scope(focus, self._structure):
                     raise OutlineError("Choose a known outline target.")
@@ -974,6 +1028,7 @@ class OutlineHelp:
                 if focus is not None:
                     review = navigate_work(review, self._structure, focus, review.recommended_todo_id,
                                            review.recommendation_reason)
+                completion_work = self._active_auto_work(review) if track_completion or auto_guide else None
                 if not reevaluate:
                     self._work_paused = False
                 else:
@@ -982,7 +1037,10 @@ class OutlineHelp:
                 self._last_local_verified = False
                 self._last_feedback_valid = False
                 self._review = replace(review, evaluation_needs_refresh=True, evaluation_failed=False) if reevaluate else review
-                self._activate_proposal()
+                if auto_guide:
+                    self._proposal = None
+                else:
+                    self._activate_proposal()
                 self._state_revision += 1
                 entered_work = self._work_key()
                 answer_id = None if answer is None else (
@@ -1041,20 +1099,30 @@ class OutlineHelp:
                         )
                         if not reevaluate:
                             self._pending_transitions.pop(entered_work, None)
+                        accepted_work = self._guide_work_key(entered_work)
                         if result.record_id is not None:
                             self._history_refs = [
                                 replace(ref, plot_accepted=True,
-                                        work_key="evaluation" if reevaluate else self._work_key(),
+                                        work_key="evaluation" if reevaluate else accepted_work,
                                         output_work_key=self._guidance.work_key if self._guidance else None)
                                 if ref.record_id == result.record_id else ref
                                 for ref in self._history_refs
                             ]
                         result.displayed = self._guidance
+                        result.displayed_work_key = accepted_work
+                        if (not reevaluate and self._auto_guide_retry == (revision, entered_work[5:])
+                                and entered_work.startswith("todo:") and self._guidance is not None
+                                and self._guidance.response_metadata is not None):
+                            self._auto_guide_retry = None
                     else:
                         self._record_routing_facts(reply, answer)
                         if held:
                             self._notice = held_results_notice(held)
                     self._state_revision += 1
+                    if routing is None and (not reevaluate or self._evaluation_state() == "current"):
+                        self._record_auto_completion(completion_work, advance=track_completion)
+                    if evaluating_completion is not None:
+                        self._refresh_auto_evaluation(evaluating_completion)
                     if not reevaluate:
                         directed = _GuideDirection(
                             reply["evaluation_request"]["kind"], self._state_revision,
@@ -1069,24 +1137,27 @@ class OutlineHelp:
         except OutlineSelectionUnavailable as error:
             self._record_evaluation_failure(
                 revision, captured, str(error), action=action, selection_unavailable=True,
-                admission_notice=admission_notice if reevaluate else None,
+                admission_notice=admission_notice if reevaluate else None, evaluating_completion=evaluating_completion,
             )
             raise
         except OutlineUnavailable as error:
             if not reevaluate or isinstance(error.__cause__, AdvisoryResponseTimeout):
                 self._record_evaluation_failure(revision, captured, str(error), action=action,
-                                                admission_notice=admission_notice if reevaluate else None)
+                                                admission_notice=admission_notice if reevaluate else None,
+                                                evaluating_completion=evaluating_completion)
                 raise
             message = f"{error} {_MANUAL_REVIEW_MESSAGE}"
             self._record_evaluation_failure(revision, captured, message, action=action,
-                                            admission_notice=admission_notice if reevaluate else None)
+                                            admission_notice=admission_notice if reevaluate else None,
+                                            evaluating_completion=evaluating_completion)
             raise OutlineUnavailable(message) from error
         except ValueError as error:
             if captured is None:
                 raise
             message = f"{error} {_MANUAL_REVIEW_MESSAGE}" if reevaluate else str(error)
             self._record_evaluation_failure(revision, captured, message, action=action,
-                                            admission_notice=admission_notice if reevaluate else None)
+                                            admission_notice=admission_notice if reevaluate else None,
+                                            evaluating_completion=evaluating_completion)
             raise _outline_rejection(error, message) from None
         finally:
             self._checkpoint_if_open()
@@ -1095,14 +1166,26 @@ class OutlineHelp:
     async def reevaluate(self, revision: int, state_revision: int) -> OutlineView:
         return await self.guide(revision, state_revision=state_revision, _reevaluate=True)
 
-    def _select_todo_work(self, todo_id: str) -> str:
-        review = self._review or OutlineReviewState()
+    def _find_open_todo(self, review: OutlineReviewState, todo_id: str) -> OutlineTodo | None:
         todo = next((item for item in review.todos if item.id == todo_id), None)
         omitted = omitted_optional_scopes(review.todos, self._structure)
         if todo is None or todo_status(todo, self._structure, omitted=omitted) is not OutlineTodoStatus.OPEN:
+            return None
+        return todo
+
+    def _require_open_todo(self, todo_id: str) -> OutlineTodo:
+        todo = self._find_open_todo(self._review or OutlineReviewState(), todo_id)
+        if todo is None:
             raise OutlineError("Choose an open outline TODO.")
+        return todo
+
+    def _select_todo_work(self, todo_id: str) -> str:
+        todo = self._require_open_todo(todo_id)
+        review = self._review or OutlineReviewState()
         self._review = replace(review, current_todo_id=todo_id, recommended_todo_id=todo_id, current_section=todo.scope,
                                recommendation_reason=review.recommendation_reason if todo_id == review.recommended_todo_id else None)
+        if self._auto_guide_retry != (self._revision, todo_id):
+            self._auto_guide_retry = None
         self._state_revision += 1
         self._work_paused = False
         return todo.scope
@@ -1113,6 +1196,7 @@ class OutlineHelp:
         if not is_current_scope(scope, self._structure) or self._structure.is_deferred(scope) or scope_is_omitted(scope, omitted):
             raise OutlineError("현재 작성할 수 있는 개요 대상을 선택하세요.")
         self._review = replace(review, current_todo_id=None, current_section=scope)
+        self._auto_guide_retry = None
         self._state_revision += 1
         self._work_paused = False
         return scope
@@ -1200,6 +1284,125 @@ class OutlineHelp:
             await self._maybe_complete(revision, before, requested=directed)
         return self.view()
 
+    def _active_auto_work(self, review: OutlineReviewState) -> OutlineTodo | None:
+        if not self._auto_continue or self._work_paused or review.current_todo_id is None:
+            return None
+        return self._find_open_todo(review, review.current_todo_id)
+
+    def _record_auto_completion(self, work: OutlineTodo | None, *, advance: bool = True) -> None:
+        if work is None or self._work_paused:
+            return
+        review = self._review or OutlineReviewState()
+        if review.current_todo_id not in (None, work.id) or review.current_section not in (None, work.scope):
+            return
+        completed = next((todo for todo in review.todos if todo.id == work.id), None)
+        omitted = omitted_optional_scopes(review.todos, self._structure)
+        if completed is not None and todo_status(completed, self._structure, omitted=omitted) is OutlineTodoStatus.COMPLETED:
+            self._review = replace(review, current_todo_id=None, current_section=None)
+            if advance:
+                self._auto_completion = _AutoCompletion(work.id, self._revision, self._state_revision)
+
+    def _current_auto_completion(self) -> _AutoCompletion | None:
+        pending = self._auto_completion
+        if pending is None or self._work_paused or self._closed or self._recovery is not None:
+            return None
+        if (pending.revision, pending.state_revision) != (self._revision, self._state_revision):
+            return None
+        return pending
+
+    def _refresh_auto_evaluation(self, pending: _AutoCompletion) -> None:
+        if self._auto_completion is pending:
+            self._auto_completion = replace(
+                pending, state_revision=self._state_revision, waiting_for_evaluation=self._evaluation_state() != "current",
+            )
+
+    def _retry_auto_todo(self) -> str | None:
+        if self._work_paused or self._review is None or self._recovery is not None:
+            return None
+        current = self._review.current_todo_id
+        if current is not None and self._auto_guide_retry == (self._revision, current):
+            return current
+        return None
+
+    def begin_auto_continuation(self) -> tuple[int, int, str] | None:
+        """Consume an exact completion and return the admitted next guide, if needed."""
+        with self._guard:
+            pending = self._current_auto_completion()
+            if pending is None or pending.waiting_for_evaluation or self._reader is not None:
+                return None
+            self._auto_completion = None
+            review = self._review or OutlineReviewState()
+            completed = next((todo for todo in review.todos if todo.id == pending.todo_id), None)
+            omitted = omitted_optional_scopes(review.todos, self._structure)
+            if (review.current_todo_id is not None or completed is None
+                    or todo_status(completed, self._structure, omitted=omitted) is not OutlineTodoStatus.COMPLETED):
+                return None
+            todo_id, _ = recommended_work(review, self._structure)
+            if todo_id is None:
+                return None
+            self._select_todo_work(todo_id)
+            notice = self._notice
+            self._return_to_work()
+            self._notice = notice
+            key = self._work_key()
+            prior = self._prior_continuation()
+            continuation = self._continuations.get(key)
+            latest = next((ref for ref in reversed(self._history_refs)
+                           if ref.work_key == key and ref.historical_scope is None), None)
+            needs_retry = key in self._pending_transitions or (
+                latest is not None and latest.answer_id is None and not latest.plot_accepted
+            )
+            needs_guide = (
+                self._guidance is None or self._guidance.response_metadata is None or prior is None or bool(prior["changes"])
+                or continuation is None or continuation.todo_basis_sha256 is None
+                or continuation.todo_basis_sha256 != self._todo_basis(key, review)
+            )
+            if needs_guide:
+                self._guidance = None
+                self._discussion_restored = False
+                self._proposal = None
+            self._auto_guide_retry = (self._revision, todo_id) if needs_retry or needs_guide else None
+            command = None if needs_retry or not needs_guide else (self._revision, self._state_revision, todo_id)
+        self._checkpoint()
+        return command
+
+    def cancel_auto_continuation(self) -> None:
+        """Discard unclaimed future work without discarding a selected task's retry."""
+        with self._guard:
+            self._auto_completion = None
+
+    def fence_auto_guide(self, revision: int, state_revision: int, *, next_todo_id: str | None = None) -> int:
+        """End a running guide's publication rights before cancellation or task selection."""
+        with self._guard:
+            self._check(revision, state_revision=state_revision, writable=next_todo_id is not None)
+            if next_todo_id is not None:
+                self._require_open_todo(next_todo_id)
+                self._auto_guide_retry = None
+            self._state_revision += 1
+            return self._state_revision
+
+    async def guide_auto_todo(self, revision: int, state_revision: int, todo_id: str, *, retry: bool = False) -> OutlineView:
+        """Use the ordinary start GUIDE only for the selected automatic task."""
+        with self._read(revision, state_revision=state_revision):
+            with self._guard:
+                if self._retry_auto_todo() != todo_id:
+                    raise OutlineStale("다시 안내할 현재 작업이 변경되었습니다.")
+                pending = self._pending_transitions.get(self._work_key()) if retry else None
+                todo = self._require_open_todo(todo_id)
+                before = self.view().required_remaining
+            if pending is None:
+                directed = await self._guide(
+                    revision, focus=todo.scope, state_revision=state_revision,
+                    action={"kind": "start", "todo_id": todo_id}, auto_guide=True,
+                )
+            else:
+                directed = await self._resume_transition(revision, state_revision, pending)
+                with self._guard:
+                    if directed is not None and self._state_revision == directed.state_revision:
+                        self._record_auto_completion(todo, advance=False)
+            await self._maybe_complete(revision, before, requested=directed)
+        return self.view()
+
     async def discuss(
         self, revision: int, state_revision: int, topic: str | None = None, proposal_id: str | None = None,
     ) -> OutlineView:
@@ -1214,6 +1417,7 @@ class OutlineHelp:
         with self._guard:
             self._check(revision, writable=True, state_revision=state_revision)
             self._work_paused = True
+            self.cancel_auto_continuation()
             self._proposal = None
             self._state_revision += 1
         self._checkpoint()
@@ -1315,9 +1519,11 @@ class OutlineHelp:
         with self._read(revision, state_revision=state_revision):
             feedback = None
             captured = state_revision
+            auto_applied = None
             try:
                 with self._commit_guard(), self._guard:
                     previous = self._review or OutlineReviewState()
+                    completion_work = self._active_auto_work(previous)
                     applied: tuple[str, ...] = ()
                     self._item_review_enabled = True
                     if proposal_id is not None:
@@ -1326,6 +1532,12 @@ class OutlineHelp:
                         if feedback is None:
                             raise OutlineError("이 작성안의 반영 후 검토를 다시 확인하세요.")
                         applied = self._feedback_scopes(feedback)
+                        match = self._auto_applied_work
+                        if match is not None and (
+                            match.proposal_id, match.revision, match.state_revision
+                        ) == (proposal_id, revision, captured):
+                            auto_applied = match
+                            completion_work = match.todo
                         if not applied:
                             del self._pending_feedback[feedback.proposal_id]
                             self._state_revision += 1
@@ -1423,6 +1635,13 @@ class OutlineHelp:
                         self._activate_proposal()
                         self._state_revision += 1
                         captured = self._state_revision
+                        if completion_work is not None and item_review_covers_work(accepted_review, completion_work):
+                            self._record_auto_completion(completion_work)
+                            handoff = self._current_auto_completion()
+                            if auto_applied is not None and handoff is not None and handoff.todo_id == completion_work.id:
+                                verified_last_apply |= (
+                                    completion_work.importance == "required" and feedback.required_before == 1 and before == 0
+                                )
                         unresolved_required = {todo.id for todo in previous.todos if todo.importance == "required"
                                                and not todo.resolved and not todo.author_protected}
                         if verified_last_apply:
@@ -1451,6 +1670,7 @@ class OutlineHelp:
                                 if feedback is not None and feedback.proposal_id in self._pending_feedback:
                                     self._pending_feedback[feedback.proposal_id] = replace(feedback, state="failed")
                                     self._state_revision += 1
+                                    captured = self._state_revision
                                 self._notice = "항목 검토를 완료하지 못했습니다. 변경한 초안을 유지하고 검토만 다시 할 수 있습니다."
                     except OutlineUnavailable:
                         pass
@@ -1458,11 +1678,20 @@ class OutlineHelp:
                     raise _outline_rejection(error) from None
                 raise
             finally:
+                with self._guard:
+                    if auto_applied is not None and self._auto_applied_work is auto_applied and (
+                        not self._closed and self._revision == revision and self._state_revision == captured
+                    ):
+                        self._auto_applied_work = (
+                            replace(auto_applied, state_revision=captured)
+                            if auto_applied.proposal_id in self._pending_feedback else None
+                        )
                 self._checkpoint_if_open()
         return self.view()
 
     async def _maybe_complete(
         self, revision: int, before: int, *, requested: _GuideDirection | None = None,
+        track_completion: bool = False,
     ) -> None:
         try:
             with self._commit_guard(), self._guard:
@@ -1500,12 +1729,14 @@ class OutlineHelp:
                     # intent. The actual whole review is a separate invocation.
                     action = {"kind": kind, "source": "author"}
                 captured = self._state_revision
+                track_completion = track_completion or self._current_auto_completion() is not None
                 self._evaluating = True
         except OutlineUnavailable:
             return
         try:
             await self._guide(revision, state_revision=captured, reevaluate=True, action=action,
-                              admission_notice=requested.admission_notice if requested is not None else None)
+                              admission_notice=requested.admission_notice if requested is not None else None,
+                              track_completion=track_completion)
         except OutlineError:
             # Keep the verified local result and permit explicit retry of the
             # failed completing evaluation, without repeating the author action.
@@ -1523,6 +1754,9 @@ class OutlineHelp:
                 _validate_turn_input(reason)
             action = {"complete": "completed", "defer": "deferred", "exclude": "excluded"}.get(action, action)
             before = self.view()
+            completion_work = self._active_auto_work(before.review) if (
+                action in ("completed", "keep_detail") and todo_id == before.current_todo_id
+            ) else None
             try:
                 self._review = decide_todo(
                     self._review or OutlineReviewState(), todo_id, action, reason, structure=self._structure,
@@ -1543,6 +1777,7 @@ class OutlineHelp:
                     self._notice = "작가의 작업 결정만으로 실제 필수 작성 조건의 해결을 확인할 수 없습니다. " + _MANUAL_REVIEW_MESSAGE
                 elif action == "deferred" and current.required_remaining == 1:
                     self._notice = "필수 작업이 보류되어 자동 평가를 실행하지 않습니다. " + _MANUAL_REVIEW_MESSAGE
+            self._record_auto_completion(completion_work)
         self._checkpoint()
         return self.view()
 
@@ -1789,6 +2024,7 @@ class OutlineHelp:
             required_before = self.view().required_remaining
             work_key = self._work_key()
             todo_id = self._review.current_todo_id if self._review else None
+            applied_work = self._active_auto_work(self._review or OutlineReviewState()) if item_review else None
             original = self._text
             revised_structure = inspect_outline(replacement)
             before_values = field_inventory(self._structure)
@@ -1810,6 +2046,8 @@ class OutlineHelp:
                                              required_before, work_key, scopes=scopes, item_review=item_review)
             self._proposal = None
             self._state_revision += 1
+            if applied_work is not None:
+                self._auto_applied_work = _AutoAppliedWork(applied_work, proposal_id, self._revision, self._state_revision)
         self._checkpoint()
         return self.view()
 
@@ -2407,7 +2645,7 @@ class OutlineHelp:
                             )
                             if self._guidance is displayed:
                                 self._guidance = updated
-                            key = self._work_key()
+                            key = result.displayed_work_key or self._work_key()
                             if self._work_guidance.get(key) is displayed:
                                 self._work_guidance[key] = updated
                     except OutlineUnavailable:
@@ -2421,6 +2659,7 @@ class OutlineHelp:
     def _record_evaluation_failure(
         self, revision: int, state: int | None, message: str, *, action: dict[str, object] | None,
         selection_unavailable: bool = False, admission_notice: str | None = None,
+        evaluating_completion: _AutoCompletion | None = None,
     ) -> None:
         try:
             with self._commit_guard(), self._guard:
@@ -2439,6 +2678,8 @@ class OutlineHelp:
                         if failed != self._review:
                             self._review = failed
                             self._state_revision += 1
+                    if evaluating_completion is not None:
+                        self._refresh_auto_evaluation(evaluating_completion)
         except OutlineUnavailable:
             pass
 
@@ -2881,7 +3122,8 @@ class OutlineHelp:
             message += "\n\n" + self._notice + " 이 근거가 필요한 문안은 보류했습니다."
             proposal = None
         self._expire_proposals()
-        self._store_proposal(proposal, history_record_id=history_record_id, continuity_basis=basis)
+        work_key = self._guide_work_key(entered_work)
+        self._store_proposal(proposal, history_record_id=history_record_id, continuity_basis=basis, work_key=work_key)
         all_skipped = tuple(dict.fromkeys((*skipped, *preflight_scopes)))
         if all_skipped:
             self._notice = "원문 또는 현재 작업에 적용할 수 없는 결과: " + ", ".join(all_skipped)
@@ -2898,16 +3140,17 @@ class OutlineHelp:
             label = scope_label(proposal[0].section or "overall", structured=self._structure.structured)
             question_kind = "proposal_guide"
             question_text = f"{label}의 다른 표현을 보고 싶거나 직접 쓴 문장이 있다면 보내 주세요."
-        work_key = self._work_key()
         output_work = work_key if entered_work == "scope:overall" else entered_work
         self._guidance = OutlineGuidance(
             message, question_text, destination_, ResponseMetadata() if provider_text else None,
             work_key=output_work if provider_text and output_work != "scope:overall" else None,
         )
         if not basis_overflow:
+            todo_basis = self._todo_basis(work_key, previous) if provider_text else None
             self._work_guidance[work_key] = self._guidance
-            self._continuations[work_key] = OutlineContinuation(work_key, history_record_id, question_kind,
-                                                                FIELD_SPEC_REVISION, basis)
+            self._continuations[work_key] = OutlineContinuation(
+                work_key, history_record_id, question_kind, FIELD_SPEC_REVISION, basis, todo_basis,
+            )
         dialogue = {"role": "plot", "text": message + ("\n" + question_text if question_text else ""), "work_key": work_key}
         if history_record_id is not None:
             dialogue["history_record_id"] = history_record_id
