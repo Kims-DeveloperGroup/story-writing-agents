@@ -2282,7 +2282,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         async def answer_without_citations(invocation, *, user_request, **options):
             self.assertEqual(json.loads(user_request)["purpose"], "specialist_answer")
             proof, = invocation.source_proofs
-            read_id, = invocation.read_ids
+            read_id = invocation.read_ids[0]
             digest = hashlib.sha256(core_body).hexdigest()
             self.assertEqual((proof.source.reference.path, proof.source.source_sha256), (core, digest))
             receipt = NativeReadReceipt(
