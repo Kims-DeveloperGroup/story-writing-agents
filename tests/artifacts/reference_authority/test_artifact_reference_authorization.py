@@ -22,7 +22,7 @@ from story_writing_agents.advisory_native_read import (
     NativeReadReceipt,
     NativeReadRequest,
 )
-from story_writing_agents.advisory_native_read._codex_app_server import _AppServer
+from story_writing_agents.advisory_native_read._codex_app_server import _AppServer, _prompt
 from story_writing_agents.advisory_native_read._codex_executor import CodexReadExecutor, CodexVirtualRead
 from story_writing_agents.agents import EXECUTION_SPECIALIST
 from story_writing_agents.writing_artifacts import (
@@ -1618,25 +1618,51 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         async def indexed_wrapper_delivery():
             labels = {"zero": 0, "negative": -1, "string": "source-label", "null": None,
                       "object": {"source": "untrusted"}, "bool": True, "array": [1], "float": 1.5}
+            pilot_path = "saved/manuscript/part-01/pilot.md"
+            pilot = (
+                b"The harbor was empty at dawn.\nMina counted the mooring ropes.\n"
+                b"A letter waited beneath the door.\nShe recognized its blue seal.\n"
+                b"The tide crossed the lowest step.\nMina folded the letter twice.\n"
+                b"A bell sounded beyond the mist.\nShe chose to leave the lantern lit.\n"
+                b"The quay grew quiet again.\nA boat appeared on the horizon.\n"
+                b"Its sail was bright against the clouds.\nMina waited until it reached shore.\n"
+            )
+            rule_line = "관측소가 조수가 바뀌기 전에 희미한 신호를 기록한다. 감각 묘사는 한 문장에 한 가지를 둔다."
+            headings = ("Point Of View", "Tone", "Expression", "Narration", "Exceptions", "Evidence")
+            rules = ("\n\n".join(f"## {heading}\n\n{rule_line}" for heading in headings) + "\n").encode()
+            plot_batch = (
+                NativeVirtualSnapshot(pilot_path, pilot, 5, 6, writer_selected=True),
+                NativeVirtualSnapshot(pilot_path, pilot, 8, 8, writer_selected=True),
+                NativeVirtualSnapshot(
+                    "outline/draft", b"Mina brings the sealed note to the old harbor. She has to decide who gets to see it.",
+                ),
+                NativeVirtualSnapshot("saved/core_documents/narrative_rules.md", rules, 7, 7, writer_selected=True),
+            )
             modes = (
                 "complete", "same-label", "rejected", "host-failure", "unrelated", "consumed-errors",
                 "errors-only", "errors-missing-response", *labels, "flat", "flat-same-index",
                 "flat-rejected", "flat-invalid-index", "flat-altered", "flat-extra", "flat-duplicate",
+                "plot-batch",
             )
             for mode in modes:
                 history = []
-                capture = (NativeReadInvocation.capture_virtual((NativeVirtualSnapshot(
-                    "outline/draft", b"First line.\nSecond line.\n", 1, 2),), max_output_utf8_bytes=1024)
-                    if mode in ("host-failure", "consumed-errors", "errors-only", "errors-missing-response") else
-                    NativeReadInvocation.capture(self.repository, approved, max_output_utf8_bytes=1024))
+                is_plot_batch = mode == "plot-batch"
+                if is_plot_batch:
+                    capture = NativeReadInvocation.capture_virtual(plot_batch, max_output_utf8_bytes=1024)
+                elif mode in ("host-failure", "consumed-errors", "errors-only", "errors-missing-response"):
+                    capture = NativeReadInvocation.capture_virtual((NativeVirtualSnapshot(
+                        "outline/draft", b"First line.\nSecond line.\n", 1, 2),), max_output_utf8_bytes=1024)
+                else:
+                    capture = NativeReadInvocation.capture(self.repository, approved, max_output_utf8_bytes=1024)
                 with capture as current:
                     current._bind_stream()
                     executor = CodexReadExecutor(current)
                     executor.bind_thread(_CODEX_THREAD)
                     reads = []
-                    for index in range(3 if mode == "consumed-errors" else 2):
-                        proof = current.source_proofs[0]
-                        request = NativeReadRequest(current.read_ids[0 if mode == "consumed-errors" else index], current.approved_sources[0].source_id,
+                    proofs = (current.source_proofs if is_plot_batch else
+                              (current.source_proofs[0],) * (3 if mode == "consumed-errors" else 2))
+                    for index, proof in enumerate(proofs):
+                        request = NativeReadRequest(current.read_ids[0 if mode == "consumed-errors" else index], proof.source.source_id,
                                                     ArtifactLineRange(99, 99) if (mode == "host-failure" and index == 1) or mode.startswith("errors-")
                                                     else proof.line_range)
                         rpc = self._codex_read_rpc(executor, request)
@@ -1665,7 +1691,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         }
                         if index == 0 and mode == "flat-altered":
                             settled["value"]["output"] = read.stdout[:-1]
-                        if mode.startswith("flat"):
+                        if is_plot_batch:
+                            wrapper = settled["value"]
+                        elif mode.startswith("flat"):
                             label = 0 if mode == "flat-same-index" else index
                             if index == 0 and mode == "flat-invalid-index":
                                 label = True
@@ -1682,9 +1710,23 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         frames.insert(1, {"type": "input_text", "text": json.dumps({"read": 3, "result": {
                             "status": "fulfilled", "value": {"chunk_id": "df3a2b", "wall_time_seconds": 0.01,
                             "exit_code": 0, "original_token_count": 1, "output": "Unrelated stdout"}}})})
+                    commands = [read.request.command for read in reads]
+                    tool_input = "; ".join(commands)
+                    prompt = None
+                    if is_plot_batch:
+                        excluded = NativeReadRequest(current.read_ids[4], proofs[0].source.source_id, ArtifactLineRange(7, 7))
+                        with self.assertRaisesRegex(ValueError, "outside the approved source range"):
+                            current.serve(excluded)
+                        prompt = _prompt("Compare the draft, the saved narrative rule and both approved Pilot ranges.", current)
+                        calls = ", ".join(
+                            "(async()=>text(await tools.exec_command("
+                            + json.dumps({"cmd": command, "max_output_tokens": 12000}) + ")))()"
+                            for command in commands
+                        )
+                        tool_input = f"await Promise.all([{calls}]);"
                     exchange = self._read_advisory_stdio(current, executor, reads[0], model_output=None,
                         response_id=None if mode == "errors-missing-response" else "followup-response",
-                        tool_input="; ".join(read.request.command for read in reads), model_frames=frames,
+                        tool_input=tool_input, model_frames=frames, prompt_text=prompt,
                         extra_completions=({"type": "commandExecution", "id": extra.execution_id,
                             "cwd": executor.cwd, "command": f"/bin/zsh -c '{extra.request.command}'",
                             "status": "completed", "exitCode": 0, "aggregatedOutput": extra.stdout} for extra in reads[1:]),
@@ -1722,6 +1764,19 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 self.assertEqual({data["read_id"] for data in delivered}, {read.request.read_id for read in expected})
                 self.assertTrue(all(receipt.call_id == current.call_id for receipt in current.receipts))
                 self.assertTrue(all(data["response_id"] == "followup-response" for data in delivered))
+                if is_plot_batch:
+                    tool_call, = [data for kind, data in history if kind == "tool_call"]
+                    self.assertTrue(tool_call["admitted"])
+                    self.assertEqual(tool_call["input"].count("./story-read "), 4)
+                    self.assertNotIn(pilot.splitlines()[6].decode(), json.dumps(history, ensure_ascii=False))
+                    for source, span, size, receipt in zip(
+                        plot_batch, ((5, 6), (8, 8), (1, 1), (7, 7)), (64, 36, 84, 127), current.receipts, strict=True,
+                    ):
+                        first, last = span
+                        selected = b"".join(source.content.splitlines(keepends=True)[first - 1:last])
+                        self.assertEqual((receipt.path, receipt.line_range), (source.path, ArtifactLineRange(first, last)))
+                        self.assertEqual((receipt.source_sha256, receipt.selected_sha256, receipt.selected_utf8_bytes),
+                                         (hashlib.sha256(source.content).hexdigest(), hashlib.sha256(selected).hexdigest(), size))
                 by_id = {receipt.read_id: receipt for receipt in current.receipts}
                 for data in delivered:
                     receipt = by_id[data["read_id"]]
