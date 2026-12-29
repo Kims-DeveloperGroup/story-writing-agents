@@ -1975,6 +1975,9 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
         asyncio.run(self._exercise_codex_advice_schema())
 
         async def submission_boundaries():
+            from story_writing_agents.structured_output_validation import diagnose_value
+            from story_writing_agents.writing_advice import AdvicePurpose, _response_schema
+
             cases = (
                 ("before", RuntimeError, []),
                 ("write", OSError, ["turn_submit_attempt"]),
@@ -1983,13 +1986,16 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                 ("drain", OSError, ["turn_submit_attempt", "prompt"]),
                 ("rpc error", RuntimeError, ["turn_submit_attempt", "prompt"]),
                 ("native error", RuntimeError, ["turn_submit_attempt", "prompt", "turn_started"]),
-                ("provider failed", RuntimeError, ["turn_submit_attempt", "prompt", "turn_started"]),
+                ("provider failed", RuntimeError, ["turn_submit_attempt", "prompt", "turn_started", "raw_response"]),
                 ("provider interrupted", RuntimeError, ["turn_submit_attempt", "prompt", "turn_started"]),
                 ("accepted", ValueError, ["turn_submit_attempt", "prompt", "turn_started", "agent_message_delta"]),
             )
             for failure, error, expected_kinds in cases:
                 with NativeReadInvocation.capture(self.repository, approved, max_output_utf8_bytes=1024) as current:
                     current._bind_stream()
+                    schema = _response_schema(AdvicePurpose.SPECIALIST_REVIEW, current.read_ids)
+                    provisional = {"response_text": "Review candidate", "cited_read_ids": [current.read_ids[0]]}
+                    raw = json.dumps(provisional)
                     executor = CodexReadExecutor(current)
                     executor.bind_thread(_CODEX_THREAD)
                     process = mock.Mock()
@@ -2005,6 +2011,10 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                         replies = [ack, {"method": "turn/completed", "params": {
                             **correlation, "turn": {"id": _CODEX_TURN, "status": failure.split()[1]},
                         }}]
+                        if failure == "provider failed":
+                            replies.insert(1, {"method": "item/completed", "params": {
+                                **correlation, "item": {"type": "agentMessage", "id": "agent-item", "text": raw},
+                            }})
                     else:
                         replies = [ack,
                             {"method": "item/agentMessage/delta", "params": {"threadId": _CODEX_THREAD,
@@ -2030,7 +2040,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     progress = RequestProgress()
                     with progress.observe(), self.assertRaises(error):
                         await _AppServer(process).turn(
-                            _CODEX_THREAD, "Submitted question", {"type": "object"}, current, executor,
+                            _CODEX_THREAD, "Submitted question", schema, current, executor,
                             on_submit=on_submit, observer=lambda kind, data: events.append((kind, data)),
                         )
                     self.assertEqual([kind for kind, _ in events if kind != "outcome"], expected_kinds, failure)
@@ -2046,6 +2056,15 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     provider_outcomes = [data for kind, data in events if kind == "outcome" and data["stage"].startswith("provider_")]
                     if failure.startswith("provider "):
                         self.assertEqual(provider_outcomes, [{"status": failure.split()[1], "stage": "provider_turn", "turn_id": _CODEX_TURN}])
+                        if failure == "provider failed":
+                            sent = json.loads(process.stdin.write.call_args.args[0])
+                            self.assertEqual(diagnose_value(provisional, sent["params"]["outputSchema"]), ())
+                            self.assertEqual([data["text"] for kind, data in events if kind == "raw_response"], [raw])
+                            self.assertEqual(events[-1], ("outcome", {
+                                "status": "failed", "stage": "receive", "error": "RuntimeError",
+                            }))
+                            with self.assertRaises(RuntimeError):
+                                current.receipts
                     elif failure == "rpc error":
                         self.assertEqual(provider_outcomes, [{"status": "failed", "stage": "provider_rpc", "method": "turn/start", "code": -32001}])
                     elif failure == "native error":
