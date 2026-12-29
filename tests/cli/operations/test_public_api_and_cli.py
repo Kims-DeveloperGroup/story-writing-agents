@@ -5070,7 +5070,7 @@ class CliTests(unittest.TestCase):
 
             self._assert_graphical_outline_help(request, exchange, frame, path, worktree)
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
-            outline_entries = history(agent_id=PLOT_ARCHITECT)["entries"]
+            outline_entries = history(agent_id=PLOT_ARCHITECT, limit=200)["entries"]
             self.assertEqual({entry["activity"] for entry in outline_entries},
                              {"outline_guide", "outline_review", "outline_placement", "outline_edit", "outline_transform"})
             guide = next(entry for entry in reversed(outline_entries) if entry["activity"] == "outline_guide")
