@@ -1927,6 +1927,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             )
             detail = HistoryDetail(entry, None, answer, tuple(
                 HistoryEvent(kind, data, ordinal) for ordinal, (kind, data) in enumerate(history)
+                if kind != "response_usage"
             ))
             references = detail_payload(detail)["reference_evidence"]
             denied_row, = [row for row in references if row["path"] == pilot_first.path and row["line_range"] == [7, 7]]

@@ -503,7 +503,7 @@ AGY Advice #1483의 정규 사례를 함께 보존한 통합 후보는 정규 16
 
 ### #1495 응답 토큰 사용량 검증 소스 배정
 
-[#1495](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1495)의 기존 native READ와 Collaboration 사례에서 현재 Codex 응답의 사용량, 같은 턴의 복수 기여 호출, AGY 세션 관측의 제외, 값 누락과 0, 공급자 격리 및 비공개 복원을 확인한다. 기준 `main@6d08be49`의 179,811행에 유효 정규 테스트 107행을 더한다. 정규 170,267행, 지원 8,101행, 레거시 1,550행의 합계는 179,918행이다. 정확한 `179811 → 179918` 전이를 적용하며 정규 ID, subTest 상한, 시간과 worker 상한을 유지한다.
+[#1495](https://github.com/Kims-DeveloperGroup/story-writing-agents/issues/1495)의 기존 native READ와 Collaboration 사례에서 현재 Codex 응답의 사용량, 같은 턴의 복수 기여 호출, AGY 세션 관측의 제외, 값 누락과 0, 공급자 격리 및 비공개 복원을 확인한다. 기준 `main@6d08be49`의 179,811행에 유효 정규 테스트 108행을 더한다. 정규 170,268행, 지원 8,101행, 레거시 1,550행의 합계는 179,919행이다. 정확한 `179811 → 179919` 전이를 적용하며 정규 ID, subTest 상한, 시간과 worker 상한을 유지한다.
 
 
 ### #1471 플롯 페르소나 지침 전달 검증 소스 배정
