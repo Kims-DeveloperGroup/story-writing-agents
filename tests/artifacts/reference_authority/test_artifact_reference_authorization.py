@@ -1784,6 +1784,130 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
                     self.assertEqual(data["line_range"], [span.start, span.end] if span is not None else None)
                     self.assertEqual((data["sha256"], data["selected_sha256"], data["selected_utf8_bytes"]),
                                      (receipt.source_sha256, receipt.selected_sha256, receipt.selected_utf8_bytes))
+
+            from story_writing_agents.structured_output_validation import diagnose_value
+            from story_writing_agents.writing_history import HistoryDetail, HistoryEntry, HistoryEvent
+            from story_writing_agents.writing_history_presentation import detail_payload
+            from story_writing_agents.writing_outline._plot import guide_request, inspect_outline
+
+            # A later exec can recover within the same accepted Plot turn.
+            history = []
+            with NativeReadInvocation.capture_virtual(plot_batch, max_output_utf8_bytes=1024) as current:
+                def record(kind, data):
+                    history.append((kind, data))
+
+                current._bind_stream()
+                executor = CodexReadExecutor(current, observer=record)
+                executor.bind_thread(_CODEX_THREAD)
+                pilot_first, pilot_last, draft, narrative_rules = plot_batch
+                requests = (
+                    (current.source_proofs[0], ArtifactLineRange(5, 6)),
+                    (current.source_proofs[3], ArtifactLineRange(7, 7)),
+                    (current.source_proofs[0], ArtifactLineRange(7, 7)),
+                    (current.source_proofs[1], ArtifactLineRange(8, 8)),
+                )
+                reads = []
+                for index, (proof, span) in enumerate(requests):
+                    request = NativeReadRequest(current.read_ids[index], proof.source.source_id, span)
+                    rpc = self._codex_read_rpc(executor, request)
+                    rpc["metadata"]["toolCallId"] = f"recovery-execution-{index}"
+                    rpc["processId"] = f"recovery-process-{index}"
+                    _, read = executor._dispatch("process/start", rpc, initializing=False)
+                    self.assertIsNotNone(read)
+                    reads.append(read)
+                first, rules_read, denied, corrected = reads
+
+                def observe(kind, data):
+                    record(kind, data)
+                    if kind == "tool_call":
+                        batch = reads[:3] if data["call_id"] == "mixed-reads" else (corrected,)
+                        for read in batch:
+                            executor._observe_tool_return(read, "process/output")
+
+                def frame(method, **params):
+                    return {"method": method, "params": {"threadId": _CODEX_THREAD, "turnId": _CODEX_TURN, **params}}
+
+                def outputs(batch):
+                    return [{"type": "input_text", "text": read.stdout} for read in batch]
+
+                first_exchange = (
+                    frame("rawResponseItem/completed", item={
+                        "type": "custom_tool_call", "name": "exec", "call_id": "mixed-reads",
+                        "input": "; ".join(read.request.command for read in reads[:3]),
+                    }),
+                    *(frame("item/completed", item={
+                        "type": "commandExecution", "id": read.execution_id, "cwd": executor.cwd,
+                        "command": f"/bin/zsh -c '{read.request.command}'", "status": "completed",
+                        "exitCode": 0, "aggregatedOutput": read.stdout,
+                    }) for read in reads[:3]),
+                    frame("rawResponseItem/completed", item={
+                        "type": "custom_tool_call_output", "call_id": "mixed-reads", "output": outputs(reads[:3]),
+                    }),
+                    frame("rawResponse/completed", responseId="mixed-response"),
+                )
+                text = draft.content.decode()
+                question = "Compare the two authorized Pilot passages with the narrative rule."
+                schema = guide_request(inspect_outline(text), text, (), None, (), answer=question).output_schema
+                answer = {
+                    "message": "The letter and the lantern give two separate images. Pilot line 7 was unavailable.",
+                    "todo_dispositions": {}, "new_todos": [], "scope_assessments": [], "recommendation": None,
+                    "question": None, "continuity_basis": {"scopes": [], "ideas": [], "references": [], "unavailable": []},
+                    "focus": None, "detail": None, "suggested_preset": None, "switch": None, "proposal": None,
+                    "context_updates": {"intent": None, "ideas": [], "existing_ideas": {}, "open_questions": [],
+                                        "next_direction": None},
+                    "affected_scopes": [], "review_recommendation": None,
+                    "evaluation_request": {"kind": "none", "author_evidence": ""}, "work_transition": None,
+                }
+                self.assertEqual(diagnose_value(answer, schema), ())
+                await self._read_advisory_stdio(
+                    current, executor, corrected, model_output=None, model_frames=outputs((corrected,)),
+                    after_ack=first_exchange, response_id="corrected-response", response_schema=schema,
+                    prompt_text=_prompt(question, current), final_answer=answer, observer=observe,
+                )
+                current._record_native_outcome(success=True)
+
+            returns = [data for kind, data in history if kind == "tool_return"]
+            self.assertEqual([data["status"] for data in returns], ["returned", "returned", "denied", "returned"])
+            denial = returns[2]
+            self.assertEqual((denial["path"], denial["requested_range"], denial["error"]["code"]),
+                             (pilot_first.path, [7, 7], "range_not_approved"))
+            denied_frame = json.loads(denied.stdout)
+            self.assertEqual((denied_frame["status"], denied_frame["error_code"]), ("error", "range_not_approved"))
+            self.assertNotIn(pilot.splitlines()[6].decode(), json.dumps(history, ensure_ascii=False))
+            witnesses = [data for kind, data in history if kind == "source_read"]
+            self.assertEqual([data["read_id"] for data in witnesses],
+                             [read.request.read_id for read in (first, rules_read, corrected)])
+            deliveries = [(index, data) for index, (kind, data) in enumerate(history) if kind == "source_delivery"]
+            self.assertEqual([data["response_id"] for _, data in deliveries],
+                             ["mixed-response", "mixed-response", "corrected-response"])
+            self.assertLess(history.index(("tool_return", denial)), deliveries[-1][0])
+            expected_reads = ((first, pilot_first, 5, 6), (rules_read, narrative_rules, 7, 7),
+                              (corrected, pilot_last, 8, 8))
+            for (_, delivery), receipt, (read, source, start, end) in zip(
+                deliveries, current.receipts, expected_reads, strict=True,
+            ):
+                selected = b"".join(source.content.splitlines(keepends=True)[start - 1:end])
+                self.assertEqual((delivery["read_id"], delivery["call_id"], receipt.read_id, receipt.call_id),
+                                 (read.request.read_id, current.call_id, read.request.read_id, current.call_id))
+                self.assertEqual((delivery["path"], delivery["line_range"]), (source.path, [start, end]))
+                self.assertEqual((delivery["sha256"], delivery["selected_sha256"], delivery["selected_utf8_bytes"]),
+                                 (hashlib.sha256(source.content).hexdigest(), hashlib.sha256(selected).hexdigest(),
+                                  len(selected)))
+
+            entry = HistoryEntry(
+                record_id="a" * 32, sequence=1, started_at=None, agent_id="plot_architect",
+                activity="outline_guide", title="Plot recovery", conversation_id=None,
+                group_id=None, group_title=None, command_id=None, request_id=current.call_id,
+                status="completed", has_exchange=True, recording_complete=True, provider="codex",
+            )
+            detail = HistoryDetail(entry, None, answer, tuple(
+                HistoryEvent(kind, data, ordinal) for ordinal, (kind, data) in enumerate(history)
+            ))
+            references = detail_payload(detail)["reference_evidence"]
+            denied_row, = [row for row in references if row["path"] == pilot_first.path and row["line_range"] == [7, 7]]
+            recovered_row, = [row for row in references if row["ordinal"] == deliveries[-1][0]]
+            self.assertEqual((denied_row["label"], denied_row["evidence"]), ("도구 반환 · 거부됨", "unverified"))
+            self.assertEqual((recovered_row["line_range"], recovered_row["evidence"]), ([8, 8], "model_delivery"))
         asyncio.run(indexed_wrapper_delivery())
 
         originator_override = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
