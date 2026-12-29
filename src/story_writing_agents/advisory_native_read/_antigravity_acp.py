@@ -62,6 +62,7 @@ class AntigravityAcpConfiguration:
     effort_model: str | None
     authorization_generation: str
     effort_options_complete: bool = False
+    unavailable_model: str | None = None
 
 
 class _AcpClient:
@@ -619,11 +620,18 @@ async def inspect_antigravity_configuration(
                 client = _AcpClient(process)
                 options = await client.open_session(launch.cwd)
                 models = _catalog_choices(_option(options, "model"), CATALOG_MAX_MODELS)
+                model_ids = {identity for identity, _ in models}
+                unavailable_model = None
+                if selected_model is not None and selected_model not in model_ids:
+                    base, separator, suffix = selected_model.rpartition("-")
+                    alias = separator and suffix in _EFFORTS and base in model_ids
+                    if not alias and _confirmed_session_selectors(options, "model"):
+                        unavailable_model = selected_model
                 efforts: tuple[ProviderEffort, ...] = ()
                 default_effort: str | None = None
                 effort_model: str | None = None
                 effort_options_complete = False
-                if selected_model is not None and selected_model in {identity for identity, _ in models}:
+                if selected_model is not None and selected_model in model_ids:
                     options = await client._select(4, options, "model", selected_model)
                     if (_option(options, "mode").get("currentValue") != "plan"
                             or _option(options, "model").get("currentValue") != selected_model):
@@ -654,7 +662,9 @@ async def inspect_antigravity_configuration(
         generation = generations[0] if generations else None
         if generation is None:
             raise AntigravityAcpError("configuration", "AGY login scope is unavailable")
-        return AntigravityAcpConfiguration(catalog, effort_model, generation, effort_options_complete)
+        return AntigravityAcpConfiguration(
+            catalog, effort_model, generation, effort_options_complete, unavailable_model,
+        )
 
 
 async def run_antigravity_acp_advice(

@@ -45,6 +45,20 @@
 }
 #shared-dialog[data-view="auth-connected"] { --dialog-width: 602px; height: 284px; padding-bottom: 19px; }
 #shared-dialog[data-view="auth-unavailable"] { --shared-fields-gap: 28px; height: 305px; }
+#shared-dialog:is([data-view="auth-agy"], [data-view="auth-agy-code"]) { height: 333px; padding-bottom: 27px; }
+#shared-dialog[data-view="auth-agy"] #shared-fields { margin-top: 22px; }
+#shared-dialog[data-view="auth-agy-code"] #shared-fields { margin-top: 12px; }
+#shared-dialog[data-view="auth-agy-code"] .shared-field { margin-top: 0; }
+#shared-dialog[data-view="auth-agy-code"] .shared-field .eyebrow { color: var(--ink); }
+#shared-dialog:is([data-view="auth-agy"], [data-view="auth-agy-code"]) #shared-actions button {
+  justify-content: flex-start;
+  padding-inline: 12px;
+}
+#shared-dialog:is([data-view="auth-agy"], [data-view="auth-agy-code"]) #shared-actions button:first-child { min-width: 93px; }
+#shared-dialog:is([data-view="auth-agy"], [data-view="auth-agy-code"]) #shared-actions button:last-child:not(:first-child) { min-width: 150px; }
+#shared-dialog[data-view="auth-agy"] .shared-status { min-height: 82px; border: 1px solid var(--line); }
+#shared-dialog[data-view="auth-agy"] .shared-status.neutral { background: var(--surface); color: var(--ink); }
+#shared-dialog[data-view="auth-agy"] .shared-status p { color: var(--ink); }
 .shared-status { padding: 14px 16px; min-height: 78px; border-radius: 12px; }
 .shared-status p { margin-top: 5px; }
 .shared-status strong { font: 600 14px / 20px Inter, system-ui, sans-serif; }

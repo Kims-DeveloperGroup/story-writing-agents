@@ -44,8 +44,8 @@ from .writing_commands import (
 from .writing_desktop_outline import OUTLINE_ACTION, OUTLINE_ACTION_FIELDS, DesktopOutline
 from .writing_history import HistoryWarning
 from .writing_history_presentation import (
-    ACTIVITY_LABELS, AGENT_LABELS, detail_payload, event_payload, outline_dialogue_turn, page_payload,
-    warning_payload, warning_text,
+    ACTIVITY_LABELS, AGENT_LABELS, EvidenceByRead, ReadIdentity, advisory_read_evidence, detail_payload, event_payload,
+    outline_dialogue_turn, page_payload, receipt_read_identity, recorded_read_identity, warning_payload, warning_text,
 )
 from .writing_session import WritingSession
 from .writing_response_metadata import ResponseMetadata
@@ -55,7 +55,7 @@ PREVIEW_ACTION = "editor-render"
 _PREVIEW_HTML_BYTES = 48 * 1024 * 1024
 _ASK_FIELDS = {"agent_id", "question", "sources", "mode"}
 _REVIEW_FIELDS = {"agent_id", "path", "expected_sha256", "sources", "line_range"}
-HISTORY_ACTIONS = frozenset({"editor-history-list", "editor-history-read", "editor-history-event"})
+HISTORY_ACTIONS = frozenset({"editor-history-list", "editor-history-read", "editor-history-event", "editor-advice-evidence"})
 RETRY_ACTIONS = frozenset({"editor-conversation-ask", "editor-conversation-review"})
 BACKGROUND_ADVICE_ACTIONS = frozenset({
     "editor-advice-start", "editor-advice-list", "editor-advice-poll",
@@ -89,6 +89,7 @@ EDITOR_ACTION_FIELDS = {
     "editor-decide": {"pending_id", "choice"},
     "editor-advice-start": {"action", "arguments", "document_path"},
     "editor-advice-list": set(),
+    "editor-advice-evidence": {"request_id", "conversation_id", "agent_id"},
     "editor-advice-poll": {"request_id"},
     "editor-advice-decide": {"request_id", "pending_id", "choice"},
     "editor-advice-cancel": {"request_id"},
@@ -172,6 +173,10 @@ class DesktopEditor:
                 return self._start_advice(data)
             case "editor-advice-list":
                 return {"requests": [self._advice_snapshot(item) for item in self._session.list_advice_requests()]}
+            case "editor-advice-evidence":
+                return self._advice_evidence(
+                    _text(data["request_id"]), _optional_text(data["conversation_id"]), _text(data["agent_id"]),
+                )
             case "editor-advice-poll":
                 return self._advice_snapshot(self._session.poll_advice_request(_text(data["request_id"])))
             case "editor-advice-decide":
@@ -244,7 +249,7 @@ class DesktopEditor:
                 conversation, turns, pending = self._session.read_advisory_conversation(_text(data["conversation_id"]))
                 return {
                     "conversation": _conversation(conversation),
-                    "turns": [_recorded_advice(turn) for turn in turns],
+                    "turns": [_recorded_advice(turn, None) for turn in turns],
                     "pending": None if pending is None else {
                         "state": pending.state, "request_id": pending.request_id, "request": _conversation_request(pending.request),
                     },
@@ -348,6 +353,28 @@ class DesktopEditor:
             retry_of_request_id=_optional_text(raw.get("retry_of_request_id")),
         ))
 
+    def _advice_evidence(self, request_id: str, conversation_id: str | None, agent_id: str) -> dict[str, object]:
+        if conversation_id is not None:
+            conversation, turns, _ = self._session.read_advisory_conversation(conversation_id)
+            turn = next((item for item in turns if item.request_id == request_id), None)
+            if conversation.agent_id != agent_id or turn is None:
+                raise ValueError("이 대화에서 해당 응답을 찾을 수 없습니다.")
+            evidence = advisory_read_evidence(
+                self._session.read_history, turn.advice.get("history_record_id"), request_id,
+                agent_id, conversation_id=conversation_id,
+            )
+            return _recorded_receipts(turn, evidence)
+        snapshot = self._session.poll_advice_request(request_id)
+        outcome = snapshot.outcome
+        if (snapshot.request_id != request_id or snapshot.conversation_id is not None or snapshot.agent_id != agent_id
+                or snapshot.state != "completed" or outcome is None
+                or outcome.advice is None or outcome.advice.agent_id != agent_id):
+            raise ValueError("이 요청의 응답을 찾을 수 없습니다.")
+        evidence = advisory_read_evidence(
+            self._session.read_history, outcome.history_record_id, outcome.result.request_id, agent_id,
+        )
+        return _live_receipts(outcome.advice, evidence)
+
     def _advice_snapshot(self, snapshot: AdviceRequestSnapshot) -> dict[str, object]:
         arguments = snapshot.arguments
         review = isinstance(arguments, ReviewDocument)
@@ -367,7 +394,9 @@ class DesktopEditor:
             "state": snapshot.state, "elapsed_seconds": snapshot.elapsed_seconds,
             "reasoning_observed": snapshot.reasoning_observed, "accepted": snapshot.accepted,
             "activity": snapshot.activity, "reasoning_summary": snapshot.reasoning_summary,
-            "outcome": None if snapshot.outcome is None else self._project(snapshot.outcome, arguments),
+            "outcome": None if snapshot.outcome is None else self._project(
+                snapshot.outcome, arguments, conversation_id=snapshot.conversation_id, include_evidence=False,
+            ),
             "error": snapshot.error,
             "lead_explanation": None if snapshot.lead_explanation is None else {
                 "response_text": snapshot.lead_explanation.response_text,
@@ -423,7 +452,7 @@ class DesktopEditor:
             ), group_id=conversation_id)
         if outcome.result.pending_id is not None:
             self._pending = outcome.result.pending_id, arguments, outcome.result.request_id
-        return self._project(outcome, arguments)
+        return self._project(outcome, arguments, conversation_id=conversation_id)
 
     def _file_snapshot(self, snapshot: WritingCommandRequestSnapshot) -> dict[str, object]:
         result: dict[str, object] = {
@@ -484,7 +513,8 @@ class DesktopEditor:
         return self._project(outcome, arguments)
 
     def _project(
-        self, outcome: AdvisoryCommandOutcome, arguments: WritingArguments | None,
+        self, outcome: AdvisoryCommandOutcome, arguments: WritingArguments | None, *,
+        conversation_id: str | None = None, include_evidence: bool = True,
     ) -> dict[str, object]:
         result = outcome.result
         document = None
@@ -497,11 +527,24 @@ class DesktopEditor:
             except (SessionArtifactBindingError, OSError, ValueError):
                 # A failed read cannot replace the stale Save outcome.
                 pass
+        evidence: EvidenceByRead | None = {} if include_evidence else None
+        advice = outcome.advice
+        if include_evidence and advice is not None and advice.read_sources:
+            evidence = advisory_read_evidence(
+                self._session.read_history, outcome.history_record_id, result.request_id, advice.agent_id,
+                conversation_id=conversation_id,
+            )
         projected = _command(
-            result, document=document, advice=outcome.advice, response_metadata=outcome.response_metadata,
+            result, document=document, advice=advice, response_metadata=outcome.response_metadata, evidence=evidence,
         )
-        if outcome.recorded_advice is not None:
-            projected["recorded_advice"] = _recorded_advice(outcome.recorded_advice)
+        recorded = outcome.recorded_advice
+        if recorded is not None:
+            if include_evidence and advice is None and isinstance(arguments, (AskSpecialist, ReviewDocument)):
+                evidence = advisory_read_evidence(
+                    self._session.read_history, recorded.advice.get("history_record_id"), recorded.request_id,
+                    arguments.agent_id, conversation_id=conversation_id,
+                )
+            projected["recorded_advice"] = _recorded_advice(recorded, evidence)
         projected["history_warnings"] = warning_payload(outcome.history_warnings)
         projected["history_warning"] = warning_text(outcome.history_warnings)
         return projected
@@ -646,8 +689,19 @@ def _conversation_request(request: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _recorded_advice(turn: AdvisoryHistoryTurn) -> dict[str, object]:
-    sources = turn.advice.get("read_sources")
+def _recorded_advice(turn: AdvisoryHistoryTurn, evidence: EvidenceByRead | None) -> dict[str, object]:
+    return {
+        "request_id": turn.request_id,
+        "request": _conversation_request(turn.request),
+        "response_text": _text(turn.advice.get("text")),
+        "response_metadata": response_metadata_payload(turn.response_metadata),
+        "previous_revision": turn.advice.get("previous_revision") is True,
+        **_recorded_receipts(turn, evidence),
+    }
+
+
+def _recorded_receipts(turn: AdvisoryHistoryTurn, evidence: EvidenceByRead | None) -> dict[str, object]:
+    sources = turn.advice.get("read_sources", [])
     if type(sources) is not list:
         raise ValueError("에이전트 기록의 출처 정보가 잘못되었습니다.")
     read_sources = []
@@ -655,24 +709,23 @@ def _recorded_advice(turn: AdvisoryHistoryTurn) -> dict[str, object]:
     for item in sources:
         if type(item) is not dict:
             raise ValueError("에이전트 기록의 출처 정보가 잘못되었습니다.")
+        key = recorded_read_identity(item)
         receipt = {
             "path": _text(item.get("path")),
             "line_range": _recorded_range(item.get("line_range")),
             "source_sha256": _text(item.get("sha256")),
-            **({"evidence": "acp_same_turn"} if item.get("evidence") == "acp_same_turn" else {}),
+            **_receipt_state(evidence, key),
         }
         read_sources.append(receipt)
         if item.get("cited") is True:
             cited_sources.append(receipt)
-    return {
-        "request_id": turn.request_id,
-        "request": _conversation_request(turn.request),
-        "response_text": _text(turn.advice.get("text")),
-        "response_metadata": response_metadata_payload(turn.response_metadata),
-        "previous_revision": turn.advice.get("previous_revision") is True,
-        "read_sources": read_sources,
-        "cited_sources": cited_sources,
-    }
+    return {"read_sources": read_sources, "cited_sources": cited_sources}
+
+
+def _receipt_state(evidence: EvidenceByRead | None, identity: ReadIdentity | None) -> dict[str, str]:
+    if evidence is None:
+        return {}
+    return {"evidence": evidence.get(identity, "unverified") if identity is not None else "unverified"}
 
 
 def _decision(data: dict[str, object]) -> CommandDecision:
@@ -691,6 +744,7 @@ def _revision(mode: AuthoringTarget, revision: DocumentRevision) -> dict[str, ob
 def _command(
     result: CommandResult, *, document: dict[str, object] | None = None,
     advice: AdviceMessage | None = None, response_metadata: ResponseMetadata | None = None,
+    evidence: EvidenceByRead | None = None,
 ) -> dict[str, object]:
     return {
         "status": result.status.value,
@@ -712,14 +766,20 @@ def _command(
             "purpose": advice.purpose.value,
             "response_text": advice.response_text,
             "response_metadata": response_metadata_payload(response_metadata),
-            "read_sources": [_source(item) for item in advice.read_sources],
-            "cited_sources": [_source(item) for item in advice.cited_sources],
+            **_live_receipts(advice, evidence),
             "previous_revision": advice.previous_revision,
         },
     }
 
 
-def _source(receipt: NativeReadReceipt) -> dict[str, object]:
+def _live_receipts(advice: AdviceMessage, evidence: EvidenceByRead | None) -> dict[str, object]:
+    return {
+        "read_sources": [_source(item, evidence) for item in advice.read_sources],
+        "cited_sources": [_source(item, evidence) for item in advice.cited_sources],
+    }
+
+
+def _source(receipt: NativeReadReceipt, evidence: EvidenceByRead | None) -> dict[str, object]:
     selection = receipt.line_range
     return {
         "path": receipt.path,
@@ -728,7 +788,7 @@ def _source(receipt: NativeReadReceipt) -> dict[str, object]:
         "source_sha256": receipt.source_sha256,
         "selected_sha256": receipt.selected_sha256,
         "selected_utf8_bytes": receipt.selected_utf8_bytes,
-        **({"evidence": "acp_same_turn"} if receipt.evidence == "acp_same_turn" else {}),
+        **_receipt_state(evidence, receipt_read_identity(receipt)),
     }
 
 

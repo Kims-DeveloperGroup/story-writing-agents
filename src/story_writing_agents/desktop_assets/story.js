@@ -32,7 +32,8 @@ let timeoutPending;
 let activeArchive;
 const writingEditor = createStoryEditor({
   request, button, report: notice, pauseSession: () => workspaceFlows.pause(),
-  returnToLobby: () => workspaceFlows.returnToLobby(), quitStory: () => workspaceFlows.quit(), showSettings
+  returnToLobby: () => workspaceFlows.returnToLobby(), quitStory: () => workspaceFlows.quit(), showSettings,
+  showProviderSignIn: (provider, onClose) => shared.signIn(provider, onClose)
 });
 const workspaceFlows = createWorkspaceFlows({
   request, button, getState: () => current, editor: writingEditor, report: notice
@@ -41,7 +42,8 @@ const archive = createStoryArchive({
   request, button, report: notice,
   showHelp, showSettings, chooseWorkspace: workspaceFlows.chooseWorkspace, openWorkspace: workspaceFlows.openWorkspace
 });
-const shared = createSharedFlows({ byId, button, request, writingHelp: writingEditor.help, showSettings });
+const shared = createSharedFlows({ byId, button, request, writingHelp: writingEditor.help, showSettings,
+  getWorkspace: () => current?.workspace });
 const agentSettings = createAgentSettings({ byId, request, getWorkspace: () => current?.workspace });
 installStoryShortcuts({ canActivate: writingEditor.canActivate, activateEditorShortcut: writingEditor.activateShortcut });
 
@@ -122,7 +124,8 @@ function request(action, data = {}, waiting) {
     const id = ++sequence;
     const documentRead = action === "editor-open";
     if (documentRead) latestDocumentRead = id;
-    const scopedSettings = action === "advice-settings" || action === "advice-setting";
+    const scopedSettings = action === "advice-settings" || action === "advice-setting" ||
+      action === "advice-provider" || action.startsWith("provider-auth");
     calls.set(id, { resolve, reject, documentRead, scopedSettings });
     try {
       const title = waiting?.title || (Object.hasOwn(waitingLabels, action) ? waitingLabels[action] : undefined);
@@ -400,9 +403,12 @@ settings.addEventListener("cancel", event => {
   if (timeoutPending) event.preventDefault();
   else cancelTimeoutEdit();
 });
-settings.addEventListener("close", cancelTimeoutEdit);
+settings.addEventListener("close", () => {
+  cancelTimeoutEdit();
+  writingEditor.refreshAdviceProvider();
+});
 byId("progress").addEventListener("click", () => action("progress", { value: !current.progress }));
-byId("auth").addEventListener("click", shared.signIn);
+byId("auth").addEventListener("click", () => shared.signIn(byId("auth").dataset.provider));
 for (const choice of document.querySelectorAll("[data-theme-value]")) {
   choice.addEventListener("click", () => action("theme", { value: choice.dataset.themeValue }));
 }
