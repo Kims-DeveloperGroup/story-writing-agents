@@ -2119,9 +2119,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     ['role',['조건부','필수 보류'],['조건부 필수','필수 작업 보류 중']],
                     ['goal',['필수','평가 필요'],['필수','평가 필요']],
                     ['motivation',['선택','작성 중'],['선택','작성 중']],
-                    ['relationship',['선택','개선 가능'],['선택','필수 충족 (개선 가능)']],
+                    ['relationship',['선택','개선 가능'],['선택','필수 충족, 개선 가능']],
                     ['identity',['선택','미작성'],['선택','미작성']],
-                    ['change',['선택','개선 가능','보류'],['선택','필수 충족 (개선 가능)','작성 보류']],
+                    ['change',['선택','개선 가능','보류'],['선택','필수 충족, 개선 가능','작성 보류']],
                     ['additional_traits',['선택','완료','의도적 생략'],['선택','완료','의도적 작성 생략']]
                 ];
                 for(const [field,compact,full] of variants) {
@@ -2337,7 +2337,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             if(scenario==='outline-sections-unopened') {
                 await waitFor(()=>visible(q('#outline-draft-prompt'))&&!visible(draft)&&visible(action('preview')));
-                assert(q('#outline-writing-status').textContent==='평가 미완료 (평가 필요)','Incomplete evaluation header is not Korean');
+                assert(q('#outline-writing-status').textContent==='평가를 마치지 못했습니다. 다시 평가하세요.','Incomplete evaluation header is not Korean');
                 assertCollapsed();
                 action('preview').click();
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
@@ -2384,12 +2384,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 for(const [index,control] of rows().entries()) {
                     const need=index===0?'필수':'선택';
                     measureRow(control,true);
-                    checkRowStatus(control,[need,'개선 가능'],[need,'필수 충족 (개선 가능)']);
+                    checkRowStatus(control,[need,'개선 가능'],[need,'필수 충족, 개선 가능']);
                 }
                 const legacy=rows()[0];
                 legacy.click();
                 assert(visible(detail),'Legacy selection has no detailed status');
-                checkDetailStatus(['필수','필수 충족 (개선 가능)']);
+                checkDetailStatus(['필수','필수 충족, 개선 가능']);
                 await nextFrame();
                 assert(measures.expanded.review<measures.expanded.available/3-1,'Short list fails to return unused space');
                 await capture('expanded');
