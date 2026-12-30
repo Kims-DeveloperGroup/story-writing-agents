@@ -2204,9 +2204,10 @@ view.page("Fixture response", ("Fixture body", ResponseMetadata("gpt-5.4", "high
             track = panel[-2][2:-2]
             title = panel[1][2:-2].strip()
             advice_wait = caption in {"응답 대기 중", "추론 확인됨"}
-            if advice_wait and not re.fullmatch(re.escape(_cell_text(caption).rstrip()) + r" \(경과 \d+:\d{2}\)", title):
+            elapsed_prefix = re.escape(_cell_text(" (경과 "))
+            if advice_wait and not re.fullmatch(re.escape(_cell_text(caption)) + elapsed_prefix + r"\d+:\d{2}\)", title):
                 return None
-            if advancing and not re.search(r"\(경과 (?:[1-9]\d*:\d{2}|0:(?!00)\d{2})\)", title):
+            if advancing and not re.search(elapsed_prefix + r"(?:[1-9]\d*:\d{2}|0:(?!00)\d{2})\)", title):
                 return None
             if (
                 _cell_text(backdrop) in frame[0]
