@@ -468,7 +468,7 @@ class _ArchiveMenu:
             total = len(item.events)
             status = "보관됨" if item.status.value == "archived" else f"이벤트 {total}개"
             frame.text(
-                top + 3, 29, f"{item.session_id} / {item.conversation_id} ({status})", width - 4, tone=_SURFACE,
+                top + 3, 29, f"{item.session_id} › {item.conversation_id} ({status})", width - 4, tone=_SURFACE,
             )
             frame.button(top + 4, width - 32, width - 3, "대화 기록 열기", None, f"conversation:{_identifier(item)}")
         if not conversations:
