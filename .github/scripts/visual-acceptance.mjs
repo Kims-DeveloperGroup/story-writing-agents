@@ -80,7 +80,7 @@ function expectedPlan(pr, paths, root, api) {
   return buildVisualPlan({ base, head, checkout, tree: merge.tree?.sha, paths, contractBytes: readContract(checkout, root, api) });
 }
 
-function checkBaseline(pr, plan, root, api) {
+function checkBaseline(pr, plan, root, api, observe) {
   if (!plan.paths.includes(contractPath)) return;
   const previous = buildVisualPlan({
     base: plan.base, head: plan.head, checkout: plan.checkout, tree: plan.tree,
@@ -94,14 +94,11 @@ function checkBaseline(pr, plan, root, api) {
       throw new Error(`Do not remove registered visual coverage for ${original.id}`);
     }
   }
-  const lines = (pr.body || '').split(/\r?\n/).filter(line => line.startsWith('Visual contract approval: '));
-  const link = lines[0]?.slice('Visual contract approval: '.length);
-  const prefix = `https://github.com/${root.slice('repos/'.length)}/pull/${pr.number}#issuecomment-`;
-  const commentId = link?.startsWith(prefix) && Number(link.slice(prefix.length));
-  if (lines.length !== 1 || !positive(commentId) || link !== prefix + commentId) {
-    throw new Error('Record a current Visual contract approval comment for the changed baseline');
-  }
+  const commentId = visualBaselineCommentId(pr, root);
+  if (!commentId) throw new Error('Record a current Visual contract approval comment for the changed baseline');
+  const link = `https://github.com/${root.slice('repos/'.length)}/pull/${pr.number}#issuecomment-${commentId}`;
   const comment = api(`${root}/issues/comments/${commentId}`);
+  observe(['baseline approval', commentId, comment.updated_at, comment.body, comment.author_association]);
   const marker = `Visual contract approved: ${plan.head} ${plan.contractSha256}`;
   if (comment.html_url !== link || !comment.issue_url?.endsWith(`/${root}/issues/${pr.number}`) ||
       !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(comment.author_association) ||
@@ -144,17 +141,24 @@ function newestRun(pr, root, api, trustedOnly) {
   return run;
 }
 
-const localEvidenceLabel = 'Local WebKit visual evidence: ';
 const planJobName = 'Plan WebKit visual validation';
 const measureJobName = 'Measure WebKit visual contracts';
 
-export function localVisualCommentId(pr, root) {
-  const lines = (pr.body || '').split(/\r?\n/).filter(line => line.startsWith(localEvidenceLabel));
+function evidenceCommentId(pr, root, label) {
+  const lines = (pr.body || '').split(/\r?\n/).filter(line => line.startsWith(label));
   if (lines.length !== 1) return undefined;
   const prefix = `https://github.com/${root.slice('repos/'.length)}/pull/${pr.number}#issuecomment-`;
-  const link = lines[0].slice(localEvidenceLabel.length);
+  const link = lines[0].slice(label.length);
   const id = link.startsWith(prefix) && Number(link.slice(prefix.length));
   if (positive(id) && link === prefix + id) return String(id);
+}
+
+export function localVisualCommentId(pr, root) {
+  return evidenceCommentId(pr, root, 'Local WebKit visual evidence: ');
+}
+
+export function visualBaselineCommentId(pr, root) {
+  return evidenceCommentId(pr, root, 'Visual contract approval: ');
 }
 
 function readLocalApproval(pr, id, root, api) {
@@ -201,11 +205,12 @@ function currentJob(jobs, name, runner, run) {
   return job;
 }
 
-function readAttempt(pr, run, root, api, readArtifact, local) {
+function readAttempt(pr, run, root, api, readArtifact, local, observe) {
   const endpoint = `${root}/actions/runs/${run.id}`;
   const jobs = paginated(api, `${endpoint}/attempts/${run.run_attempt}/jobs?per_page=100`, 'jobs');
   const planner = currentJob(jobs, planJobName, 'ubuntu-24.04', run);
   const measurement = currentJob(jobs, measureJobName, 'macos-15', run);
+  observe(['jobs', planner.id, planner.conclusion, measurement.id, measurement.conclusion, measurement.runner_id]);
   if (planner.conclusion !== 'success') throw new Error(`Missing successful current visual job: ${planJobName}`);
   if (local) {
     if (measurement.conclusion !== 'cancelled' || measurement.runner_id !== 0 ||
@@ -230,6 +235,7 @@ function readAttempt(pr, run, root, api, readArtifact, local) {
         provenance.head_repository_id !== sourceRepo || provenance.head_sha !== run.head_sha) {
       throw new Error(`Missing unique current visual artifact: ${name}`);
     }
+    observe(['artifact', name, artifact.id, artifact.digest]);
     return readArtifact(artifact.id, `${kind}.json`);
   });
 }
@@ -249,7 +255,7 @@ export function readVisualArtifact(root, id, entry) {
   }
 }
 
-export function checkVisualEvidence(pr, { root, api, readArtifact }) {
+export function checkVisualEvidence(pr, { root, api, readArtifact, observe = () => {} }) {
   const impact = classifyVisualPaths(changedPaths(pr, root, api));
   if (!impact.affected) return;
   if (pr.base.ref !== 'main' || !positive(pr.base.repo?.id) || !positive(pr.head.repo?.id)) {
@@ -257,20 +263,23 @@ export function checkVisualEvidence(pr, { root, api, readArtifact }) {
   }
   assertMain(pr, root, api);
   const expected = expectedPlan(pr, impact.paths, root, api);
-  checkBaseline(pr, expected, root, api);
+  observe(['plan', expected.checkout, expected.tree, expected.contractSha256]);
+  checkBaseline(pr, expected, root, api, observe);
   const trustedOnly = impact.paths.some(path => producerPaths.has(path));
   const localId = localVisualCommentId(pr, root);
   const run = newestRun(pr, root, api, trustedOnly);
+  observe(['run', run.id, run.run_attempt, run.status, run.conclusion]);
   const useLocal = Boolean(localId && pr.head.repo.id === pr.base.repo.id &&
     run.event === 'workflow_dispatch' && run.conclusion === 'failure');
   if (run.status !== 'completed' || (run.conclusion !== 'success' && !useLocal)) {
     throw new Error(`Latest WebKit visual run ${run.id} has no successful current attempt`);
   }
-  const [plan, report] = readAttempt(pr, run, root, api, readArtifact, useLocal);
+  const [plan, report] = readAttempt(pr, run, root, api, readArtifact, useLocal, observe);
   if (!isDeepStrictEqual(plan, expected)) {
     throw new Error('WebKit visual plan does not match the current merge tree, contract or cases');
   }
   const approval = useLocal ? readLocalApproval(pr, localId, root, api) : null;
+  if (approval) observe(['local approval', localId, approval]);
   verifyVisualMeasurements(expected, approval ? localMeasurement(approval, run, expected) : report);
   if (approval && !isDeepStrictEqual(approval, readLocalApproval(pr, localId, root, api))) {
     throw new Error('Local WebKit approval changed during evaluation');

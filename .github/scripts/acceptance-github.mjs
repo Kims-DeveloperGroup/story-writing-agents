@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { checkCompletion, checkPullRequest, childProblems, completionReference, delivery, designBindingCommentId, managedIssue } from './acceptance-gate.mjs';
-import { checkVisualEvidence, localVisualCommentId, readVisualArtifact, visualRunPR } from './visual-acceptance.mjs';
+import { checkVisualEvidence, localVisualCommentId, readVisualArtifact, visualBaselineCommentId, visualRunPR } from './visual-acceptance.mjs';
 
 const [mode, repository, argument] = process.argv.slice(2);
 const context = 'Acceptance gate';
@@ -15,6 +15,8 @@ if (!/^[\w.-]+\/[\w.-]+$/.test(repository || '') || !['pr', 'issue', 'publish', 
 }
 const root = 'repos/' + repository;
 const apiVersion = 'X-GitHub-Api-Version: 2026-03-10';
+
+class StatusPublicationError extends Error {}
 
 function api(path, { pages = false, method, data } = {}) {
   const args = ['api', '-H', apiVersion, path];
@@ -42,6 +44,19 @@ function childrenOf(number) {
 
 function openPulls() {
   return api(root + '/pulls?state=open&base=main&per_page=100', { pages: true });
+}
+
+function issuePulls(number) {
+  const query = 'query($owner:String!,$name:String!,$number:Int!) {' +
+    'repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}';
+  const issue = repositoryQuery(query, { number }).issue;
+  if (!issue) throw new Error('Unable to read the updated Issue');
+  const parent = issue.parent?.repository?.nameWithOwner === repository ? issue.parent.number : undefined;
+  return openPulls().filter(pr => {
+    if (pr.draft) return false;
+    const owner = delivery(pr.body);
+    return owner.number === number || (parent && owner.number === parent && owner.mode === 'complete');
+  });
 }
 
 function repositoryQuery(query, variables) {
@@ -113,23 +128,40 @@ function issueFor(pr) {
   return number ? getIssue(number) : undefined;
 }
 
+function fingerprint(values) {
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+}
+
 function snapshot(pr, issue, children, bindingReview) {
-  return createHash('sha256').update(JSON.stringify([
-    pr.number, pr.head.sha, pr.base.sha, pr.merge_commit_sha, pr.body, pr.state, pr.draft,
+  return fingerprint([
+    pr.number, pr.head.sha, pr.base.sha, pr.merge_commit_sha, pr.body, pr.state, pr.draft, pr.mergeable,
     issue?.number, issue?.body, issue?.state,
     children.map(child => [child.number, child.state, child.state_reason, child.body]),
     [bindingReview?.html_url, bindingReview?.author_association, bindingReview?.body],
-  ])).digest('hex');
+  ]);
 }
 
-function evaluateStable(pr) {
+function evaluateStable(pr, { inspectRecords = () => {}, inspectRun = () => {} } = {}) {
   const issue = issueFor(pr);
   const { problems, children, bindingReview } = evaluatePull(pr, issue);
   const before = snapshot(pr, issue, children, bindingReview);
+  inspectRecords(before);
+  const visualEvidence = [];
+  let visualRun = fingerprint(null);
   if (pr.state === 'open' && !pr.draft && !problems.length) {
     try {
-      checkVisualEvidence(pr, { root, api, readArtifact: (id, entry) => readVisualArtifact(root, id, entry) });
+      checkVisualEvidence(pr, {
+        root, api, readArtifact: (id, entry) => readVisualArtifact(root, id, entry),
+        observe: evidence => {
+          visualEvidence.push(evidence);
+          if (evidence[0] === 'run') {
+            visualRun = fingerprint(evidence);
+            inspectRun(visualRun);
+          }
+        },
+      });
     } catch (error) {
+      if (error instanceof StatusPublicationError) throw error;
       problems.push('WebKit visual validation: ' + error.message.replace(/\r?\n/g, '; '));
     }
   }
@@ -143,36 +175,91 @@ function evaluateStable(pr) {
     problems.push('The candidate Development link is missing');
   }
   if (pr.draft) problems.push('PR is still a draft');
-  return problems;
+  return { problems, records: before, visualRun, evidence: fingerprint([visualEvidence, problems]) };
 }
 
-function status(sha, state, description) {
+function latestGateStatus(sha) {
+  for (let page = 1; ; page++) {
+    const statuses = api(root + '/commits/' + sha + '/statuses?per_page=100&page=' + page);
+    if (!Array.isArray(statuses)) throw new Error('Unable to read current commit statuses');
+    const latest = statuses.find(status => status.context?.toLowerCase() === context.toLowerCase());
+    if (latest || statuses.length < 100) return latest;
+  }
+}
+
+const gateRunPrefix = 'https://github.com/' + repository + '/actions/runs/';
+
+function isActionsStatus(previous) {
+  return previous?.creator?.login === 'github-actions[bot]' && previous.creator.type === 'Bot' &&
+    previous.target_url?.startsWith(gateRunPrefix);
+}
+
+function publishedFingerprints(previous) {
+  if (!previous) return [];
+  return /^[1-9]\d*#acceptance-([0-9a-f]{64})-([0-9a-f]{64})-([0-9a-f]{64})$/
+    .exec(previous.target_url.slice(gateRunPrefix.length))?.slice(1) || [];
+}
+
+function status(sha, state, description, fingerprints = '') {
   if (!shaPattern.test(sha)) throw new Error('Invalid candidate SHA');
   const run = process.env.GITHUB_RUN_ID;
   const data = { state, context, description };
-  if (positive.test(run || '')) data.target_url = 'https://github.com/' + repository + '/actions/runs/' + run;
-  api(root + '/statuses/' + sha, { method: 'POST', data });
+  if (positive.test(run || '')) data.target_url = gateRunPrefix + run + fingerprints;
+  try {
+    api(root + '/statuses/' + sha, { method: 'POST', data });
+  } catch (error) {
+    throw new StatusPublicationError(error.message, { cause: error });
+  }
 }
 
 function publish(number) {
   const pr = getPull(number);
-  if (pr.base.ref !== 'main') return;
+  if (pr.base.ref !== 'main' || pr.draft) return;
   if (pr.state !== 'open' && !pr.merged) return;
   const sameCandidate = openPulls().filter(other => other.head.sha === pr.head.sha);
   if (pr.merged && sameCandidate.length) throw new Error('An open main PR already uses this candidate');
-  status(pr.head.sha, 'pending', 'Checking Issue and PR acceptance evidence');
+  let previous;
+  let previousRecords;
+  let previousVisualRun;
+  let previousEvidence;
+  let result;
+  let pending = false;
+  const markPending = () => {
+    if (pending || previous?.state === 'pending') return;
+    status(pr.head.sha, 'pending', 'Checking Issue and PR acceptance evidence');
+    pending = true;
+  };
   try {
+    const latest = latestGateStatus(pr.head.sha);
+    if (isActionsStatus(latest)) previous = latest;
+    [previousRecords, previousVisualRun, previousEvidence] = publishedFingerprints(previous);
     if (pr.state === 'open' && sameCandidate.length !== 1) {
       throw new Error('Multiple open main PRs share this candidate; use distinct commits');
     }
-    const problems = evaluateStable(pr);
-    report(problems);
-    status(pr.head.sha, problems.length ? 'failure' : 'success',
-      problems.length ? 'Acceptance criteria failed; see gate output' : 'Current acceptance records verified');
+    result = evaluateStable(pr, {
+      inspectRecords: records => {
+        if (records !== previousRecords) markPending();
+      },
+      inspectRun: visualRun => {
+        if (visualRun !== previousVisualRun) markPending();
+      },
+    });
   } catch (error) {
-    status(pr.head.sha, 'error', 'Acceptance records unavailable; see gate output');
+    if (!(error instanceof StatusPublicationError) && (pending || previous?.state !== 'error')) {
+      status(pr.head.sha, 'error', 'Acceptance records unavailable; see gate output');
+    }
     throw error;
   }
+  const state = report(result.problems) ? 'success' : 'failure';
+  if (!pending && previous?.state === state &&
+      previousRecords === result.records && previousVisualRun === result.visualRun && previousEvidence === result.evidence) {
+    console.log('Acceptance evidence and result are unchanged; no status was added');
+    return;
+  }
+  markPending();
+  const description = state === 'failure' ? 'Acceptance criteria failed; see gate output' : 'Current acceptance records verified';
+  status(pr.head.sha, state, description,
+    '#acceptance-' + [result.records, result.visualRun, result.evidence].join('-'));
 }
 
 function completion(issue) {
@@ -237,8 +324,13 @@ function dispatch() {
     publish(Number(number));
     return;
   }
-  if (['issues', 'push'].includes(process.env.GITHUB_EVENT_NAME)) {
-    publishAll(openPulls().map(pr => pr.number));
+  if (process.env.GITHUB_EVENT_NAME === 'issues') {
+    const number = event.issue?.number;
+    if (positive.test(String(number))) publishAll(issuePulls(number).map(pr => pr.number));
+    return;
+  }
+  if (process.env.GITHUB_EVENT_NAME === 'push') {
+    publishAll(openPulls().filter(pr => !pr.draft).map(pr => pr.number));
     return;
   }
   if (process.env.GITHUB_EVENT_NAME === 'issue_comment') {
@@ -247,15 +339,16 @@ function dispatch() {
     if (!event.issue?.pull_request || event.issue.state !== 'open' ||
         !positive.test(String(number)) || !positive.test(commentId)) return;
     const pr = getPull(number);
-    if (pr.state === 'open' && pr.base.ref === 'main' &&
+    if (pr.state === 'open' && pr.base.ref === 'main' && !pr.draft &&
         (localVisualCommentId(pr, root) === commentId ||
+          visualBaselineCommentId(pr, root) === commentId ||
           designBindingCommentId(pr, issueFor(pr)) === commentId)) publish(number);
     return;
   }
   const run = event.workflow_run;
   const visual = visualRunPR(run);
   if (visual) {
-    if (run.status === 'completed') publish(visual);
+    publish(visual);
     return;
   }
   if (run?.event !== 'pull_request' || !shaPattern.test(run.head_sha || '')) return;
@@ -293,6 +386,6 @@ if (mode === 'dispatch') {
     const pr = getPull(number);
     if (pr.base.ref !== 'main') throw new Error('The PR does not target main');
     console.log('PR #' + number + ' base ' + pr.base.sha + ' head ' + pr.head.sha);
-    if (!report(evaluateStable(pr))) process.exitCode = 1;
+    if (!report(evaluateStable(pr).problems)) process.exitCode = 1;
   }
 }
