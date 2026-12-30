@@ -363,7 +363,7 @@ def _compact(
             frame.button(0, 17, "최근", "recent-panel")
         else:
             frame.button(3, 1, "최근 워크스페이스", "recent-panel")
-    frame.text(height - 1, 1, "Tab/방향키 이동, Enter 선택, Esc 취소", "muted")
+    frame.text(height - 1, 1, "Tab/방향키 이동 Enter 선택 Esc 취소", "muted")
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,7 +454,7 @@ def _recent_panel(
         if notice:
             frame.text(2, 1, notice, "warning")
         page = _recent_rows(frame, root, entries, first, wide=False)
-    frame.text(frame.height - 1, 1, "Tab/방향키 이동, Enter 선택, Esc 취소", "muted")
+    frame.text(frame.height - 1, 1, "Tab/방향키 이동 Enter 선택 Esc 취소", "muted")
     return frame, page
 
 
@@ -1023,7 +1023,7 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.button(9, done_left, "완료", "done", "Esc")
     if notice:
         frame.text(10, 1, notice, "warning")
-    frame.text(frame.height - 1, 1, "Tab/방향키 이동, Enter 선택, Esc 취소", "muted")
+    frame.text(frame.height - 1, 1, "Tab/방향키 이동 Enter 선택 Esc 취소", "muted")
 
 
 def run_lobby_settings(
