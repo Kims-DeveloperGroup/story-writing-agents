@@ -2443,8 +2443,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     draft.value+='Fixture update '+stage+String.fromCharCode(10);
                     draft.setSelectionRange(caret,caret);
                     draft.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'Fixture update '+stage}));
-                    assert(q('#outline-writing-status').textContent==='평가 필요'&&q('#outline-counts').textContent.includes('이전 검토'),
-                        'Dirty draft header did not identify previous review in Korean');
+                    assert(q('#outline-writing-status').textContent==='평가 필요',
+                        'Dirty draft header lost evaluation-needed writing state');
+                    assert(q('#outline-evaluation-state').textContent==='전체 평가 갱신 필요',
+                        'Dirty draft header lost whole-review freshness');
+                    // The held grouped bridge keeps one required todo, two improvements,
+                    // and one deferred item at every topology stage.
+                    assert(q('#outline-counts').textContent==='필수 1건, 개선 2건, 보류 1건, 필수 내용 미충족',
+                        'Dirty draft header counts do not match the grouped fixture view at stage '+stage);
                 }
                 updateDraft(1,workCaret);
                 row('work/f:title_status').focus();
