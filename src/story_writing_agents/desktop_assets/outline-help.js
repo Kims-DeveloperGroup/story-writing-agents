@@ -469,7 +469,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-todo-reason", "이유: " + selected.reason);
     put("outline-todo-evidence", evidenceText(s, selected.evidence));
     put("outline-todo-related", selected.related_sections?.length ?
-      "관련:" + selected.related_sections.map(key => sectionName(s, key)).join(", ") : "");
+      "관련: " + selected.related_sections.map(key => sectionName(s, key)).join(", ") : "");
     const reconsider = selected.reopen_suggestion;
     put("outline-todo-reconsideration", reconsider ?
       ["재검토: " + reconsider.reason, evidenceText(s, reconsider.evidence)].filter(Boolean).join("\n") : "");

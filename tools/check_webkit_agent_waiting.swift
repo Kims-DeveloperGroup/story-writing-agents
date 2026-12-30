@@ -1239,6 +1239,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const activeHeading = q('#outline-focus').textContent;
             assert(activeHeading.includes('현재 작업') && activeHeading.includes('첫 인물의 목표 정리') &&
                 !activeHeading.includes(' · '), 'Current work heading lost its task or retained the separator');
+            assert(q('#outline-todo-related').textContent ===
+                '관련: 주요 인물 › 인물 › 가 › 나 › 목표, 주요 인물 › 인물 › 다/~라 › 동기, 결말 › 도달점',
+                'Related work labels lost their spacing, order, or comma separators');
             await command('snapshot', {suffix:'accepted'});
             await command('author-settle');
             await until(composerReady, 'ready for a reply');
