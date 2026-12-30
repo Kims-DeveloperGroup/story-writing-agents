@@ -69,9 +69,7 @@ class AdvisoryProgressStreamingTests(unittest.TestCase):
                 operation_id="op_1",
             )
         )
-        self.assertEqual(
-            state.stream_status.get(("agent_a", "op_1")),
-            "Connecting to model...",)
+        self.assertEqual(state.stream_status.get(('agent_a', 'op_1')), 'Connecting to model...')
 
         state.observe_stream(
             ProviderStreamEvent(
@@ -81,9 +79,7 @@ class AdvisoryProgressStreamingTests(unittest.TestCase):
                 operation_id="op_1",
             )
         )
-        self.assertEqual(
-            state.stream_status.get(("agent_a", "op_1")),
-            "Thinking...",)
+        self.assertEqual(state.stream_status.get(('agent_a', 'op_1')), 'Thinking...')
 
         state.observe_stream(
             ProviderStreamEvent(
@@ -101,9 +97,7 @@ class AdvisoryProgressStreamingTests(unittest.TestCase):
                 operation_id="op_1",
             )
         )
-        self.assertEqual(
-            state.stream_preview.get(("agent_a", "op_1")),
-            "The door opened with a shudder.",)
+        self.assertEqual(state.stream_preview.get(('agent_a', 'op_1')), 'The door opened with a shudder.')
 
     def test_observe_stream_bounds_preview_buffer_to_500_chars(self) -> None:
         state = AdvisoryProgressState()
@@ -135,9 +129,7 @@ class AdvisoryProgressStreamingTests(unittest.TestCase):
                 operation_id=None,
             )
         )
-        self.assertEqual(
-            state.stream_status.get(("lead_orchestrator", "turn_123")),
-            "Generating response...",)
+        self.assertEqual(state.stream_status.get(('lead_orchestrator', 'turn_123')), 'Generating response...')
 
     def test_render_formats_bounded_preview_and_status(self) -> None:
         state = AdvisoryProgressState()
@@ -529,9 +521,7 @@ class InteractiveAdvisoryProgressIntegrationTests(unittest.IsolatedAsyncioTestCa
                 operation_id=None,
             )
         )
-        self.assertEqual(
-            state.stream_status.get(("lead_orchestrator", "lead_turn_42")),
-            "Searching artifacts...",)
+        self.assertEqual(state.stream_status.get(('lead_orchestrator', 'lead_turn_42')), 'Searching artifacts...')
 
     def test_observe_migrates_provisional_stream_state_when_authoritative_action_arrives(self) -> None:
         state = AdvisoryProgressState()
@@ -583,9 +573,7 @@ class InteractiveAdvisoryProgressIntegrationTests(unittest.IsolatedAsyncioTestCa
             state.stream_status.get(("lead_orchestrator", "lead_turn_99")),
             "Error: initial failure",
         )
-        self.assertEqual(
-            state.stream_preview.get(("lead_orchestrator", "lead_turn_99")),
-            "Chapter 1 overview",)
+        self.assertEqual(state.stream_preview.get(('lead_orchestrator', 'lead_turn_99')), 'Chapter 1 overview')
         self.assertEqual(
             state.agent_errors.get(("lead_orchestrator", "lead_turn_99")),
             "Error: initial failure",
@@ -2017,9 +2005,7 @@ print(json.dumps([data.hex(), stamps]), flush=True)
         with self.assertRaises(BackendProtocolError):
             await progress.run(protocol_op())
 
-        self.assertEqual(
-            progress._state.last_error_message,
-            "Codex CLI exited with status 1",)
+        self.assertEqual(progress._state.last_error_message, 'Codex CLI exited with status 1')
 
         # 3. scroll_state_provider with unexpected exception: sanitized
         progress._state.last_error_message = None
@@ -2039,9 +2025,7 @@ print(json.dumps([data.hex(), stamps]), flush=True)
         # 4. scroll_state_provider with BackendProtocolError: preserved
         progress._state.last_error_message = None
         captured_provider(BackendProtocolError("Transport closed prematurely"))
-        self.assertEqual(
-            progress._state.last_error_message,
-            "Transport closed prematurely",)
+        self.assertEqual(progress._state.last_error_message, 'Transport closed prematurely')
 
     def test_run_progress_frames_preserves_typeahead_characters(self) -> None:
         driver = _progress_driver()

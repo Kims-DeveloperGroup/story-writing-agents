@@ -616,9 +616,7 @@ class PublicApiTests(unittest.TestCase):
             }
         ):
             with self.subTest(error=name):
-                self.assertTrue(
-                    issubclass(getattr(story_writing_agents, name), base_error)
-                )
+                self.assertTrue(issubclass(getattr(story_writing_agents, name), base_error))
         from story_writing_agents.consensus import AuthoringIntent
         from story_writing_agents.specialist_routing import AuthoringIntent as intent_owner
         self.assertIs(AuthoringIntent, intent_owner)
@@ -1508,9 +1506,7 @@ class CliTests(unittest.TestCase):
             ):
                 self.assertEqual(legacy_main(["init", str(target)]), 2)
             shell.assert_not_called()
-            self.assertEqual(
-                stderr.getvalue(), "WorkspaceFormatError: initialization failed\n"
-            )
+            self.assertEqual(stderr.getvalue(), 'WorkspaceFormatError: initialization failed\n')
             self.assertNotIn("debug_logs/runtime.jsonl", stderr.getvalue())
             initialize.assert_called_once_with(str(target))
             self.assertFalse(target.exists())
@@ -1592,9 +1588,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(exit_code, 2)
             self.assertTrue(substituted)
             self.assertEqual(stdout.getvalue(), "")
-            self.assertTrue(
-                stderr.getvalue().startswith(("NotADirectoryError: ", "OSError: "))
-            )
+            self.assertTrue(stderr.getvalue().startswith(('NotADirectoryError: ', 'OSError: ')))
             self.assertNotIn('"workspace"', stdout.getvalue())
             self.assertNotIn("debug_logs/runtime.jsonl", stderr.getvalue())
             self.assertTrue(root.is_symlink())
@@ -4410,8 +4404,7 @@ class CliTests(unittest.TestCase):
                 before_selection = preference.read_bytes()
                 before_inode = preference.stat().st_ino
                 choose(lobby, "model", "fixture-story")
-                self.assertEqual(choose(lobby, "model", "fixture-unlisted", ok=False),
-                                 "Codex 모델 목록에서 모델을 선택하세요.")
+                self.assertEqual(choose(lobby, 'model', 'fixture-unlisted', ok=False), 'Codex 모델 목록에서 모델을 선택하세요.')
                 self.assertEqual(request(lobby), failed)
                 self.assertEqual(preference.read_bytes(), before_selection)
                 self.assertEqual(preference.stat().st_ino, before_inode)
@@ -4451,8 +4444,7 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(partial.agent_choices(root), expected)
                     preference.write_bytes(b"invalid JSON")
                     restored = AdviceSettings(None).for_workspace(root)
-                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds),
-                                     (defaults["agents"], 60))
+                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds), (defaults['agents'], 60))
                 finally:
                     preference.write_bytes(cleared)
                 self.assertEqual(discover.call_args_list, [mock.call("codex")] * 2)
@@ -5481,8 +5473,7 @@ class CliTests(unittest.TestCase):
         legacy_metadata = {row["label"]: row["value"] for row in legacy_detail["execution_metadata"]}
         older, = request("editor-conversation-read", conversation_id=conversation)["turns"]
         unknown = dict.fromkeys(("model", "effort", "elapsed", "input_tokens", "output_tokens"), "미확인")
-        self.assertEqual((older["response_text"], older["response_metadata"]),
-                         ("Earlier answer", unknown))
+        self.assertEqual((older['response_text'], older['response_metadata']), ('Earlier answer', unknown))
         self.assertEqual([section for section in legacy_detail["transcript"] if "response_metadata" in section],
                          [{"label": "표시된 응답", "text": "Earlier answer", "response_metadata": unknown}])
         for label in ("요청한 제공자(Story)", "요청한 모델", "요청한 추론 수준", "응답 제한 시간", "로컬 소요 시간(호출)", "마지막으로 보고된 스레드 모델"):

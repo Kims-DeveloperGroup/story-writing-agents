@@ -2250,20 +2250,17 @@ view.page("Fixture response", ("Fixture body", ResponseMetadata("gpt-5.4", "high
             return _mouse_report(0, column, row) + _mouse_report(0, column, row, "m")
 
         def wait_for_warning(after):
-            process.wait_for_text("이 경고 검토", after=after, readiness=lambda: any(
-                _cell_text(label) in "\n".join(rows())
-                for label in ("[한 번 무시] <1>", "[다음] <PgDn>")))
+            labels = tuple(map(_cell_text, ("[한 번 무시] <1>", "[다음] <PgDn>")))
+            has_action = lambda: any(label in "\n".join(rows()) for label in labels)
+            process.wait_for_text("이 경고 검토", after=after, readiness=has_action)
             for _ in range(10):
                 screen = "\n".join(rows())
-                if _cell_text("[한 번 무시] <1>") in screen:
+                if labels[0] in screen:
                     return
-                self.assertIn(_cell_text("[다음] <PgDn>"), screen)
+                self.assertIn(labels[1], screen)
                 mark = process.output_mark()
                 process.send_bytes(b"\x1b[6~")
-                process.wait_for_text("", after=mark, readiness=lambda: (
-                    "\n".join(rows()) != screen and any(
-                        _cell_text(label) in "\n".join(rows())
-                        for label in ("[한 번 무시] <1>", "[다음] <PgDn>"))))
+                process.wait_for_text("", after=mark, readiness=lambda: "\n".join(rows()) != screen and has_action())
             self.fail("Warning did not reach its confirmation page")
 
         def open_manuscript(event, text):
