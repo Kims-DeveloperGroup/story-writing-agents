@@ -1255,8 +1255,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const todo = s.view?.todos.find(item => item.id === todoId);
     const scope = todo?.scope || (workKey.startsWith("scope:") ? workKey.slice(6) : null);
     if (!scope || (!todo && scope === "overall")) return null;
-    const name = (todo && !todoId.startsWith("structure:") ?
-      todo.task : sectionName(s, scope).split(" › ").at(-1))?.trim();
+    const name = sectionName(s, scope).split(" › ").at(-1)?.trim();
     if (!name) return null;
     const ending = name.charCodeAt(name.length - 1) - 0xAC00;
     const consonant = ending >= 0 && ending < 11172 ? ending % 28 : 0;
