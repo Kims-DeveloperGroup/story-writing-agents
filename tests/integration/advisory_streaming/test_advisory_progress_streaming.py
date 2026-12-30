@@ -294,7 +294,7 @@ class AdvisoryProgressStreamingTests(unittest.TestCase):
             )
         )
         rendered = state.render(0)
-        self.assertIn("Found: 10 sources (latest: chapters/chapter_09.md · lines 1–50)", rendered)
+        self.assertIn("Found: 10 sources (latest: chapters/chapter_09.md (lines 1–50))", rendered)
         self.assertNotIn("chapters/chapter_00.md", rendered)
         lines = rendered.splitlines()
         self.assertLessEqual(len(lines), 8)

@@ -154,7 +154,7 @@ function createEditorFlows({
     const manuscript = state.manuscripts.map(path => [documentLabel(path), "manuscript", path]);
     show({
       title: "문서 열기", view: "documents",
-      description: state.session + " · 작업할 문서를 선택하세요.",
+      description: state.session + "에서 작업할 문서를 선택하세요.",
       fields: [
         node("p", "핵심 문서", "eyebrow advice-field-label"), documentRows(core),
         node("p", "원고", "eyebrow advice-field-label"), documentRows(manuscript)
@@ -256,7 +256,7 @@ function createEditorFlows({
   function revisionConflict(expected, current, compare) {
     const details = node("div", undefined, "editor-revision-conflict");
     details.append(node("strong", "저장 차단됨"), node("p",
-      "예상 " + (expected?.slice(0, 7) || "새 파일") + " · 현재 " + (current?.slice(0, 7) || (current === null ? "없음" : "사용 불가"))));
+      "예상 " + (expected?.slice(0, 7) || "새 파일") + " / 현재 " + (current?.slice(0, 7) || (current === null ? "없음" : "사용 불가"))));
     show({
       title: "저장 버전 변경됨",
       view: "conflict",
@@ -443,9 +443,9 @@ function createEditorFlows({
         const item = node("div", undefined, "editor-warning");
         const reason = writingWarningLabel(warning.code);
         const label = reason;
-        item.append(node("strong", [label, writingWarningHeading(warning.heading)].filter(Boolean).join(" · ")));
+        item.append(node("strong", [label, writingWarningHeading(warning.heading)].filter(Boolean).join(", ")));
         const path = warning.line == null ? warning.path : warning.path + ":" + warning.line;
-        const location = [path, warning.related_path].filter(Boolean).join(" · ");
+        const location = [path, warning.related_path].filter(Boolean).join(", ");
         if (location) item.append(node("p", location, "path"));
         return item;
       });
@@ -806,7 +806,7 @@ function createEditorFlows({
   function candidateLabel(candidate) {
     const change = !candidate.before_sha256 ? "추가됨" : candidate.after_sha256 ? "수정됨" : "삭제됨";
     const part = candidate.path.split("/").at(-2);
-    return [change, part].filter(Boolean).join(" · ");
+    return [change, part].filter(Boolean).join(", ");
   }
 
   async function commits() {
@@ -853,7 +853,7 @@ function createEditorFlows({
     function updateSelection() {
       const selected = draft.selected.size;
       const remaining = draft.paths.length - selected;
-      count.textContent = selected + "개 선택됨" + (selected && remaining ? " · " + remaining + "개는 작업 트리에 남음" : "");
+      count.textContent = selected + "개 선택됨" + (selected && remaining ? ". " + remaining + "개는 작업 트리에 남음" : "");
       for (const check of rows.querySelectorAll("input")) check.checked = draft.selected.has(check.value);
       nextCandidate = undefined;
       if (selected > 1 && draft.inspected) {
@@ -984,20 +984,22 @@ function createEditorFlows({
       const row = node("div", undefined, "commit-file-row commit-preview-row");
       row.append(node("strong", summary.path.split("/").at(-1)));
       const revision = summary.after_sha256 || summary.before_sha256;
-      row.append(node("small", candidateLabel(summary) + (revision ? " · 버전 " + revision.slice(0, 7) : ""), "path"));
+      row.append(node("small", candidateLabel(summary) + (revision ? "; 버전 " + revision.slice(0, 7) : ""), "path"));
       rows.append(row);
     }
     let busy = false;
     const back = () => showChanges(draft);
     const selection = new Set(prepared.paths.map(item => item.path));
     const retained = draft.paths.filter(item => !selection.has(item.path));
-    const details = [node("h3", "커밋할 변경 내용"), node("p", [...selection].join(" · "), "path"), diffView(prepared.diff), messageField];
+    const selectedPaths = node("ul", undefined, "path");
+    for (const path of selection) selectedPaths.append(node("li", path));
+    const details = [node("h3", "커밋할 변경 내용"), selectedPaths, diffView(prepared.diff), messageField];
     if (retained.length === 1) details.push(node("p", retained[0].path + " 파일은 작업 트리에 남습니다."));
     const title = finalId ? "최종 커밋 확인" : "로컬 커밋 확인";
     const description = finalId ? "경고를 한 번 무시했습니다. 이 변경 내용을 커밋하려면 확인을 선택하세요." :
       "선택한 경로와 메시지, 커밋할 변경 내용을 확인하세요.";
     const actions = commitScreen(title, description,
-      [node("h3", "선택한 파일"), node("p", prepared.paths.length + "개 선택됨 · " + retained.length + "개는 작업 트리에 남음"), rows, commitMeta(prepared)],
+      [node("h3", "선택한 파일"), node("p", prepared.paths.length + "개 선택됨. " + retained.length + "개는 작업 트리에 남음"), rows, commitMeta(prepared)],
       details,
       [[finalId ? "취소" : "뒤로", () => finalId ? finish(false) : back()], [title, () => finish(true), "primary"]]);
 
@@ -1070,7 +1072,7 @@ function createEditorFlows({
     }
     show({
       title: recovery ? "커밋 상태 확인 필요" : "커밋 상태",
-      description: recovery ? sessionId + " · 마지막 시도에서 최종 결과를 확인하지 못했습니다." :
+      description: recovery ? sessionId + ": 마지막 시도에서 최종 결과를 확인하지 못했습니다." :
         "선택한 세션의 마지막 로컬 커밋 결과를 확인하세요.",
       view: recovery ? "commit-recovery" : "commit-status",
       fields, controls: [["닫기", close]]
@@ -1080,8 +1082,8 @@ function createEditorFlows({
   function help(back = close) {
     const keys = node("dl", undefined, "editor-help-keys");
     for (const [action, key] of [
-      ["문서", "Ctrl+G · F2"], ["도구", "Ctrl+R · F8"], ["파일 메뉴", "Ctrl+X · F10"],
-      ["저장", "Ctrl+S · F9"], ["편집기 닫기", "Ctrl+Q"], ["전문가", "F3"], ["질문", "F4"],
+      ["문서", "Ctrl+G / F2"], ["도구", "Ctrl+R / F8"], ["파일 메뉴", "Ctrl+X / F10"],
+      ["저장", "Ctrl+S / F9"], ["편집기 닫기", "Ctrl+Q"], ["전문가", "F3"], ["질문", "F4"],
       ["검토", "F5"], ["참고 자료", "F6"], ["에이전트", "F7"], ["에이전트 메뉴", "Ctrl+O"]
     ]) {
       const pair = node("div");

@@ -63,7 +63,7 @@ function renderWaitingSummary(node, text) {
   const [label, copy] = node.children;
   if (copy.textContent !== text) copy.textContent = text;
   const omitted = text.startsWith("…") || copy.scrollHeight > copy.clientHeight + 1;
-  label.textContent = omitted ? "추론 요약 · …" : "추론 요약";
+  label.textContent = omitted ? "추론 요약 (일부 생략)" : "추론 요약";
   copy.scrollTop = copy.scrollHeight;
 }
 
@@ -513,7 +513,7 @@ function createAgentSettings({ byId, request, getWorkspace }) {
     const label = !override && effective ? "기본값 (" + effective + ")" : "기본값";
     const options = [{ value: "", label }, ...choices];
     if (override && !choices.some(choice => choice.value === override)) {
-      options.push({ value: override, label: override + " · " + missing, disabled: true });
+      options.push({ value: override, label: override + " (" + missing + ")", disabled: true });
     }
     setOptions(control, options, override || "");
   }

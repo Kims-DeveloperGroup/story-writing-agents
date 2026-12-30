@@ -38,6 +38,14 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
   let unsentSignature;
   let fieldSerial = 0;
 
+  const fieldDisplayLabels = {
+    "experience/r:observation:": "경험 또는 관찰",
+    "emotion/r:emotion:": "감정 또는 인식",
+    "reflection/f:connection": "경험 또는 관찰과의 연결",
+    "counterarguments/r:counterargument:": "반론 또는 한계"
+  };
+  const displayLabel = item => item && (fieldDisplayLabels[item.key] || item.label);
+
   function parentKeys(key) {
     const ancestors = [];
     let parent = existing.get(key)?.parent;
@@ -51,7 +59,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
   function path(key) {
     if (key === "overall") return "전체 개요";
     const item = existing.get(key);
-    return item ? [...parentKeys(key).reverse().map(parent => existing.get(parent)?.label), item.label]
+    return item ? [...parentKeys(key).reverse().map(parent => displayLabel(existing.get(parent))), displayLabel(item)]
       .filter(Boolean).join(" › ") : "";
   }
 
@@ -137,7 +145,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
   }
 
   function createField(item, row) {
-    const label = node("label", item.label, "outline-editor-field-label");
+    const label = node("label", displayLabel(item), "outline-editor-field-label");
     const value = node("div", "", "outline-editor-value");
     const marker = node("span", "", "outline-editor-marker");
     const input = node("textarea", "", "outline-editor-input");
@@ -177,7 +185,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
 
   function createHeading(item, row) {
     const headingTag = item.kind === "section" ? "h5" : item.kind === "record" ? "h6" : "strong";
-    const heading = node(headingTag, item.label);
+    const heading = node(headingTag, displayLabel(item));
     const marker = node("span", "", "outline-editor-marker");
     const actions = node("div", "", "outline-editor-heading-actions");
     const toggle = button("접기", () => {
@@ -194,7 +202,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
     actions.append(toggle);
     let add, manage, recordMenu;
     if (item.kind === "group") {
-      add = recordButton(item.label + " 추가", "add", () => onRecord("add-record", item.key));
+      add = recordButton(displayLabel(item) + " 추가", "add", () => onRecord("add-record", item.key));
       actions.append(add);
     }
     if (item.kind === "record") {
@@ -238,7 +246,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
     const primaryLabel = primary ? model.primary.kind === "work" ? "진행 중 작업" : "선택한 위치" : "";
     return [primaryLabel, model.relatedFocus === item.key && "관련 위치", model.focus === item.key && "입력 초점",
       status?.deferred && "보류", status?.optional_action === "reopen" && "의도적 생략",
-      item.kind === "field" && !written(item) && needed(item) && "필수 · 미작성"].filter(Boolean).join(" · ");
+      item.kind === "field" && !written(item) && needed(item) && "필수, 미작성"].filter(Boolean).join(", ");
   }
 
   function updateRow(item, refs) {
@@ -269,17 +277,17 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
       measureField(input, refs.measure);
       input.setAttribute("aria-label", path(item.key));
       input.readOnly = model.readOnly;
-      input.placeholder = `${item.label} 입력…`;
+      input.placeholder = `${displayLabel(item)} 입력…`;
       row.toggleAttribute("data-outline-blank", !written(item));
-      setText(refs.label, item.label);
+      setText(refs.label, displayLabel(item));
     } else if (heading) {
       const records = (children.get(item.key) || []).filter(child => child.kind === "record");
-      setText(heading, item.kind === "group" ? `${item.label} · ${records.length}개` : item.label);
+      setText(heading, item.kind === "group" ? `${displayLabel(item)} (${records.length}개)` : displayLabel(item));
       const open = !collapsed.has(item.key);
       const hasChildren = Boolean(children.get(item.key)?.length);
       toggle.hidden = !hasChildren;
       toggle.setAttribute("aria-expanded", String(open));
-      toggle.setAttribute("aria-label", `${item.label} ${open ? "접기" : "펼치기"}`);
+      toggle.setAttribute("aria-label", `${displayLabel(item)} ${open ? "접기" : "펼치기"}`);
       setText(toggle, open ? "접기" : "펼치기");
       if (add) add.disabled = model.readOnly;
       if (manage) {
@@ -376,7 +384,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
         label.append(input);
         form.append(label);
         if (intent.kind === "rename-record") form.append(node("p",
-          "같은 기록의 유효한 작업과 결정은 이어집니다. 이전 근거·승인·제안은 당시 이력에 남습니다.",
+          "같은 기록의 유효한 작업과 결정은 이어집니다. 이전 근거, 승인 및 제안은 당시 이력에 남습니다.",
           "outline-editor-record-note"));
       }
       const error = node("p", "", "outline-warning");
@@ -446,7 +454,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
     banner.dataset.outlinePrimaryKey = primary.key;
     banner.dataset.outlinePrimaryKind = primary.kind;
     const label = { work: "진행 중 작업", selection: "선택한 위치", evaluation: "평가 범위" }[primary.kind];
-    setText(element("outline-primary-scope"), `${label} · ${path(primary.key)}`);
+    setText(element("outline-primary-scope"), `${label}: ${path(primary.key)}`);
     primaryJump.textContent = primary.kind === "work" ? "작업 위치로 이동" : "위치로 이동";
     primaryJump.disabled = model.navigationLocked;
     relatedToggle.hidden = !model.related.length;
@@ -480,7 +488,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
       unsentActions.clear();
       unsent.replaceChildren(...entries.map(([key, entry]) => {
         const item = node("div", "", "outline-editor-unsent-item");
-        item.append(node("strong", `미반영 입력 · ${path(key) || entry.label}`), node("p", entry.error));
+        item.append(node("strong", `미반영 입력: ${path(key) || entry.label}`), node("p", entry.error));
         if (!existing.has(key) || entry.stale) {
           const text = node("textarea");
           text.value = entry.value;
@@ -515,7 +523,7 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
     }
     if (model.projection !== projection && !model.composing) syncProjection(model.projection);
     if (!projection) return;
-    setText(element("outline-structured-preset"), model.preset ? `기본 조합 · ${model.preset}` : "");
+    setText(element("outline-structured-preset"), model.preset ? `기본 조합: ${model.preset}` : "");
     if (!model.composing) renderRows();
     renderRecordForm(model.record);
     renderBanner();

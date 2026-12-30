@@ -731,7 +731,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   revisionBanner.className = "editor-revision-conflict writing-revision-conflict";
   revisionBanner.setAttribute("role", "status");
   const revisionTitle = document.createElement("strong");
-  revisionTitle.textContent = "저장 차단 · 버전 변경됨";
+  revisionTitle.textContent = "버전이 변경되어 저장할 수 없습니다";
   const revisionGuidance = document.createElement("p");
   revisionGuidance.textContent = "초안을 보존했습니다. 다시 시도하기 전에 최신 저장 버전을 비교하세요.";
   revisionBanner.append(revisionTitle, revisionGuidance);
@@ -886,7 +886,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     const badge = element("writing-status");
     const shownRevision = comparison?.document.sha256 || active?.sha256;
     badge.dataset.state = dirty && !comparison ? "dirty" : "saved";
-    badge.textContent = dirty && !comparison ? "저장하지 않은 편집 내용" : shownRevision ? "저장됨 · 버전 " + shownRevision.slice(0, 7) : "";
+    badge.textContent = dirty && !comparison ? "저장하지 않은 편집 내용" : shownRevision ? "저장됨 (버전 " + shownRevision.slice(0, 7) + ")" : "";
     const unavailable = composing || pending;
     const blocked = unavailable || advice.deciding();
     const protectedOutline = outline.protects(active?.path);
@@ -915,10 +915,10 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       words = 0;
       while (token.exec(text)) words++;
     }
-    element("editor-location").textContent = root.dataset.layout === "focus" ? "집중 모드 · " + (path.startsWith("manuscript/") ? "원고" : "핵심 문서") : path.startsWith("manuscript/") ?
+    element("editor-location").textContent = root.dataset.layout === "focus" ? "집중 모드: " + (path.startsWith("manuscript/") ? "원고" : "핵심 문서") : path.startsWith("manuscript/") ?
       ["원고", ...path.split("/").slice(1, -1).map(formatPartName)].join("  /  ") :
       path ? "핵심 문서" : "집필 세션";
-    element("editor-summary").textContent = active ? words + "단어  ·  UTF-8  ·  Markdown" : "";
+    element("editor-summary").textContent = active ? words + "단어, UTF-8, Markdown" : "";
   }
 
   function displayWriterBuffer(reset = false) {
@@ -1287,7 +1287,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     }
     const options = ["핵심 문서", ...coreDocuments.map(([label, path]) => choice(label, path, path))];
     for (const [part, paths] of manuscriptGroups()) {
-      const group = part ? "원고 · " + part.split("/").map(formatPartName).join(" / ") : "원고";
+      const group = part ? "원고 › " + part.split("/").map(formatPartName).join(" / ") : "원고";
       options.push(null, group, ...paths.map(path => choice(formatDocumentName(path), "manuscript", path)));
     }
     options.push(null, ["세션 전환…", flows.sessions]);

@@ -28,6 +28,7 @@ or subsystem. Register durable documents in this index. The
 - [세션 대화 및 에이전트 통신 이력 요구사항](../requirements/session-agent-history.md)
 - [세션 대화 및 에이전트 통신 이력 설계](session-agent-history.md)
 - [Story Korean interface requirements](../requirements/korean-ui-localization.md)
+- [Story display relationship requirements](../requirements/display-relationships.md)
 - [Recent workspace lobby requirements](../requirements/recent-workspaces.md)
 - [Story v3 interaction design](../design/interactive-cli-v3.md)
 - [Active Story CLI reference](../reference/cli.md)

@@ -96,7 +96,7 @@ function updateWaitingProgress() {
   if (!waitingProgress) return;
   const elapsed = Math.floor((performance.now() - waitingProgress.started) / 1000);
   const time = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
-  waitingLabel.textContent = time + " · " + (writingProgressLabel(waitingProgress.activity) ||
+  waitingLabel.textContent = "경과 " + time + " — " + (writingProgressLabel(waitingProgress.activity) ||
     (waitingProgress.observed ? "추론 확인됨" : "응답 대기 중"));
   renderWaitingSummary(waitingSummary, waitingProgress.summary);
 }
@@ -237,7 +237,7 @@ function render(state) {
   if (activeArchive && (!archived || activeArchive !== state.workspace.path)) archive.close();
   activeArchive = archived ? state.workspace.path : null;
   if (archived) archive.update(state);
-  byId("view-name").textContent = archived ? state.workspace.name + " · v2 보관함" :
+  byId("view-name").textContent = archived ? state.workspace.name + " (v2 보관함)" :
     editing ? state.workspace.name : "워크스페이스 로비";
   byId("workspace-format").textContent = initialized ? "Story v3 워크스페이스" : "Story 워크스페이스 선택";
   byId("screen-title").textContent = initialized ? "집필 세션" : "워크스페이스 열기";

@@ -934,7 +934,7 @@ class OutlineHelp:
                     label += "의 확정 결정"
                 reason = "현재 원문 대상을 확인할 수 없습니다."
             changes.append({"key": key, "status": "unavailable" if current is None else "changed",
-                            "reason": f"{label} · {reason if current is None else '근거가 바뀌었습니다.'}"})
+                            "reason": f"{label}: {reason if current is None else '근거가 바뀌었습니다.'}"})
         return changes
 
     def _prior_continuation(self) -> dict[str, object] | None:
@@ -962,7 +962,7 @@ class OutlineHelp:
         prior = self._prior_continuation()
         if prior is not None and prior["changes"]:
             changed = " ".join(item["reason"] for item in prior["changes"])
-            return "이전 논의 재확인 필요 · " + changed + " 현재 논의를 이어가면 최신 근거에 따라 판단합니다.", True
+            return "이전 논의 재확인 필요: " + changed + " 현재 논의를 이어가면 최신 근거에 따라 판단합니다.", True
         key = self._work_key()
         if key in self._pending_transitions:
             return "작업을 선택했습니다. 답변이 아직 완료되지 않았습니다. 주제 없이 계속을 눌러 응답만 다시 요청할 수 있습니다.", False

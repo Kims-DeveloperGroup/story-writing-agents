@@ -67,9 +67,9 @@
   <main id="writing-editor" hidden>
     <nav class="editor-toolbar" aria-label="집필 도구">
       <div class="editor-menubar" role="menubar" aria-label="편집기 명령">
-        <button class="quiet" id="editor-file" role="menuitem" aria-keyshortcuts="Control+X F10" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="파일 (Ctrl+X 또는 F10)">파일</button>
-        <button class="quiet" id="editor-documents" role="menuitem" aria-keyshortcuts="Control+G F2" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="문서 (Ctrl+G 또는 F2)">문서</button>
-        <button class="quiet" id="editor-tools" role="menuitem" aria-keyshortcuts="Control+R F8" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="도구 (Ctrl+R 또는 F8)">도구</button>
+        <button class="quiet" id="editor-file" role="menuitem" aria-keyshortcuts="Control+X F10" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="파일 (Ctrl+X / F10)">파일</button>
+        <button class="quiet" id="editor-documents" role="menuitem" aria-keyshortcuts="Control+G F2" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="문서 (Ctrl+G / F2)">문서</button>
+        <button class="quiet" id="editor-tools" role="menuitem" aria-keyshortcuts="Control+R F8" aria-haspopup="menu" aria-expanded="false" aria-controls="editor-dropdown" title="도구 (Ctrl+R / F8)">도구</button>
       </div>
       <div id="editor-dropdown" role="menu" hidden></div>
       <div class="editor-file-actions">
@@ -252,14 +252,14 @@
       </aside>
       <section id="outline-document-panel" class="outline-document" aria-labelledby="outline-document-title">
         <h3 id="outline-document-title">작업 중인 개요</h3>
-        <p id="outline-draft-status">임시 초안 · 자동 보존 · 편집기에서 저장</p>
+        <p id="outline-draft-status">임시 초안은 자동 보존됩니다. 편집기에서 저장하세요.</p>
         <div id="outline-working-area">
           <div id="outline-section-review" hidden>
             <button type="button" id="outline-section-toggle" aria-controls="outline-section-content"
                     aria-expanded="false">항목 상태 표시</button>
             <div id="outline-section-content" hidden>
               <div id="outline-section-states" role="group" aria-label="항목별 작성 상태"
-                   aria-description="위·아래 방향키, Home, End로 이동합니다. Enter 또는 Space로 항목을 선택하거나 그룹을 여닫습니다. Tab으로 선택한 항목의 상세 평가에 이동할 수 있습니다."></div>
+                   aria-description="위아래 방향키, Home, End로 이동합니다. Enter / Space로 항목을 선택하거나 그룹을 여닫습니다. Tab으로 선택한 항목의 상세 평가에 이동할 수 있습니다."></div>
               <div id="outline-assessment-detail" role="region" aria-label="선택한 항목의 상세 평가" tabindex="0" hidden></div>
             </div>
           </div>
@@ -443,7 +443,7 @@
           </div>
           <div class="outline-composer-tools">
             <button type="button" class="quiet" id="outline-reference-picker-open" aria-expanded="false"
-                    aria-controls="outline-reference-picker">참고 자료 선택 · 0개</button>
+                    aria-controls="outline-reference-picker">참고 자료 선택 (0개 선택됨)</button>
             <div class="outline-actions">
               <button type="button" class="primary" data-outline-action="guide" aria-keyshortcuts="Meta+Enter">전송</button>
               <button type="button" class="primary" data-outline-action="propose" aria-keyshortcuts="Meta+Enter" hidden>수정 요청</button>

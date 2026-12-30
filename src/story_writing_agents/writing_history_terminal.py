@@ -135,9 +135,9 @@ class HistoryBrowser:
         highlighted = None
         while True:
             rows = (
-                ("conversation", "대화 · " + self._group_label),
-                ("agent", "에이전트 · " + (AGENT_LABELS[self._agent] if self._agent else "모든 에이전트")),
-                ("activity", "활동 · " + (dict(_ACTIVITIES)[self._activity] if self._activity else "모든 활동")),
+                ("conversation", "대화: " + self._group_label),
+                ("agent", "에이전트: " + (AGENT_LABELS[self._agent] if self._agent else "모든 에이전트")),
+                ("activity", "활동: " + (dict(_ACTIVITIES)[self._activity] if self._activity else "모든 활동")),
                 ("clear", "필터 지우기"),
             )
             choice = view.choose("필터", rows, highlighted=highlighted)
@@ -175,7 +175,7 @@ class HistoryBrowser:
                 if group is not None:
                     # Put a stable distinguishing prefix first so even the compact
                     # terminal cannot clip it off a long, duplicate group title.
-                    groups.setdefault(group, f'{group[:6]}…{group[-4:]} · {entry["group_title"] or "대화"}')
+                    groups.setdefault(group, f'{group[:6]}…{group[-4:]}: {entry["group_title"] or "대화"}')
             issues = issues or bool(page["read_issues"])
             options = [("all", "모든 대화"), *groups.items()]
             cursor = page["next_cursor"]
@@ -204,7 +204,7 @@ class HistoryBrowser:
                 stack.pop()
                 continue
             entry = payload["entry"]
-            summary = [entry["display_title"], f'{entry["agent_label"]} · {entry["activity_label"]} · {entry["status_label"]}']
+            summary = [entry["display_title"], f'{entry["agent_label"]}, {entry["activity_label"]}, {entry["status_label"]}']
             response = next((item["text"] for item in payload["transcript"] if item["label"] == "표시된 응답"), "")
             if response:
                 summary.append(response.split("\n", 1)[0][:160])
@@ -214,7 +214,7 @@ class HistoryBrowser:
             options = [("read", "대화 기록 읽기"), ("exchanges", "통신 내역"),
                        ("execution", "실행 세부 정보"), ("references", "참고 자료")]
             for item in payload["related_entries"]:
-                options.append((item["record_id"], f'관련 · {item["activity_label"]} · {item["title"]}'))
+                options.append((item["record_id"], f'관련 {item["activity_label"]}: {item["title"]}'))
             if payload["read_issues"]:
                 options.append(("issues", "읽기 문제"))
             choice = view.choose("대화 기록", options, highlighted=highlighted, note=note)
@@ -250,7 +250,7 @@ class HistoryBrowser:
             return
         options = tuple((str(i), _source_title(item["path"])) for i, item in enumerate(evidence))
         secondary = {str(i): _reference_stage(item["label"]) for i, item in enumerate(evidence)}
-        compact = {str(i): f'{_reference_stage(item["label"])} · {_source_title(item["path"])}' for i, item in enumerate(evidence)}
+        compact = {str(i): f'{_reference_stage(item["label"])}: {_source_title(item["path"])}' for i, item in enumerate(evidence)}
         selected = None
         while True:
             choice = view.choose("참고 자료", options, highlighted=selected, secondary=secondary, compact_labels=compact)
@@ -260,7 +260,7 @@ class HistoryBrowser:
             item = evidence[int(choice)]
             version = item["sha256"] or "사용할 수 없음"
             state = SOURCE_EVIDENCE_LABELS[item["evidence"]]
-            view.page(item["label"], f'{item["path"]}\n{item["range_label"]}\n버전 · {version}\n근거 · {state}')
+            view.page(item["label"], f'{item["path"]}\n{item["range_label"]}\n버전: {version}\n근거: {state}')
 
     @staticmethod
     def _exchanges(view: WritingEditorView, detail: HistoryDetail, payload: dict[str, object]) -> None:
@@ -311,10 +311,10 @@ class HistoryBrowser:
         if execution_info is not None:
             options = (("execution", "실행 정보"), *options)
         categories = {str(event["ordinal"]):
-                      f'{status_label(event["direction"])} · {event["label"]}' if event.get("direction") else event["label"]
+                      f'{status_label(event["direction"])}: {event["label"]}' if event.get("direction") else event["label"]
                       for event in events}
-        secondary = {str(event["ordinal"]): f'{event["ordinal"] + 1} · {categories[str(event["ordinal"])]}' for event in events}
-        compact = {str(event["ordinal"]): f'{event["title"]} · {categories[str(event["ordinal"])]}' for event in events}
+        secondary = {str(event["ordinal"]): f'{event["ordinal"] + 1}. {categories[str(event["ordinal"])]}' for event in events}
+        compact = {str(event["ordinal"]): f'{event["title"]}: {categories[str(event["ordinal"])]}' for event in events}
         selected = options[0][0]
         while True:
             choice = view.choose(title, options, highlighted=selected, note=note, secondary=secondary, compact_labels=compact)
@@ -358,18 +358,18 @@ def _activity_short(entry: dict[str, object]) -> str:
 
 def _row_metadata(entry: dict[str, object]) -> str:
     agent = _short_agent(entry)
-    return f'{_activity_short(entry)} · {entry["status_label"]}\n{agent} · {_row_time(entry)}'
+    return f'{_activity_short(entry)}: {entry["status_label"]}\n{agent} ({_row_time(entry)})'
 
 
 def _short_agent(entry: dict[str, object]) -> str:
     return {"lead_orchestrator": "총괄", "plot_architect": "플롯",
-            "execution_specialist": "문체·표현", "character_custodian": "인물·세계관"}.get(
+            "execution_specialist": "문체와 표현", "character_custodian": "인물과 세계관"}.get(
                 entry["agent_id"], role_label(entry["agent_id"]))
 
 
 def _compact_label(entry: dict[str, object]) -> str:
     agent = _short_agent(entry)
-    return f'{entry["display_title"]} · {_activity_short(entry)} · {agent} · {_row_time(entry)}'
+    return f'{entry["display_title"]}: {_activity_short(entry)}, {agent}, {_row_time(entry)}'
 
 
 _SOURCE_TITLES = {
@@ -387,39 +387,43 @@ def _source_title(path: str) -> str:
 def _reference_stage(label: str) -> str:
     return {
         "선택한 참고 자료": "선택됨", "선택한 검토 대상": "검토 대상", "호스트 읽기 스냅샷": "호스트 읽기",
-        "도구 반환 관찰 · 전달 확인": "도구 반환 · 확인",
-        "도구 반환 관찰 · 전달 미확인": "도구 반환 · 미확인",
-        "도구 반환 확인 · 전달 확인": "도구 반환 · 확인",
-        "도구 반환 확인 · 전달 미확인": "도구 반환 · 미확인",
-        "일치한 자료 프레임 · 전달 확인": "일치 · 확인",
-        "일치한 자료 프레임 · 전달 미확인": "일치 · 미확인",
+        "도구 반환 관찰 · 전달 확인": "전달 확인: 도구 반환",
+        "도구 반환 관찰 · 전달 미확인": "전달 미확인: 도구 반환",
+        "도구 반환 확인 · 전달 확인": "전달 확인: 도구 반환",
+        "도구 반환 확인 · 전달 미확인": "전달 미확인: 도구 반환",
+        "도구 반환 확인: 전달 확인": "전달 확인: 도구 반환",
+        "도구 반환 확인: 전달 미확인": "전달 미확인: 도구 반환",
+        "일치한 자료 프레임 · 전달 확인": "전달 확인: 자료 일치",
+        "일치한 자료 프레임 · 전달 미확인": "전달 미확인: 자료 일치",
+        "일치한 자료 프레임: 전달 확인": "전달 확인: 자료 일치",
+        "일치한 자료 프레임: 전달 미확인": "전달 미확인: 자료 일치",
         "자료 전달 확인": "전달 확인",
         "이전 전달 근거 재사용": "이전 재사용",
     }.get(label, label)
 
 
 def _execution_text(payload: dict[str, object]) -> str:
-    return "\n".join(f'{row["label"]} · {row["value"]}' for row in payload["execution_metadata"])
+    return "\n".join(f'{row["label"]}: {row["value"]}' for row in payload["execution_metadata"])
 
 
 def _detail_note(payload: dict[str, object]) -> str | tuple[str | ResponseUsageFooter, ...]:
     entry = payload["entry"]
-    facts = [f'{entry["started_label"]} · {entry["agent_label"]} · {entry["activity_label"]}',
-             f'대화 · {entry["group_label"]}', f'결과 · {entry["status_label"]}',
-             f'전송 · {entry["transmission_label"]}', f'접수 · {entry["acceptance_label"]}',
-             f'기록 · {entry["recording_label"]}']
+    facts = [f'{entry["started_label"]}, {entry["agent_label"]}, {entry["activity_label"]}',
+             f'대화: {entry["group_label"]}', f'결과: {entry["status_label"]}',
+             f'전송: {entry["transmission_label"]}', f'접수: {entry["acceptance_label"]}',
+             f'기록: {entry["recording_label"]}']
     if entry["group_id"]:
-        facts.append(f'대화 ID · {entry["group_id"]}')
+        facts.append(f'대화 ID: {entry["group_id"]}')
     facts.append(_execution_text(payload))
     for label, key in (("이전 요청", "previous_request_id"), ("요청 재시도", "retry_of_request_id"),
                        ("이전 검토", "prior_review_id")):
         if entry.get(key) is not None:
-            facts.append(f"{label} · {entry[key]}")
+            facts.append(f"{label}: {entry[key]}")
     if payload["disposition"] is not None:
         decision = payload["disposition"]
-        facts.append(f'총괄 결정 · {status_label(decision["choice"])} · {status_label(decision["outcome"])} · {status_label(decision["command_status"])}')
+        facts.append(f'총괄 결정: {status_label(decision["choice"])}, 결과: {status_label(decision["outcome"])}, 명령 상태: {status_label(decision["command_status"])}')
     if payload["authoritative_state"] is not None:
-        facts.append(f'대화 상태 · {status_label(payload["authoritative_state"])}')
+        facts.append(f'대화 상태: {status_label(payload["authoritative_state"])}')
     segments: list[str | ResponseUsageFooter] = ["\n".join(facts)]
     for item in payload["transcript"]:
         segments.extend(("", f'{item["label"]}\n{item["text"]}'))
@@ -432,6 +436,6 @@ def _detail_note(payload: dict[str, object]) -> str | tuple[str | ResponseUsageF
 
 def _issues_text(issues: list[dict[str, object]]) -> str:
     return "\n\n".join(
-        " · ".join(str(value) for value in (issue.get("record_id") or "알 수 없는 기록", issue.get("section"), issue.get("message") or issue.get("code")) if value)
+        ": ".join(str(value) for value in (issue.get("record_id") or "알 수 없는 기록", issue.get("section"), issue.get("message") or issue.get("code")) if value)
         for issue in issues
     ) or "읽기 문제 없음."

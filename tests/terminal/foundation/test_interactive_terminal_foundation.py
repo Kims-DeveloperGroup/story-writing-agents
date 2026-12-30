@@ -1032,7 +1032,7 @@ class RenderingFoundationTests(unittest.TestCase):
         state.observe(ContextActionProgressEvent(ContextActionProgressKind.READ_STARTED,
             "plot_architect", "op", 2, sources=(ContextActionProgressSource(
                 ContextSourceKind.WRITING_ARTIFACT, "core_documents/global_outline.md", boundary),)))
-        self.assertIn("Reading: core_documents/global_outline.md · lines 2–4", state.render(1))
+        self.assertIn("Reading: core_documents/global_outline.md (lines 2–4)", state.render(1))
         state.finish()
         self.assertIsNone(state.started_at); self.assertEqual(state.requests, ()); self.assertEqual(state.events, {})
 

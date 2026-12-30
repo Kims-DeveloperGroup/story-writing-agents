@@ -41,7 +41,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   };
   const writingLabels = {
     unwritten: "미작성", evaluation_needed: "평가 필요", in_progress: "작성 중",
-    required_deferred: "필수 작업 보류 중", required_met: "필수 충족 · 개선 가능",
+    required_deferred: "필수 작업 보류 중", required_met: "필수 충족, 개선 가능",
     complete: "완료"
   };
   const compactWritingLabels = { required_deferred: "필수 보류", required_met: "개선 가능" };
@@ -93,14 +93,21 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const busy = s => Boolean(!s.view || s.opening || s.action || s.loadingDraft || protectedDraft(s));
   const qualified = s => ({ revision: s.view.revision, state_revision: s.view.state_revision });
   const sectionState = (s, key) => s.view?.section_states?.find(item => item.section === key);
+  const fixedScopeLabels = {
+    "experience/r:observation:": "경험 및 관찰 › 경험 또는 관찰",
+    "emotion/r:emotion:": "감정 및 인식 › 감정 또는 인식",
+    "reflection/f:connection": "사유 및 성찰 › 경험 또는 관찰과의 연결",
+    "counterarguments/r:counterargument:": "반론 및 한계 › 반론 또는 한계"
+  };
   const sectionName = (s, key) => {
     if (!s.view?.structured && Object.hasOwn(sectionLabels, key)) return sectionLabels[key];
-    return sectionState(s, key)?.label || s.scopeLabels.get(key) || sectionLabels[key] || key || "";
+    return (s.view?.structured && fixedScopeLabels[key]) || sectionState(s, key)?.label ||
+      s.scopeLabels.get(key) || sectionLabels[key] || key || "";
   };
   const sectionDeferred = (s, key) => Boolean(sectionState(s, key)?.deferred || s.view?.deferred.includes(key));
   const remaining = todo => todo.status === "open" || todo.status === "deferred";
   const evidenceText = (s, evidence) => Array.isArray(evidence)
-    ? evidence.map(item => "근거 · " + sectionName(s, item.section) + ": " + item.quote).join("\n")
+    ? evidence.map(item => "근거 (" + sectionName(s, item.section) + "): " + item.quote).join("\n")
     : evidence ? "근거: " + evidence : "";
   const put = (id, text) => {
     const item = element(id);
@@ -113,6 +120,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (content) item.textContent = content;
     return item;
   };
+
+  function putWorkHeading(id, lines) {
+    const target = element(id);
+    const signature = JSON.stringify(lines);
+    if (target.dataset.heading !== signature) {
+      target.replaceChildren(...lines.map(([text, kind]) => node("span", text, `outline-work-${kind}`)));
+      target.dataset.heading = signature;
+    }
+    target.hidden = !lines.length;
+  }
 
   const structuredEditor = createOutlineEditor({
     element, button,
@@ -290,7 +307,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       ["보류", counts.deferred_remaining]];
     if (related !== undefined) values.push(["관련", related]);
     return values.filter(([, count]) => includeZero || count)
-      .map(([label, count]) => label + " " + count + (compact ? "" : "건")).join(" · ");
+      .map(([label, count]) => label + " " + count + (compact ? "" : "건")).join(", ");
   }
 
   const reviewLabels = { current: "현재 평가 유효", previous: "이전 평가 유효", stale: "재검토 필요", missing: "미평가" };
@@ -317,8 +334,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     ].filter(Boolean);
     const related = (s.view.todos || []).filter(todo => item.related_todo_ids?.includes(todo.id) && remaining(todo)).length;
     return {
-      compact: [...parts.map(([label]) => label), countsText(item.counts, { compact: true, related })].filter(Boolean).join(" · "),
-      full: [...parts.map(([, label]) => label), countsText(item.counts, { related })].filter(Boolean).join(" · ")
+      compact: [...parts.map(([label]) => label), countsText(item.counts, { compact: true, related })].filter(Boolean).join(", "),
+      full: [...parts.map(([, label]) => label), countsText(item.counts, { related })].filter(Boolean).join(", ")
     };
   }
 
@@ -407,7 +424,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           const markers = [importance, todoLabels[todo.status],
             todo.id === activeId && "현재 작업",
             todo.id === s.selectedTodoId && "선택됨"].filter(Boolean);
-          row.append(node("span", todo.task, "outline-todo-task"), node("span", markers.join(" · "), "outline-task-meta"));
+          row.append(node("span", todo.task, "outline-todo-task"), node("span", markers.join(", "), "outline-task-meta"));
           row.toggleAttribute("data-current", todo.id === activeId);
           row.dataset.outlineTodoId = todo.id;
           row.dataset.importance = todo.importance;
@@ -448,7 +465,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-todo-selected-title", selected.task);
     put("outline-todo-selected-meta", [sectionName(s, selected.scope),
       selected.importance === "required" ? "필수" : "개선", todoLabels[selected.status],
-      selected.work_type === "decision" ? "작가 결정 필요" : "작성 작업"].join(" · "));
+      selected.work_type === "decision" ? "작가 결정 필요" : "작성 작업"].join(", "));
     put("outline-todo-reason", "이유: " + selected.reason);
     put("outline-todo-evidence", evidenceText(s, selected.evidence));
     put("outline-todo-related", selected.related_sections?.length ?
@@ -457,7 +474,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-todo-reconsideration", reconsider ?
       ["재검토: " + reconsider.reason, evidenceText(s, reconsider.evidence)].filter(Boolean).join("\n") : "");
     const decision = selected.author_decision;
-    const decisionText = item => (actionLabels[item.action] || todoLabels[item.action] || item.action) + (item.reason ? " · " + item.reason : "");
+    const decisionText = item => (actionLabels[item.action] || todoLabels[item.action] || item.action) + (item.reason ? ": " + item.reason : "");
     controls["todo-reason"].textContent = "작가 결정: " + (decision ? decisionText(decision) : "없음");
     put("outline-todo-decision-history", selected.decision_history?.length ?
       ["이전 결정", ...selected.decision_history.map(decisionText)].join("\n") : "");
@@ -624,7 +641,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     row.setAttribute("aria-pressed", String(item.section === s.selectedSection));
     row.tabIndex = -1;
     const labels = sectionStatus(s, item, currentEvaluation);
-    row.setAttribute("aria-label", sectionName(s, item.section) + " · " + labels.full);
+    row.setAttribute("aria-label", sectionName(s, item.section) + ", " + labels.full);
     row.append(node("span", ownSectionName(s, item, Boolean(membership)), "outline-section-name"),
       node("span", labels.compact, "outline-section-state"));
     return row;
@@ -740,18 +757,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
       if (selected?.reviewed_revision != null) {
         children.push(node("p", "평가 기준 초안 v" + selected.reviewed_revision +
-          (selected.reviewed_sha256 ? " · " + selected.reviewed_sha256.slice(0, 12) : ""), "outline-task-meta"));
+          (selected.reviewed_sha256 ? ", 버전 " + selected.reviewed_sha256.slice(0, 12) : ""), "outline-task-meta"));
       }
       if (selected?.review_reason) children.push(node("p", selected.review_reason));
       if (assessment) {
         const heading = reviewLabels[freshness(s, selected || {}, currentEvaluation)] || "평가";
-        children.push(node("strong", selected ? heading : sectionName(s, assessment.section) + " · " + heading));
+        children.push(node("strong", selected ? heading : sectionName(s, assessment.section) + ": " + heading));
         children.push(node("p", assessment.reason));
         if (assessment.evidence) children.push(node("p", "근거: " + assessment.evidence));
       }
       for (const todo of related) {
         const scope = sectionName(s, todo.scope) + (todo.scope === "overall" ? " TODO" : "");
-        const link = button(scope + " · " + todo.task, () => {
+        const link = button(scope + ": " + todo.task, () => {
           s.todosOpen = true;
           s.pane = "todo";
           selectTodo(s, todo.id, true);
@@ -820,7 +837,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
               else s.ideaHistoryOpen.delete(idea.id);
             });
             for (const version of idea.history) history.append(node("p", [ideaLabels[version.status], version.text,
-              version.reason, version.display_author_evidence].filter(Boolean).join(" · ")));
+              version.reason, version.display_author_evidence].filter(Boolean).join(", ")));
             item.append(history);
           }
           const actions = state === "pending" || state === "focused" ? [
@@ -955,11 +972,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const edit = record.edit;
     const card = node("article", undefined, "outline-prior-proposal");
     card.dataset.outlineProposalId = edit.id;
-    card.append(node("strong", (proposalStates[record.status] || "이전 제안") + (record.historical ? " · 이전 대상" : "")));
-    if (edit.section) card.append(node("small", "대상 · " + sectionName(s, edit.section)));
+    card.append(node("strong", (proposalStates[record.status] || "이전 제안") + (record.historical ? " (이전 대상)" : "")));
+    if (edit.section) card.append(node("small", "대상: " + sectionName(s, edit.section)));
     if (record.status === "expired") {
-      card.append(node("p", "반영 제한 · " + (record.reason || "작성 기준이 변경되었습니다. 새 제안을 요청하세요.")));
-    } else if (record.reason) card.append(node("p", "작가 이유 · " + record.reason));
+      card.append(node("p", "반영 제한: " + (record.reason || "작성 기준이 변경되었습니다. 새 제안을 요청하세요.")));
+    } else if (record.reason) card.append(node("p", "작가 이유: " + record.reason));
     if (!correlated) card.append(node("small", "대화 기록 연결 정보 없음"));
     if (edit.message) card.append(node("p", edit.message));
     if (edit.original) card.append(node("small", "변경 전"), node("div", edit.original, "outline-prior-before"));
@@ -1006,7 +1023,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     for (const item of result.items) {
       const state = itemReviewState(s, result.id, item, changed, latestCompleted);
-      const title = sectionName(s, item.scope) + " · " + state;
+      const title = sectionName(s, item.scope) + ": " + state;
       const detail = node("p", item.summary, "advice-copy");
       if (result.current.some(key => scopeContains(s, key, item.scope)) ||
           !result.current_todo_id && result.items.length === 1) {
@@ -1020,7 +1037,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         disclosure.append(heading, detail);
         const synopsis = item.summary.trim().split(/(?:[.!?。！？]\s|\n)/, 1)[0];
         const short = synopsis.length > 120 ? synopsis.slice(0, 119).trimEnd() + "…" : synopsis;
-        const preview = node("small", short && " · " + short);
+        const preview = node("small", short && ": " + short);
         if (short) heading.append(preview);
         preview.hidden = disclosure.open;
         disclosure.addEventListener("toggle", () => {
@@ -1049,7 +1066,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s[field] = key;
     target.replaceChildren(...visible.map(item => {
       const row = node("div", undefined, "outline-composer-context outline-feedback-retry");
-      row.append(node("p", (item.scope ? sectionName(s, item.scope) + " · " : "") +
+      row.append(node("p", (item.scope ? sectionName(s, item.scope) + ": " : "") +
         (applied ? "반영 후 검토를 마치지 못했습니다." : "거절한 문안의 후속 응답을 마치지 못했습니다.")));
       const retry = button(applied ? "검토 다시 요청" : "후속 응답 다시 요청",
         () => perform("follow-up", { proposal_id: item.proposal_id }));
@@ -1084,15 +1101,15 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const display = changed.length ? changed : current;
     const label = display.slice(0, 2).map(scope => sectionName(s, scope)).join(", ") +
       (display.length > 2 ? " 외 " + (display.length - 2) + "개" : "");
-    put("outline-item-review-targets", ready ? "검토 필요 · " + label : "");
+    put("outline-item-review-targets", ready ? "검토 필요: " + label : "");
     const scopes = element("outline-item-review-scopes");
     const twoOptions = !currentButton.hidden && !changedButton.hidden;
     scopes.hidden = !ready || !twoOptions && display.length < 3;
     if (scopes.hidden) scopes.open = false;
     put("outline-item-review-current-scope", current.length && (twoOptions || changedButton.hidden) ?
-      currentButton.textContent + " · " + currentButton.title : "");
+      currentButton.textContent + ": " + currentButton.title : "");
     put("outline-item-review-changed-scope", changedButton.hidden ? "" :
-      changedButton.textContent + " · " + changedButton.title);
+      changedButton.textContent + ": " + changedButton.title);
     renderFeedbackRetries(s, false, disabled);
     if (focused === currentButton || focused === changedButton) {
       if (!focused.hidden && !focused.disabled) return;
@@ -1367,7 +1384,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const historical = history.get(turn.id);
         const todo = !historical && kind === "todo" ? s.view?.todos.find(item => item.id === target) : null;
         const scope = historical || related?.edit.section || todo?.scope || (kind === "scope" ? target : null);
-        const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(" · ");
+        const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(", ");
         if (targetLabel) markDialogueItem(node("p", targetLabel, "outline-task-meta"), "context:" + key);
         if (turn.response) {
           const state = resumedResponse === turn.id ? "이전 논의 이어가기" : "";
@@ -1577,10 +1594,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const referenceLabel = row => {
     const span = row.line_range;
     const label = span ? `${span.start}–${span.end}행` : "전체 문서";
-    if (row.status === "reselect") return label + " · 범위 재선택 필요";
-    if (row.status === "unavailable") return label + " · 사용 불가";
+    if (row.status === "reselect") return label + " (범위 재선택 필요)";
+    if (row.status === "unavailable") return label + " (사용 불가)";
     if (row.selected_sha256 && row.current_sha256 && row.selected_sha256 !== row.current_sha256) {
-      return label + " · 저장 버전 갱신";
+      return label + " (저장 버전 갱신)";
     }
     return label;
   };
@@ -1596,7 +1613,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     dialog.toggleAttribute("data-reference-picker", visible);
     for (const item of referenceBackground) item.inert = visible;
     referenceOpen.setAttribute("aria-expanded", String(visible));
-    referenceOpen.textContent = `참고 자료 선택 · ${s.referenceSelections?.length || 0}개`;
+    referenceOpen.textContent = `참고 자료 선택 (${s.referenceSelections?.length || 0}개 선택됨)`;
     referenceOpen.disabled = !s.view || s.opening || conflict(s);
     if (!picker) return;
     const readOnly = referenceReadOnly(s);
@@ -1786,7 +1803,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.start.addEventListener("input", update);
     controls.end.addEventListener("input", update);
     referenceFields.replaceChildren(node("p", "저장된 문서", "advice-caption"), node("strong", referenceName(range.path)),
-      node("p", `저장본 ${saved.sha256.slice(0, 7)} · ${saved.lines}행`, "advice-note"), modes, inputs, limits);
+      node("p", `저장본 ${saved.sha256.slice(0, 7)}, ${saved.lines}행`, "advice-note"), modes, inputs, limits);
     choose(useLines);
     (useLines ? controls.start : whole).focus({ preventScroll: true });
   }
@@ -1864,11 +1881,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     dialog.dataset.recovery = view?.recovery || "ready";
     dialog.toggleAttribute("data-intro", intro);
     put("outline-writing-status", recovering ? "복구 필요" :
-      view?.structured && view.evaluation_state === "insufficient" ? "평가 미완료 · 평가 필요" :
+      view?.structured && view.evaluation_state === "insufficient" ? "평가를 마치지 못했습니다. 다시 평가하세요." :
       writingLabels[currentStatus] || writingLabels.evaluation_needed);
     if (view) {
       const count = countsText(view, { includeZero: true }) +
-        (view.structured && view.actual_required_unmet ? " · 필수 내용 미충족" : "");
+        (view.structured && view.actual_required_unmet ? ", 필수 내용 미충족" : "");
       put("outline-counts", count);
       put("outline-evaluation-state", wholeReviewLabels[hasLocal(s) || s.edit ? "stale" : view.evaluation_state]);
     } else {
@@ -1898,9 +1915,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       notice.area === "checkpoint" && notice.retryable && checkpointFailureCodes.has(notice.code)) : null;
     put("outline-draft-status", recovering || isContext ? "" : isOriginal ? "읽기 전용" :
       (view?.restored_work ? "복원된 임시 초안" : "임시 초안") +
-        ([...s.fieldEdits.values()].some(entry => entry.error) ? " · 미반영 입력 있음" :
-          checkpoint ? " · 미보관" : storageWarning ? " · 자동 보존 상태 확인 필요" :
-            hasLocal(s) || s.edit ? " · 로컬 변경 사항 보존 중…" : " · 자동 보존") + " · 편집기에서 저장");
+        ([...s.fieldEdits.values()].some(entry => entry.error) ? ", 미반영 입력 있음" :
+          checkpoint ? ", 미보관" : storageWarning ? ", 자동 보존 상태 확인 필요" :
+            hasLocal(s) || s.edit ? ", 로컬 변경 사항 보존 중…" : ", 자동 보존") + ". 편집기에서 저장하세요.");
     const reviewFocused = sectionReview.contains(document.activeElement);
     workingArea.hidden = !draftReader || recovering;
     const sectionCount = view?.section_states?.length || 0;
@@ -1958,13 +1975,27 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const selectedFocus = view?.structured ? localFocus(s, true) : null;
     const focus = view?.work_paused ? null : view?.current_section || activeTodo?.scope;
     const focusDetail = view?.guidance?.focus?.section === focus ? view?.guidance?.focus?.detail : null;
-    put("outline-focus", focus ? "현재 작업 · " +
-      [sectionName(s, focus), activeTodo?.task || focusDetail].filter(Boolean).join(" › ") : "현재 작업 없음");
+    const task = activeTodo?.task || focusDetail;
+    const scope = focus && sectionName(s, focus);
+    const currentLines = !focus ? [["현재 작업 없음", "label"]] : compact.matches ?
+      [["현재 작업: " + (task ? task + " (" + scope + ")" : scope), "compact"]] :
+      [["현재 작업", "label"], [task || scope, "title"], ...(task ? [["항목: " + scope, "scope"]] : [])];
+    putWorkHeading("outline-focus", currentLines);
     element("outline-focus").toggleAttribute("data-active-work", Boolean(focus));
     const distinctSelection = selectedTodo && selectedTodo.id !== activeTodo?.id;
-    put("outline-selected-target", [distinctSelection && "선택한 할 일 · " + sectionName(s, selectedTodo.scope) + " › " + selectedTodo.task,
-      selectedFocus && selectedFocus !== focus && "선택한 항목 · " + sectionName(s, selectedFocus)].filter(Boolean).join("\n"));
-    put("outline-review-recommendation", view?.review_recommendation ? "전체 평가 권유 · " + view.review_recommendation : "");
+    const selectedLines = [];
+    if (distinctSelection) {
+      const selectedScope = sectionName(s, selectedTodo.scope);
+      if (compact.matches) selectedLines.push(["선택한 할 일: " + selectedTodo.task + " (" + selectedScope + ")", "compact"]);
+      else selectedLines.push(["선택한 할 일", "label"], [selectedTodo.task, "title"], ["항목: " + selectedScope, "scope"]);
+    }
+    if (selectedFocus && selectedFocus !== focus) {
+      const selectedName = sectionName(s, selectedFocus);
+      if (compact.matches) selectedLines.push(["선택한 항목: " + selectedName, "compact"]);
+      else selectedLines.push(["선택한 항목", "label"], [selectedName, "title"]);
+    }
+    putWorkHeading("outline-selected-target", selectedLines);
+    put("outline-review-recommendation", view?.review_recommendation ? "전체 평가 권유: " + view.review_recommendation : "");
     const activeRefs = (view?.history_refs || []).filter(ref => ref.work_key === "todo:" + activeTodo?.id);
     const failedFirstTurn = activeTodo && (view.auto_guide_retry_todo_id === activeTodo.id ||
       s.failedTodoStarts.has(activeTodo.id) || activeRefs.length && !activeRefs.some(ref => ref.plot_accepted));
@@ -1972,7 +2003,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["retry-start-todo"].disabled = reviewing || recovering;
     element("outline-work-paused").hidden = !view?.work_paused;
     const recordedGuidance = s.turns.some(turn => turn.response) || s.localTurns.some(turn => turn.response);
-    put("outline-dialogue-warning", s.historyUnavailable ? "현재 응답 · 대화 기록 조회 불가" : "");
+    put("outline-dialogue-warning", s.historyUnavailable ? "현재 응답의 대화 기록을 조회할 수 없습니다." : "");
     const guidance = s.guidance;
     const responseId = guidance?.response_record_id;
     const shownInDialogue = responseId && s.turns.some(turn => turn.id === responseId && turn.response);
@@ -1980,16 +2011,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const showGuidance = !shownLive && !shownInDialogue &&
       (view?.discussion_restored || !recordedGuidance || s.historyUnavailable);
     put("outline-message", !showGuidance ? "" : view?.discussion_restored && guidance ?
-      "이전 논의 이어가기 · " + guidance.message : guidance?.message);
+      "이전 논의 이어가기: " + guidance.message : guidance?.message);
     put("outline-question", showGuidance ? guidance?.question : "");
     const guidanceMetadata = element("outline-response-metadata");
     guidanceMetadata.hidden = !showGuidance || !guidance?.response_metadata || !(guidance.message || guidance.question);
     guidanceMetadata.replaceChildren(...(guidanceMetadata.hidden ? [] :
       [responseMetadataFooter(guidance.response_metadata)]));
     put("outline-edit-label", currentProposal ? "수정 제안" : s.lastProposalState ||
-      (proposal && (hasLocal(s) || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 · 초안 변경됨" : "이전 제안"));
+      (proposal && (hasLocal(s) || proposal.basis_sha256 !== view?.draft_sha256) ? "오래된 제안 (초안 변경됨)" : "이전 제안"));
     put("outline-edit-target", proposal?.section ?
-      "대상 · " + sectionName(s, proposal.section) + (proposal.preset && !view?.preset ? " · " + presetLabels[proposal.preset] : "") : "");
+      "대상: " + sectionName(s, proposal.section) + (proposal.preset && !view?.preset ? ", 유형: " + presetLabels[proposal.preset] : "") : "");
     const matchingPreset = !proposal?.preset || view?.preset === proposal.preset ||
       (!view?.preset && chooser.value === proposal.preset);
     put("outline-edit-reason", proposal ? proposal.message + (currentProposal && !matchingPreset ?
@@ -2036,7 +2067,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-reply-label", opinion ? "내 의견 (선택)" : editRequest ? "내 수정 요청" : "내 메시지");
     element("outline-opinion-context").hidden = !opinion || recovering || waiting;
     put("outline-opinion-target", opinion && (opinion.mode === "reject" ? "거절 의견" : "추가 논의") +
-      (opinion.edit.section ? " · " + sectionName(s, opinion.edit.section) : " · 작성안"));
+      (opinion.edit.section ? ": " + sectionName(s, opinion.edit.section) : ": 작성안"));
     put("outline-opinion-quote", opinion?.edit.replacement);
     put("outline-opinion-error", opinion && (!canSendOpinion ? "선택한 작성안의 상태가 바뀌었습니다. 의견을 복사한 뒤 다시 선택하세요." :
       opinion.error || ""));
@@ -2134,7 +2165,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         composerPending.focus({ preventScroll: true });
       }
       composerPending.dataset.state = s.accepted ? "waiting" : "sending";
-      element("outline-composer-label").textContent = "플롯 및 구성 설계 · " + taskLabel(s);
+      element("outline-composer-label").textContent = "플롯 및 구성 설계: " + taskLabel(s);
       element("outline-composer-time").textContent = progressTime(s);
       element("outline-composer-reason").textContent = (evaluation ? "평가가 끝나면 플롯 설계에 질문하세요." :
         "이 요청이 끝나면 다음 메시지를 보내세요.") + observation;
@@ -2163,7 +2194,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const authNotice = authStatus === "required" ? "AGY를 사용하려면 Google 로그인이 필요합니다." :
       authStatus === "code_required" ? "Google에서 발급된 인증 코드를 입력하세요." :
       authStatus === "signing_in" ? "Google 로그인을 확인하고 있습니다." :
-      authStatus === "authenticated" ? "Google 로그인 성공 · 원래 요청을 재개했습니다." : "";
+      authStatus === "authenticated" ? "Google 로그인이 완료되었습니다. 원래 요청을 재개했습니다." : "";
     const info = s.error || (waiting ? authNotice : [authNotice, s.completionNotice || view?.notice].filter(Boolean).join("  "));
     put(status.id, info);
     status.classList.toggle("error", Boolean(s.error && !protectedTarget));
@@ -2260,8 +2291,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.accepted = result.accepted === true;
     if (result.error) s.error = result.error;
     s.guidance = view.guidance;
-    if (result.completion_checked) s.completionNotice = "현재 평가 결과 · " + (writingLabels[view.status] || "평가 필요") +
-      (view.actual_required_unmet ? " · 필수 내용 미충족" : "");
+    if (result.completion_checked) s.completionNotice = "현재 평가 결과: " + (writingLabels[view.status] || "평가 필요") +
+      (view.actual_required_unmet ? ", 필수 내용 미충족" : "");
     if (view.proposed_edit) {
       if (s.lastProposal?.id !== view.proposed_edit.id) s.lastProposalState = "";
       s.lastProposal = view.proposed_edit;
@@ -2304,7 +2335,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           else s.selected.delete(answer.id);
           render(s);
         });
-        label.append(check, answer.text + (answer.applied ? " · 추가됨" : ""));
+        label.append(check, answer.text + (answer.applied ? " (추가됨)" : ""));
         return label;
       });
       answers.replaceChildren(...fields);

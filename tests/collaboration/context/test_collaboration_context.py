@@ -4828,8 +4828,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         updated_todo, = current.todos
         self.assertEqual((current.evaluation_state, updated_todo.id, updated_todo.author_decision),
                          ("current", todo.id, legacy.review.todos[0].author_decision))
-        self.assertRegex(current.review.evaluation.detail_observation, r"필드별 역할[^\n]*\n[^\n]+\n근거 · .+“.+”")
-        self.assertRegex(current.review.evaluation.detail_observation, r"핵심 연결[^\n]*\n[^\n]+\n근거 · .+“.+”")
+        self.assertRegex(current.review.evaluation.detail_observation, r"필드별 역할[^\n]*\n[^\n]+\n근거: .+“.+”")
+        self.assertRegex(current.review.evaluation.detail_observation, r"핵심 연결[^\n]*\n[^\n]+\n근거: .+“.+”")
         current = quality_help.decide_todo(current.revision, current.state_revision, todo.id, "completed", "The detail is present.")
         await reject_quality(quality_help, "core_connections", "closed")
         self.assertEqual(next(item for item in quality_help.view().todos if item.id == todo.id).status.value, "completed")
@@ -5805,7 +5805,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                    scope="reflection", answer=confirmed)
         returned = await quiet_focus()
         self.assertIn(partial, returned.answers)
-        self.assertIn("확정 결정 · 근거가 바뀌었습니다", returned.notice)
+        self.assertIn("확정 결정: 근거가 바뀌었습니다", returned.notice)
         self.assertIsNone(returned.guidance)
         narrowed = "피해를 확인하기 전에 어떤 선택이 함께 행동할 계기가 될까요?"
         view = await turn(prior_changes({"decisions:reflection": "changed"}, narrowed),
@@ -5839,7 +5839,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         await quiet_focus("reflection")
         edit(kind="delete-record", key=observation, confirmed=True)
         removed = await quiet_focus()
-        unavailable_reason = f"{scope_label(used)} · 현재 원문 대상을 확인할 수 없습니다."
+        unavailable_reason = f"{scope_label(used)}: 현재 원문 대상을 확인할 수 없습니다."
         self.assertIn(unavailable_reason, removed.notice)
         self.assertIsNone(removed.proposed_edit)
         expired, = (record for record in removed.proposal_history if record.id == dependent_card.id)

@@ -580,9 +580,9 @@ class _DesktopLobby:
                     settings = self._advice.for_catalog(self._catalog.snapshot())
                     model_line, language_line, _ = settings.lines(self.root, [])
                     if self._advice.model_override is None:
-                        model = model_line.partition(" · ")[2] or model
+                        model = model_line.partition(": ")[2] or model
                     if self._advice.language_override is None:
-                        language = language_line.partition(" · ")[2] or language
+                        language = language_line.partition(": ")[2] or language
             except (StoryWritingAgentsError, OSError, ValueError) as problem:
                 notice = notice or str(problem)
         workspace = self._locations.state()

@@ -1686,7 +1686,7 @@ def _quality_observation(
             ):
                 raise ValueError(f"{label} 판단에 확인할 수 없는 근거가 포함되어 있습니다.")
             excerpt = "인용할 내용 없음" if quote is None else f"“{quote}”"
-            anchors.append(f"{scope_label(scope)} · {excerpt}")
+            anchors.append(f"{scope_label(scope)}: {excerpt}")
         anchor_scopes = tuple(anchor["section"] for anchor in observation["anchors"])
         conditional_gaps = tuple(observation.get("conditional_gaps", ()))
         linked = _axis_work(observation, open_work, new_targets, (*anchor_scopes, *conditional_gaps), label)
@@ -1696,15 +1696,15 @@ def _quality_observation(
         missing = _axis_absences(observation, actual_missing, assessed, linked, key, label)
         expected = "required" if linked_required or missing else "improvement" if linked else "clear"
         if status != expected:
-            raise ValueError(f"{label} 판정과 연결한 필수·개선 작업이 일치하지 않습니다.")
-        lines = [f"{label} · {_QUALITY_STATUS_LABELS[status]}", observation["conclusion"],
-                 "근거 · " + " / ".join(dict.fromkeys(anchors))]
+            raise ValueError(f"{label} 판정과 연결한 필수 또는 개선 작업이 일치하지 않습니다.")
+        lines = [f"{label}: {_QUALITY_STATUS_LABELS[status]}", observation["conclusion"],
+                 "근거: " + " / ".join(dict.fromkeys(anchors))]
         if linked:
-            lines.append("연결된 작업 · " + " / ".join(
-                f"{scope_label(todo.scope)} · {todo.task}" if todo.scope != "overall" else todo.task for todo in linked
+            lines.append("연결된 작업: " + " / ".join(
+                f"{scope_label(todo.scope)}: {todo.task}" if todo.scope != "overall" else todo.task for todo in linked
             ))
         if missing:
-            lines.append("필수 결손 · " + " / ".join(map(scope_label, missing)))
+            lines.append("필수 결손: " + " / ".join(map(scope_label, missing)))
         paragraphs.append("\n".join(lines))
     return "\n\n".join(paragraphs)
 

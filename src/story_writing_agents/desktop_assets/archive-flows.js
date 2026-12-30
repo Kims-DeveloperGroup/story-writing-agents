@@ -11,7 +11,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
   const footer = element("footer", undefined, "archive-footer");
   footer.hidden = true;
   footer.append(
-    element("span", "스키마 v2 · 읽기 전용 원본"),
+    element("span", "스키마 v2 (읽기 전용 원본)"),
     element("span", "원본 이벤트 ID 및 순번")
   );
   view.after(footer);
@@ -235,7 +235,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     header.append(heading, readOnly, utilities);
 
     const summary = transcript ? element(
-      "p", `${transcript.session} / ${transcript.id} · ${transcript.subject}`, "archive-description path"
+      "p", `${transcript.session} / ${transcript.id}: ${transcript.subject}`, "archive-description path"
     ) : element(
       "p", "세션, 대화 또는 검색어로 v2 원본 기록을 찾아보세요.", "archive-description"
     );
@@ -274,8 +274,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       for (const hit of search.matches) {
         const subject = conversation(hit.session, hit.conversation)?.subject || hit.conversation;
         list.append(conversationCard(
-          `${subject} · 이벤트 #${hit.sequence}`,
-          `${hit.session} / ${hit.conversation} · 저장된 이벤트에서 일치`,
+          `${subject} (이벤트 #${hit.sequence})`,
+          `${hit.session} / ${hit.conversation}: 저장된 이벤트에서 일치`,
           "검색 결과 읽기",
           () => readTranscript(hit.session, hit.conversation, "from", hit.sequence)
         ));
@@ -296,7 +296,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
           ? "다른 세션에 중복 ID 있음" : `이벤트 ${count}개`;
         list.append(conversationCard(
           item.subject || item.id,
-          `${identity} · ${detail}`,
+          `${identity}: ${detail}`,
           "대화 기록 열기",
           () => readTranscript(activeSession, item.id)
         ));
@@ -387,8 +387,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     }[event.kind] || event.kind;
     const label = event.requires_inspection ? "검사 필요" : status === "archived" ? "보관됨" : "기록됨";
     details.append(
-      element("h3", `${sender} · ${kind}`),
-      element("p", `원본 이벤트 ID ${event.event_id} · ${label}`, "archive-event-meta")
+      element("h3", `${sender}: ${kind}`),
+      element("p", `원본 이벤트 ID ${event.event_id}: ${label}`, "archive-event-meta")
     );
     for (const field of event.fields) {
       const line = element("p", field.text, "archive-event-field");
@@ -419,7 +419,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     const max = field("최대 검색 결과 수", matchLimit, {
       id: "archive-max-matches", type: "number", max: 200
     });
-    const hint = element("span", "·  1–200", "archive-limit-hint");
+    const hint = element("span", "1–200개 입력", "archive-limit-hint");
     hint.id = "archive-limit-hint";
     max.input.setAttribute("aria-describedby", hint.id);
     max.group.append(hint);
@@ -684,8 +684,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     if (draft !== pending) return;
     const paths = element("div", undefined, "archive-copy-paths path");
     paths.append(
-      element("p", `V2 · ${preview.source}`),
-      element("p", `V3 · ${preview.target}`)
+      element("p", `V2 원본: ${preview.source}`),
+      element("p", `V3 대상: ${preview.target}`)
     );
     const back = async () => {
       await request("archive-copy-cancel");
@@ -697,7 +697,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       caption: preview.destination.startsWith("manuscript/")
         ? "대상은 아직 없는 v3 원고로 저장할 수 있습니다."
         : "대상은 비어 있는 v3 핵심 문서로 저장할 수 있습니다.",
-      fields: [paths, element("p", `대상 세션 · ${preview.session}`, "archive-guidance")],
+      fields: [paths, element("p", `대상 세션: ${preview.session}`, "archive-guidance")],
       controls: [
         { label: "뒤로", run: back },
         { label: "v3로 복사 확인", style: "primary", shortcut: "F9", run: async () => {
@@ -814,8 +814,8 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
       const reason = writingWarningLabel(warning.code);
       const location = warning.line == null ? warning.path : `${warning.path}:${warning.line}`;
       card.append(
-        element("strong", [reason, writingWarningHeading(warning.heading)].filter(Boolean).join(" · ")),
-        element("p", [location, warning.related_path].filter(Boolean).join(" · "), "path")
+        element("strong", [reason, writingWarningHeading(warning.heading)].filter(Boolean).join(", ")),
+        element("p", [location, warning.related_path].filter(Boolean).join(", "), "path")
       );
       list.append(card);
     }

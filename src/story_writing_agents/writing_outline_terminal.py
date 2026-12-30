@@ -232,7 +232,7 @@ class OutlineTerminalSession:
         self.theme: MenuTheme
         if not transcript and not self.dialogue and view.guidance is not None:
             for answer in view.answers:
-                self.transcript.append(("나 · 저장된 답변", answer.text))
+                self.transcript.append(("나: 저장된 답변", answer.text))
             if view.guidance.response_id is not None and view.guidance.response_metadata is not None:
                 self._retain_plot_responses((("guide", view.guidance),))
             else:
@@ -289,7 +289,7 @@ class OutlineTerminalSession:
             label = "추론 확인됨"
         elif self._evaluating(view):
             label = "개요 평가 중"
-        return f"{minutes}:{seconds:02d} · {label}"
+        return f"{label} (경과 {minutes}:{seconds:02d})"
 
     def _motion_step(self) -> int | None:
         preference = getattr(self.host, "reduced_motion", None)
@@ -798,9 +798,9 @@ class OutlineTerminalSession:
             compact = {}
             for identity, reference in entries.items():
                 condition = state_labels.get(statuses.get(reference))
-                scope = " · ".join(filter(None, (condition, _reference_range_label(reference))))
+                scope = ", ".join(filter(None, (condition, _reference_range_label(reference))))
                 secondary[identity] = scope
-                compact[identity] = f"{scope} · {reference.path.rsplit('/', 1)[-1]}"
+                compact[identity] = f"{scope}: {reference.path.rsplit('/', 1)[-1]}"
             result = form.ranged_references(
                 choices, marked, MAX_REFERENCE_COUNT, initial=initial, secondary=secondary, compact_labels=compact,
                 range_rows=frozenset(identity for identity, ref in entries.items() if ref.path in available_paths),
@@ -1022,7 +1022,7 @@ class OutlineTerminalSession:
             if self._mutable(view):
                 self._open_draft(view)
         elif choice == "answers":
-            items = tuple((answer.id, ("적용됨 · " if answer.applied else "") + answer.text) for answer in view.answers)
+            items = tuple((answer.id, ("적용됨: " if answer.applied else "") + answer.text) for answer in view.answers)
             default = view.default_answer_id
             focus = next((index for index, (identity, _) in enumerate(items) if identity == default), 0)
             self.picker = OutlinePicker("answers", "답변 추가", items, view, focus, {default} if default else set())
@@ -1056,7 +1056,7 @@ class OutlineTerminalSession:
             else:
                 self._launch("confirm_completion", view, lambda: self.help.confirm_completion(*_revisions(view)))
         elif choice == "proposals":
-            choices = tuple((f"proposal_record:{record.id}", f"{record.edit.message} · {record.status}")
+            choices = tuple((f"proposal_record:{record.id}", f"{record.edit.message} ({record.status})")
                             for record in reversed(view.proposal_history))
             self.picker = OutlinePicker("actions", "작성안 기록", choices, view)
         elif choice.startswith("proposal_record:"):
@@ -1113,7 +1113,7 @@ class OutlineTerminalSession:
                 ("skip", "사유 없이 거절"),
                 ("창작 방향과 다름", "창작 방향과 다름"),
                 ("문안 또는 표현 수정 필요", "문안 또는 표현 수정 필요"),
-                ("범위·구조가 적절하지 않음", "범위·구조가 적절하지 않음"),
+                ("범위·구조가 적절하지 않음", "범위 또는 구조가 적절하지 않음"),
                 ("custom", "사유 직접 입력"), ("cancel", "취소"),
             ), view, proposal_id=view.proposed_edit.id)
         elif choice in ("switch", "decline") and view.switch_suggestion is not None:
@@ -1415,7 +1415,7 @@ class OutlineTerminalSession:
         self._retain_plot_responses(job.responses, sent=job.sent, accepted=job.progress.accepted)
         if job.sent is not None:
             if not history_advanced and not job.responses:
-                self.transcript.append(("나 · 전송됨" if job.progress.accepted else "나 · 미확인", job.sent))
+                self.transcript.append(("나: 전송됨" if job.progress.accepted else "나: 미확인", job.sent))
             answer_retained = not self.help.closed and len(self.help.view().answers) > job.answer_count
             if failed and not job.progress.accepted and not answer_retained and (job.action != "discuss" or not self.reply.text):
                 # A guide can already have recorded the author's answer even
@@ -1423,7 +1423,7 @@ class OutlineTerminalSession:
                 # answer in the transcript without prompting a duplicate.
                 self.reply = TextInput(job.sent, multiline=False)
         if failed and not history_advanced:
-            self.transcript.append(("플롯 · 요청 실패", self.notice or "요청 실패."))
+            self.transcript.append(("플롯: 요청 실패", self.notice or "요청 실패."))
         elif not failed and not history_advanced and not job.responses and not self.help.closed and job.action != "placement":
             guidance = self._guidance_text(self.help.view())
             if guidance:

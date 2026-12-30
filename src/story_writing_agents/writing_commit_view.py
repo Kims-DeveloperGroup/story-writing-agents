@@ -94,5 +94,5 @@ def _warning_text(warnings: tuple[WritingWarning, ...]) -> str:
         location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
         reason = warning_label(warning.code.value)
         detail = warning.related_path or warning_heading(warning.heading)
-        lines.extend((location, reason if detail is None else f"{reason} · {detail}"))
+        lines.extend((location, reason if detail is None else f"{reason}: {detail}"))
     return "\n".join(lines)

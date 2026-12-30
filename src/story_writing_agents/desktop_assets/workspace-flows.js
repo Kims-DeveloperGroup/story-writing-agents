@@ -157,8 +157,8 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
       return chooseWorkspace(archive, choice);
     };
     const choose = () => chooseFolder(() => chooseWorkspace(archive, selection), refresh, selection || current);
-    const format = selection?.kind === "archive" ? "사용 가능한 워크스페이스 형식 · Story v2 보관함" :
-      selection?.kind === "writing" ? "사용 가능한 워크스페이스 형식 · Story v3" :
+    const format = selection?.kind === "archive" ? "사용 가능한 워크스페이스 형식: Story v2 보관함" :
+      selection?.kind === "writing" ? "사용 가능한 워크스페이스 형식: Story v3" :
       selection?.error || (archive ? "읽기 전용 Story v2 보관함이 있는 폴더를 선택하세요." : "워크스페이스 형식을 확인할 폴더를 선택하세요.");
     show({
       view: "open", title: "워크스페이스 열기", description: "로컬 Story 워크스페이스 폴더를 선택하세요.",
@@ -202,7 +202,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
       description: "Story v3 워크스페이스를 만들 빈 디렉터리 또는 새 디렉터리를 선택하세요.",
       content: [
         selector(selected?.path || "워크스페이스 폴더 선택", choose),
-        node("p", eligible ? "폴더 확인 · 비어 있고 사용 가능" :
+        node("p", eligible ? "폴더가 비어 있어 사용할 수 있습니다" :
           selected?.error || (selected ? "빈 디렉터리를 선택하세요." : "내용을 확인할 디렉터리를 선택하세요."), "workspace-caption")
       ],
       controls: [["취소", close, "", 83], ["워크스페이스 초기화", () => navigate(async () => {
@@ -214,7 +214,7 @@ function createWorkspaceFlows({ request, button, getState, editor, report }) {
 
   function initialized(result) {
     show({
-      view: "initialized", title: "워크스페이스 초기화 완료", description: "Story v3 · " + result.path,
+      view: "initialized", title: "워크스페이스 초기화 완료", description: "Story v3: " + result.path,
       content: [panel("집필 준비됨", "첫 로컬 집필 세션을 만드세요.", "workspace-success")],
       controls: [["닫기", close, "", 97], ["세션 만들기", newSession, "primary", 150]], cancel: close
     });

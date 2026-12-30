@@ -86,8 +86,8 @@ def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = Fals
         stage = {"before submit": "제출 전", "after completion": "완료 후", "unknown stage": "단계 불명"}[stage]
     native_label, check_label = ("네이티브", "검사") if korean else ("Native", "Check")
     lines = [
-        " · ".join(part for part in (native_label, phase, disposition_label) if part),
-        f"{check_label}: {stage} · {check.outcome} · {check.reason.value.replace('_', ' ')}",
+        ": ".join(part for part in (native_label, ", ".join(part for part in (phase, disposition_label) if part)) if part),
+        f"{check_label}: {stage}, {check.outcome}, {check.reason.value.replace('_', ' ')}",
     ]
     identities = (
         ("call", check.call_id), ("prior call", check.prior_call_id),
@@ -99,7 +99,7 @@ def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = Fals
         lines.append(f"{operation_label}: {event.operation_id}")
         lines.extend(f"{korean_identities[label] if korean else label.title()}: {value}" for label, value in identities if value is not None)
         lines.extend(
-            ("관찰: " if korean else "Observed: ") + " · ".join((
+            ("관찰: " if korean else "Observed: ") + ", ".join((
                 observation.stage.value.replace("_", " "),
                 observation.source_stage.value.replace("_", " "),
                 observation.reason.value.replace("_", " "),
@@ -112,7 +112,7 @@ def _native_context_lines(event: ContextExecutionEvent, *, detailed: bool = Fals
             for label, value in identities if value is not None and label in {"call", "attempt"}
         ]
         if links:
-            lines.append(" · ".join(links))
+            lines.append(", ".join(links))
     return tuple(lines)
 
 
@@ -385,9 +385,9 @@ class AdvisoryProgressState:
 
     def _header_suffix(self, ordered: list[AdvisoryProgressRequest]) -> str:
         if not self.collapsed:
-            return self._label(" · Working", " · 작업 중")
+            return self._label(": Working", ": 작업 중")
         if not ordered:
-            return self._label(" · Working (press 't' to expand)", " · 작업 중 (t 키로 펼치기)")
+            return self._label(": Working (press 't' to expand)", ": 작업 중 (t 키로 펼치기)")
         focused_idx = self.focused_agent_index % len(ordered)
         focused_req = ordered[focused_idx]
         multi_indicator = f" ({focused_idx + 1}/{len(ordered)})" if len(ordered) > 1 else ""
@@ -398,12 +398,12 @@ class AdvisoryProgressState:
         status_text = self.stream_status.get(key)
         context_event = self.context_events.get(key)
         if status_text:
-            status_summary = f" · {status_text[:40]}"
+            status_summary = f": {status_text[:40]}"
         elif context_event is None and focused_req.request:
-            status_summary = f" · {focused_req.request[:40]}"
+            status_summary = f": {focused_req.request[:40]}"
         if context_event is not None:
-            status_summary += f" · {_native_context_lines(context_event, korean=self._writing_ui)[0]}"
-        return f" · {active_label}{status_summary}" + self._label(" (press 't' to expand)", " (t 키로 펼치기)")
+            status_summary += f", {_native_context_lines(context_event, korean=self._writing_ui)[0]}"
+        return f": {active_label}{status_summary}" + self._label(" (press 't' to expand)", " (t 키로 펼치기)")
 
     def process_content(self) -> ProgressContent:
         """Capture ticker data without lending mutable runtime or provider state."""
@@ -452,7 +452,7 @@ class AdvisoryProgressState:
                 )
                 action_label = self._label(action, "검색" if action == "SEARCH" else "읽기")
                 state_label = self._label(state, "완료" if state == "completed" else "진행 중")
-                lines.append(f"  {action_label} #{event.action_index} · {state_label}")
+                lines.append(f"  {action_label} #{event.action_index}: {state_label}")
                 if event.queries:
                     query = event.queries[-1]
                     lines.append(f'  {self._label("Searching for", "검색어")}: "{query.text}"')
@@ -471,9 +471,9 @@ class AdvisoryProgressState:
                                     if boundary.kind is ContextSourceBoundaryKind.ARTIFACT_LINES
                                     else self._label("records", "기록")
                                 )
-                                suffix = f" · {label} {boundary.start}–{boundary.end}"
+                                suffix = f" ({label} {boundary.start}–{boundary.end})"
                             byte_suffix = (
-                                "" if source.utf8_bytes is None else f" · {source.utf8_bytes}{self._label(' bytes', '바이트')}"
+                                "" if source.utf8_bytes is None else f", {source.utf8_bytes}{self._label(' bytes', '바이트')}"
                             )
                             verb = self._label("Found", "찾음") if action == "SEARCH" else self._label("Reading", "읽는 중")
                             lines.append(f"  {verb}: {source.locator}{suffix}{byte_suffix}")
@@ -488,7 +488,7 @@ class AdvisoryProgressState:
                                 if boundary.kind is ContextSourceBoundaryKind.ARTIFACT_LINES
                                 else self._label("records", "기록")
                             )
-                            suffix = f" · {label} {boundary.start}–{boundary.end}"
+                            suffix = f" ({label} {boundary.start}–{boundary.end})"
                         lines.append(
                             f"  {verb}: {len(event.sources)}{self._label(' sources (latest: ', '개 자료 (최근: ')}{latest.locator}{suffix})"
                         )

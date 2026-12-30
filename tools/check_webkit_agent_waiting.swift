@@ -1197,6 +1197,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         if (scenario === 'outline-structured-small') return await tinyLayout();
         if (scenario === 'outline-work-selection') {
             await milestone('selection, first-turn failure, retry and return');
+            assert(q('#editor-file').title === '파일 (Ctrl+X / F10)' &&
+                q('#editor-documents').title === '문서 (Ctrl+G / F2)' &&
+                q('#editor-tools').title === '도구 (Ctrl+R / F8)' &&
+                q('#editor-documents').getAttribute('aria-keyshortcuts') === 'Control+G F2',
+                'Shortcut tooltips or machine-readable shortcuts changed unexpectedly');
             await openHelp();
             await pane('todo');
             const active = id => todo(id)?.hasAttribute('data-current');
@@ -1231,6 +1236,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await pane('todo');
             click(todo('fixture-active'));
             await until(() => active('fixture-active'), 'first click selects current work');
+            const activeHeading = q('#outline-focus').textContent;
+            assert(activeHeading.includes('현재 작업') && activeHeading.includes('첫 인물의 목표 정리') &&
+                !activeHeading.includes(' · '), 'Current work heading lost its task or retained the separator');
             await command('snapshot', {suffix:'accepted'});
             await command('author-settle');
             await until(composerReady, 'ready for a reply');
@@ -1361,7 +1369,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 completed.plot_requests.length === 3 && !visible(q('#outline-composer-pending')),
                 'A completed review without an automatic handoff started another task');
             const broaderPending = () => action('review-changed-items').title.split(', ').includes('주요 인물 › 인물');
-            assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표 · 검토 완료'),
+            assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표: 검토 완료'),
                 'The pending parent suppressed the child’s current completed result');
             await command('snapshot', {suffix:'child-current-parent-pending'});
             await pane('draft');
@@ -1370,7 +1378,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await pane('guide');
             await until(() => {
                 const card = q('[data-outline-item-review-id="fixture-review-1"]');
-                return visible(card) && card.textContent.includes('가 › 나 › 목표 · 이전 검토 결과') && visible(review) && broaderPending();
+                return visible(card) && card.textContent.includes('가 › 나 › 목표: 이전 검토 결과') && visible(review) && broaderPending();
             }, 'direct child edit makes its result historical while broader scope remains pending');
             await command('snapshot', {suffix:'child-stale-parent-pending'});
             click(action('review-changed-items'));
@@ -1385,8 +1393,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const earlierFinding = q('[data-outline-item-review-id="fixture-review-1"]');
             const groupFinding = q('[data-outline-item-review-id="fixture-review-2"]');
             assert(!refreshed.stale_review_scopes.includes(goal) &&
-                groupFinding.textContent.includes('주요 인물 › 인물 · 검토 완료') &&
-                earlierFinding.textContent.includes('가 › 나 › 목표 · 이전 검토 결과'),
+                groupFinding.textContent.includes('주요 인물 › 인물: 검토 완료') &&
+                earlierFinding.textContent.includes('가 › 나 › 목표: 이전 검토 결과'),
                 'Reviewing the parent again relabelled a finding from the earlier child version');
             earlierFinding.scrollIntoView({block: 'center'});
             await command('snapshot', {suffix:'child-historical-parent-reviewed'});
@@ -1938,7 +1946,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     'Standalone rows gained a fake disclosure');
                 await capture('groups-collapsed');
                 bounds('groups-collapsed');
-                checkHeader('필수 1건 · 개선 2건 · 보류 1건',['필수 내용 미충족']);
+                checkHeader('필수 1건, 개선 2건, 보류 1건',['필수 내용 미충족']);
                 list.scrollTop=0;
                 await nextFrame();
                 measures.ordinaryRows=rows().map(control=>measureRow(control,true));
@@ -2008,9 +2016,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     ['role',['조건부','필수 보류'],['조건부 필수','필수 작업 보류 중']],
                     ['goal',['필수','평가 필요'],['필수','평가 필요']],
                     ['motivation',['선택','작성 중'],['선택','작성 중']],
-                    ['relationship',['선택','개선 가능'],['선택','필수 충족 · 개선 가능']],
+                    ['relationship',['선택','개선 가능'],['선택','필수 충족 (개선 가능)']],
                     ['identity',['선택','미작성'],['선택','미작성']],
-                    ['change',['선택','개선 가능','보류'],['선택','필수 충족 · 개선 가능','작성 보류']],
+                    ['change',['선택','개선 가능','보류'],['선택','필수 충족 (개선 가능)','작성 보류']],
                     ['additional_traits',['선택','완료','의도적 생략'],['선택','완료','의도적 작성 생략']]
                 ];
                 for(const [field,compact,full] of variants) {
@@ -2226,7 +2234,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             if(scenario==='outline-sections-unopened') {
                 await waitFor(()=>visible(q('#outline-draft-prompt'))&&!visible(draft)&&visible(action('preview')));
-                assert(q('#outline-writing-status').textContent==='평가 미완료 · 평가 필요','Incomplete evaluation header is not Korean');
+                assert(q('#outline-writing-status').textContent==='평가 미완료 (평가 필요)','Incomplete evaluation header is not Korean');
                 assertCollapsed();
                 action('preview').click();
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
@@ -2265,7 +2273,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(list.querySelectorAll('[data-outline-group-toggle]').length===0,'Flat status gained a fake group toggle');
             if(scenario==='outline-sections-short') {
                 assert(rows().length===2&&list.scrollHeight<=list.clientHeight+1,'Short status list forced to scroll');
-                checkHeader('필수 0건 · 개선 0건 · 보류 0건');
+                checkHeader('필수 0건, 개선 0건, 보류 0건');
                 assert(rows()[0].querySelector('span').textContent==='주제 및 기획 의도'&&
                     rows()[1].querySelector('span').textContent==='주요 인물','Legacy item names are not canonical Korean');
                 assert(rows()[0].getAttribute('aria-label').includes('주제 및 기획 의도')&&
@@ -2273,12 +2281,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 for(const [index,control] of rows().entries()) {
                     const need=index===0?'필수':'선택';
                     measureRow(control,true);
-                    checkRowStatus(control,[need,'개선 가능'],[need,'필수 충족 · 개선 가능']);
+                    checkRowStatus(control,[need,'개선 가능'],[need,'필수 충족 (개선 가능)']);
                 }
                 const legacy=rows()[0];
                 legacy.click();
                 assert(visible(detail),'Legacy selection has no detailed status');
-                checkDetailStatus(['필수','필수 충족 · 개선 가능']);
+                checkDetailStatus(['필수','필수 충족 (개선 가능)']);
                 await nextFrame();
                 assert(measures.expanded.review<measures.expanded.available/3-1,'Short list fails to return unused space');
                 await capture('expanded');

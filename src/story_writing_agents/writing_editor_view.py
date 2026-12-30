@@ -245,7 +245,7 @@ _FOCUS_STEPS = {
 
 def _action_label(action: EditorAction, focused: bool, can_review: bool) -> str:
     if action is EditorAction.REVIEW and not can_review:
-        return "검토 · 먼저 저장"
+        return "검토하려면 먼저 저장"
     if action is EditorAction.FOCUS and focused:
         return "집중 모드 종료"
     return _LABELS[action]
@@ -683,7 +683,7 @@ class _EditorChrome:
         original = frame.split("\n")
         shifted = None
         if body:
-            label = "문서 · " + (name if compact else clean(state.document.path) or name)
+            label = "문서: " + (name if compact else clean(state.document.path) or name)
             row = (4 if compact else 0) if framed_menu else 2
             path_start = status_col + _cells(saved) + 4 if layout.wide else 2 if framed_menu else 1
             path_width = min(width - path_start - 1, _cells(label) + len(" <Shift+Tab>"))
@@ -762,7 +762,7 @@ class _EditorChrome:
             if layout.wide:
                 canvas.put(height - 2, 0, "─" * (end - 1) + ("┤" if layout.right else "─"), ink="line")
                 control(1, height - 2, 28, 1, EditorAction.EXIT, "[편집기 닫기]", surface="surface")
-                status = f"{name}  ·  {saved}  ·  UTF-8  ·  {'Markdown 원본' if self._editing_source else 'Markdown'}"
+                status = f"{name}  {saved}  UTF-8  {'Markdown 원본' if self._editing_source else 'Markdown'}"
                 canvas.put(height - 1, 1, status, end - 2, ink="muted")
             else:
                 control(2 if framed_menu else 1, height - 1, min(25, width - 2), 1, EditorAction.EXIT, "편집기 닫기", bounds=True)
@@ -1787,7 +1787,7 @@ class WritingEditorView:
         if history_warning or response_metadata is not None:
             self.page(title, (note, response_metadata) if response_metadata is not None else note,
                       history_warning=history_warning)
-        display_options = tuple((identity, f"{label} · {secondary[identity]}" if secondary and identity in secondary else label)
+        display_options = tuple((identity, f"{label}: {secondary[identity]}" if secondary and identity in secondary else label)
                                 for identity, label in options)
         choices = tuple(Choice(identity, label, enabled=identity not in disabled) for identity, label in display_options)
         if not choices:
@@ -1810,7 +1810,7 @@ class WritingEditorView:
                     actions += (EditorAction.RENAME, EditorAction.DELETE)
                 actions += (EditorAction.COMMIT, EditorAction.PAUSE, EditorAction.EXIT, EditorAction.QUIT)
             case EditorAction.ADVICE_TOOLS:
-                title = "편집기 · 에이전트"
+                title = "편집기: 에이전트"
                 actions = (
                     EditorAction.SPECIALIST, EditorAction.ASK, EditorAction.REVIEW,
                     EditorAction.REFERENCES, EditorAction.AUTH, EditorAction.HISTORY, EditorAction.ADVICE,
@@ -1818,7 +1818,7 @@ class WritingEditorView:
                 if has_conversations:
                     actions += (EditorAction.CONVERSATIONS,)
             case _:
-                title = "편집기 · 도구"
+                title = "편집기: 도구"
                 actions = (
                     EditorAction.SOURCE, EditorAction.PREVIEW, EditorAction.FOCUS, EditorAction.EDIT,
                     EditorAction.ADVICE_TOOLS, EditorAction.HELP, EditorAction.SETTINGS,
@@ -2223,7 +2223,7 @@ def _read_actions(
         if next_choice is not None:
             pages.append(("next", ActionShortcuts.caption("다음", "PgDn")))
         page_rows, page_hits = _buttons(pages, width)
-        footer = _clip("Tab/방향키 초점 · Enter 실행", width)
+        footer = _clip("Tab/방향키 초점, Enter 실행", width)
         if page_rows and height >= 5:
             footer = page_rows[0]
             hits[len(top) + len(buttons) + 2] = page_hits[1]
@@ -2338,9 +2338,9 @@ def _read_page(
         header = _wrap(title, width)[0]
         count = f"페이지 {first // page_size + 1}/{(len(rows) + page_size - 1) // page_size}"
         if approval_visible:
-            count += " · Tab, Enter 또는 클릭"
+            count += ", Tab, Enter 또는 클릭"
         elif rest or first:
-            count += " · ←/→ 또는 클릭"
+            count += ", ←/→ 또는 클릭"
         body = rows[first:first + page_size]
         if height < 5 or len(buttons) > 2:
             button_hits = {}

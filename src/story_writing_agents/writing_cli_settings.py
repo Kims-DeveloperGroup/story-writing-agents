@@ -604,12 +604,12 @@ def _describe(label: str, values: dict[str, str], *, fallback: str) -> str:
         detail = next(iter(unique), fallback)
     else:
         detail = ", ".join(f"{agent}={value}" for agent, value in values.items())
-    return f"{label} · {detail}"
+    return f"{label}: {detail}"
 
 
 def codex_auth_lines(root: Path) -> tuple[str, ...]:
     status = ProviderAuthService(root).probe("codex")
-    lines = (f"Codex 인증 · {status.state.value}",)
+    lines = (f"Codex 인증: {status.state.value}",)
     if status.authenticated:
         return lines
     if status.state.value == "unavailable":

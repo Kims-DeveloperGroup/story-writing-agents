@@ -261,7 +261,7 @@ def _pager(
 
 def _card(frame: _Frame, session: LobbySession, row: int, left: int, edge: int, *, compact: bool) -> None:
     if compact:
-        status = f" · {session.state}"
+        status = f" ({session.state})"
         if session.ready:
             badge = frame.shortcuts.label()
             name, _ = _display_prefix(session.identity, edge - left - _cells(status) - _cells(ActionShortcuts.caption("", badge)))
@@ -363,7 +363,7 @@ def _compact(
             frame.button(0, 17, "최근", "recent-panel")
         else:
             frame.button(3, 1, "최근 워크스페이스", "recent-panel")
-    frame.text(height - 1, 1, "Tab/방향키 · Enter · Esc", "muted")
+    frame.text(height - 1, 1, "Tab/방향키 이동, Enter 선택, Esc 취소", "muted")
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,7 +394,7 @@ def _recent_captions(entries: tuple[Path, ...], width: int) -> dict[Path, str]:
     duplicates = {label for label in captions.values() if tuple(captions.values()).count(label) > 1}
     for index, path in enumerate(entries, 1):
         if captions[path] in duplicates:
-            prefix = f"{index} · "
+            prefix = f"{index}. "
             label, _ = _display_prefix(captions[path], width - _cells(prefix))
             captions[path] = prefix + label
     return captions
@@ -420,7 +420,7 @@ def _recent_rows(
     captions = _recent_captions(entries, capacity)
     for row, path in enumerate(entries[first:first + per_page], start):
         if path == root:
-            caption = "현재 · "
+            caption = "현재: "
             frame.text(row, left, caption + _workspace_path(path, edge - left - _cells(caption)), "ready", stop=edge)
         else:
             frame.button(row, left, captions[path], "open-recent", edge=edge, workspace_path=path)
@@ -454,7 +454,7 @@ def _recent_panel(
         if notice:
             frame.text(2, 1, notice, "warning")
         page = _recent_rows(frame, root, entries, first, wide=False)
-    frame.text(frame.height - 1, 1, "Tab/방향키 · Enter · Esc", "muted")
+    frame.text(frame.height - 1, 1, "Tab/방향키 이동, Enter 선택, Esc 취소", "muted")
     return frame, page
 
 
@@ -794,7 +794,7 @@ def _read_session_name(
             else:
                 frame.controls.clear()
                 frame.shortcuts = ActionShortcuts[LobbySelection]()
-                frame.text(1, 1, "새 세션 · 크기 조절 또는 Esc", "warning")
+                frame.text(1, 1, "새 세션: 창 크기 조절, Esc 취소", "warning")
             host.present(frame.paint(theme, focus, color=host.color_enabled()))
             if retained is not None and host.terminal_size() == size:
                 retained.remember(partial(_lobby_wait_paint, frame))
@@ -984,7 +984,7 @@ def _settings_panel(
     frame.button(8, 7, "에이전트 설정", "agents", edge=width - 6)
     frame.text(9, 7, "응답 언어", "muted")
     frame.button(10, 7, settings.language, "language", edge=width - 6)
-    frame.button(11, 7, f"응답 제한 시간 · {settings.timeout_seconds} s", "timeout", edge=width - 6)
+    frame.button(11, 7, f"응답 제한 시간: {settings.timeout_seconds} s", "timeout", edge=width - 6)
     _settings_progress(frame, 12, 7, settings.progress)
     frame.text(13, 7, "편집기에서는 응답 대기 중 진행 상황을 표시합니다.", "muted")
     frame.text(14, 7, "화면 테마")
@@ -993,7 +993,7 @@ def _settings_panel(
     frame.button(15, 7, f"{provider} 로그인 상태", "auth")
     frame.button(15, 39, "완료", "done", "Esc")
     frame.text(height - 2, 2, "Tab/방향키 초점  Enter 실행  단축키는 각 동작 옆에 표시", "muted")
-    frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
+    frame.text(height - 1, 2, "Story v3 (iTerm2, macOS Terminal.app)", "muted")
 
 
 def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, notice: str | None) -> None:
@@ -1006,10 +1006,10 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.button(3, 1, "에이전트 설정", "agents", edge=frame.width - 1)
     frame.text(4, 1, "응답 언어", "muted")
     frame.button(4, 16, settings.language, "language", edge=frame.width - 1)
-    timeout = f"응답 제한 시간 · {settings.timeout_seconds} s"
+    timeout = f"응답 제한 시간: {settings.timeout_seconds} s"
     badge = frame.shortcuts.label()
     if _cells(ActionShortcuts.caption(timeout, badge)) > frame.width - 2:
-        timeout = f"제한 시간 · {settings.timeout_seconds} s"
+        timeout = f"제한 시간: {settings.timeout_seconds} s"
         if _cells(ActionShortcuts.caption(timeout, badge)) > frame.width - 2:
             timeout = f"제한 시간 {settings.timeout_seconds} s"
     frame.button(5, 1, timeout, "timeout", edge=frame.width - 1)
@@ -1023,7 +1023,7 @@ def _settings_compact(frame: _Frame, settings: LobbySettings, theme: MenuTheme, 
     frame.button(9, done_left, "완료", "done", "Esc")
     if notice:
         frame.text(10, 1, notice, "warning")
-    frame.text(frame.height - 1, 1, "Tab/방향키 · Enter · Esc", "muted")
+    frame.text(frame.height - 1, 1, "Tab/방향키 이동, Enter 선택, Esc 취소", "muted")
 
 
 def run_lobby_settings(
@@ -1108,7 +1108,7 @@ def _quit_frame(size: tuple[int, int], focus: LobbySelection) -> _Frame:
     frame.button(button_row, left + 2, "취소", "cancel", "Esc")
     frame.button(button_row, left + 17, "Story 종료", "quit")
     frame.text(height - 2, 2, "Tab/방향키 초점  Enter 실행  단축키는 각 동작 옆에 표시", "muted")
-    frame.text(height - 1, 2, "Story v3  ·  iTerm2 and macOS Terminal.app", "muted")
+    frame.text(height - 1, 2, "Story v3 (iTerm2, macOS Terminal.app)", "muted")
     return frame
 
 
