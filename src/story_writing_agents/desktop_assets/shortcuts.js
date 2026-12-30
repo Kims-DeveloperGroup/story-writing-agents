@@ -47,9 +47,10 @@ function installStoryShortcuts({ canActivate, activateEditorShortcut }) {
   }
 
   function refreshBindings() {
-    const menu = document.querySelector("#writing-editor:not([hidden]) #editor-dropdown:not([hidden])");
+    const menu = document.querySelector(":is(#writing-editor:not([hidden]), #outline-help:modal) #editor-dropdown:not([hidden])");
     const positionMenu = document.querySelector("#writing-editor:not([hidden]) #editor-advice-position-menu:not([hidden])");
-    const scope = modalScope() || menu?.closest(".editor-toolbar") || positionMenu || document;
+    const modal = modalScope();
+    const scope = menu && (!modal || modal.contains(menu)) ? menu.closest(".editor-toolbar") : modal || positionMenu || document;
     if (scope.id === "operation-wait") return;
     const candidates = [...scope.querySelectorAll("button")];
     // F7 remains an Advice header action while its position menu is open.
