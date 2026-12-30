@@ -793,6 +793,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             }
             shortcutSaveArguments = args
             reply["result"] = ["status":"completed", "document":["path":args["path"] ?? "", "mode":shortcutOpenArguments?["mode"] ?? args["path"] ?? "", "text":args["buffer"] ?? "", "sha256":String(repeating:"2", count:64)]]
+        case "advice-provider" where shortcutFixture:
+            guard let agent = args["agent"] as? String, !agent.isEmpty else {
+                print("invalid advice-provider agent"); exit(2)
+            }
+            reply["result"] = ["provider":"codex"]
         case "editor-advice-list":
             for index in requests.indices { refreshAdvice(index:index) }
             reply["result"] = ["requests": requests]
@@ -2817,9 +2822,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await waitFor(()=>q('.archive-find')&&cards().length===2);
             for(const query of ['session_a / conversation_unknown','session_a/conversation_unknown','session_a › conversation_unknown','']) {
                 q('.archive-find').click();
-                const input=await waitFor(()=>q('#archive-keyword'));
+                const input=await waitFor(()=>q('#archive-dialog').open&&q('#archive-dialog').dataset.view==='find'&&q('#archive-keyword'));
                 input.value=query;
-                button(q('#archive-dialog-actions'),'대화 찾기').click();
+                button(q('.archive-dialog-actions'),'대화 찾기').click();
                 await waitFor(()=>!q('#archive-dialog').open);
                 assert(cards().length===(query?1:2),'Archive filter mismatch: '+query+' '+cards().length);
                 assert(cards()[0].textContent.includes('session_a › conversation_unknown: 이벤트 1개'),
@@ -2842,9 +2847,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             button(q('.archive-range-controls'),'대화로 돌아가기').click();
             await waitFor(()=>q('.archive-filters'));
             button(q('.archive-filters'),'기록 검색').click();
-            const searchInput=await waitFor(()=>q('#archive-keyword'));
+            const searchInput=await waitFor(()=>q('#archive-dialog').open&&q('#archive-dialog').dataset.view==='find'&&q('#archive-keyword'));
             searchInput.value='원문';
-            button(q('#archive-dialog-actions'),'기록 검색').click();
+            button(q('.archive-dialog-actions'),'기록 검색').click();
             await waitFor(()=>q('.archive-match-count'));
             assert(cards().length===1&&cards()[0].textContent.includes('session_a › conversation_unknown: 저장된 이벤트에서 일치'),
                 'Archive record search identity display changed');
@@ -2860,7 +2865,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const target=await waitFor(()=>q('#archive-copy-target'));
             target.value=destination;
             target.dispatchEvent(new Event('input',{bubbles:true}));
-            button(q('#archive-dialog-actions'),'복사 검토').click();
+            button(q('.archive-dialog-actions'),'복사 검토').click();
             await waitFor(()=>q('.archive-copy-paths'));
             assert(q('.archive-copy-paths').textContent.includes('V2 원본: '+source)&&
                 q('.archive-copy-paths').textContent.includes('V3 대상: '+destination), 'Archive preview path changed');
@@ -2956,9 +2961,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const partChoice=await waitFor(()=>[...(q('.document-dialog-rows')?.querySelectorAll('button')||[])]
                     .find(button=>button.textContent==='Part 01 › 새,·'));
                 partChoice.click();
+                await waitFor(()=>q('#editor-dialog').dataset.view==='new'&&q('#editor-dialog .path'));
                 assert(q('#editor-dialog .path').textContent==='manuscript/part-01/새,·/chapter-01.md',
                     'New document raw path changed');
                 [...q('#editor-dialog-actions').querySelectorAll('button')].find(button=>button.textContent==='취소').click();
+                await waitFor(()=>!q('#editor-dialog').open);
                 const afterPart=await observe();
                 assert(!afterPart.counts['editor-new'],'Part selection unexpectedly created a document');
             }
