@@ -77,8 +77,10 @@ test('viewport parser accepts complete bounded dimensions and rejects malformed 
   run(load + `
 import argparse
 assert dom.viewport_size('650x740') == (650, 740)
-assert dom.viewport_size('1x16384') == (1, 16384)
-for value in ('', '650', '650x', 'x740', '0x740', '650x0', '16385x740', '-1x740', '650X740', '650x740x1'):
+assert dom.viewport_size('1360x860') == (1360, 860)
+assert dom.viewport_size('1x2048') == (1, 2048)
+assert dom.viewport_size('2048x1') == (2048, 1)
+for value in ('', '650', '650x', 'x740', '0x740', '650x0', '2049x740', '650x2049', '-1x740', '650X740', '650x740x1'):
     try: dom.viewport_size(value)
     except argparse.ArgumentTypeError: pass
     else: raise AssertionError(value)

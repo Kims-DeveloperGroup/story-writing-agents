@@ -17,8 +17,8 @@ CANDIDATE = HERE.parents[3]
 def viewport_size(value: str) -> tuple[int, int]:
     import re
     match = re.fullmatch(r"([0-9]{1,5})x([0-9]{1,5})", value)
-    if not match or not all(1 <= int(part) <= 16384 for part in match.groups()):
-        raise argparse.ArgumentTypeError("viewport must be WIDTHxHEIGHT, each between 1 and 16384")
+    if not match or not all(1 <= int(part) <= 2048 for part in match.groups()):
+        raise argparse.ArgumentTypeError("viewport must be WIDTHxHEIGHT, each between 1 and 2048")
     return tuple(map(int, match.groups()))
 
 
