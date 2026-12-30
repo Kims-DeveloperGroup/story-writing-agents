@@ -113,6 +113,7 @@ class OutlineRetry:
     origin_id: str | None = None
     work_basis: str | None = None
     track_completion: bool = False
+    after_record_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -689,7 +690,8 @@ def _answer_id(value: object) -> str:
 
 
 def _retry(value: object) -> OutlineRetry:
-    entry = _object(value, *OutlineRetry.__dataclass_fields__)
+    entry = _object(value, *(key for key in OutlineRetry.__dataclass_fields__
+                             if key != "after_record_id" or isinstance(value, dict) and key in value))
     operation = _choice(entry["operation"], (
         "guide", "start-todo", "auto-guide", "discuss", "follow-up", "reevaluate",
         "confirm-completion", "review-items", "propose", "add", "transform",
@@ -718,6 +720,7 @@ def _retry(value: object) -> OutlineRetry:
         None if entry["origin_id"] is None else _id(entry["origin_id"]),
         None if entry["work_basis"] is None else _digest(entry["work_basis"]),
         _bool(entry["track_completion"]),
+        None if entry.get("after_record_id") is None else _id(entry["after_record_id"]),
     )
 
 
@@ -762,6 +765,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for transition in value["pending_transitions"]:
         if transition["admission_notice"] is None:
             del transition["admission_notice"]
+    for retry in value["retries"]:
+        if retry["after_record_id"] is None:
+            del retry["after_record_id"]
     for key in ("continuations", "pending_transitions", "retries"):
         if not value[key]:
             del value[key]

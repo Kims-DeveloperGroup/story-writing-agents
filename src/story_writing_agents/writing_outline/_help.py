@@ -657,7 +657,9 @@ class OutlineHelp:
                 retry.answer_id is None or not any(ref.answer_id == retry.answer_id for ref in self._history_refs)
             )
         return {"id": retry.id, "record_id": retry.record_id, "request_id": retry.request_id,
+                "after_record_id": retry.after_record_id,
                 "origin_id": retry.origin_id, "operation": retry.operation,
+                "proposal_id": retry.proposal_id, "todo_id": retry.todo_id,
                 "text": retry.text if show_text else None, "error": retry.error, "state": state}
 
     def retry_requests(self) -> list[dict[str, object]]:
@@ -768,6 +770,7 @@ class OutlineHelp:
         entry = OutlineRetry(
             uuid4().hex, operation, self._revision, work_key, self._retry_reference_basis(),
             request_id=None if job is None else job[0],
+            after_record_id=self._history_refs[-1].record_id if self._history_refs else None,
             work_basis=self._todo_basis(work_key, self._review or OutlineReviewState(), manual=True),
             **arguments,
         )
@@ -788,6 +791,7 @@ class OutlineHelp:
             if retry.state in ("pending", "failed") and replace(
                 retry, id=entry.id, state="pending", record_id=None, error=None,
                 request_id=entry.request_id, origin_id=entry.origin_id,
+                after_record_id=entry.after_record_id,
             ) == entry:
                 self._retire_retry(retry)
         self._retries[entry.id] = entry
