@@ -1217,7 +1217,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
   min-height: 0;
   max-height: var(--outline-review-natural-height, none);
 }
-#outline-working-area > #outline-section-review:has(> #outline-section-content[hidden]) {
+#outline-working-area:has(> :is(#outline-draft, #outline-structured-editor):not([hidden])):has(> #outline-draft-prompt[hidden]) > #outline-section-review:has(> #outline-section-content[hidden]) {
   flex: 0 0 auto;
 }
 #outline-working-area:has(> #outline-section-review:not([hidden])) > :is(#outline-draft, #outline-structured-editor):not([hidden]) {

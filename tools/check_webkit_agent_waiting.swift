@@ -1330,6 +1330,48 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(innerWidth === expectedWidth && innerHeight === expectedHeight &&
             document.documentElement.dataset.theme === expectedTheme, 'Unexpected fixture viewport or theme');
         if (scenario === 'outline-structured-small') return await tinyLayout();
+        if (scenario === 'outline-structured-editor') {
+            const review = q('#outline-section-review'), toggle = q('#outline-section-toggle');
+            const content = q('#outline-section-content'), area = q('#outline-working-area');
+            const px = value => parseFloat(value) || 0;
+            async function collapsedGeometry(label) {
+                await frame(); await frame();
+                assert(visible(review) && visible(toggle) && content.hidden && toggle.getAttribute('aria-expanded') === 'false',
+                    `${label}: structured review is not collapsed`);
+                const style = getComputedStyle(area), reviewStyle = getComputedStyle(review), buttonStyle = getComputedStyle(toggle);
+                const children = [...area.children].filter(child => getComputedStyle(child).display !== 'none');
+                const reviewChildren = [...review.children].filter(child => getComputedStyle(child).display !== 'none');
+                assert(reviewChildren.length === 1 && reviewChildren[0] === toggle && children.includes(editor) && children.includes(review),
+                    `${label}: unexpected visible structured layout children`);
+                const fixed = children.filter(child => child !== editor && child !== review)
+                    .reduce((sum, child) => sum + child.getBoundingClientRect().height, 0);
+                const margins = children.reduce((sum, child) => {
+                    const css = getComputedStyle(child);
+                    return sum + px(css.marginTop) + px(css.marginBottom);
+                }, 0);
+                const insets = px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth);
+                const gaps = px(style.rowGap) * Math.max(0, children.length - 1);
+                const available = area.getBoundingClientRect().height - insets - fixed - margins - gaps;
+                const natural = toggle.getBoundingClientRect().height + px(buttonStyle.marginTop) + px(buttonStyle.marginBottom) +
+                    px(reviewStyle.paddingTop) + px(reviewStyle.paddingBottom) + px(reviewStyle.borderTopWidth) + px(reviewStyle.borderBottomWidth);
+                const actual = {available, natural, review: review.getBoundingClientRect().height,
+                    draft: editor.getBoundingClientRect().height, fixed, margins, insets, gaps};
+                geometry[label] = actual;
+                assert(available > 0 && Math.abs(actual.review - natural) <= 1 &&
+                    Math.abs(actual.draft - (available - actual.review)) <= 1,
+                    `${label}: structured collapsed geometry ${JSON.stringify(actual)}`);
+            }
+            await collapsedGeometry('structured-initial-collapsed');
+            const initialValue = field(goal).value;
+            click(toggle);
+            await until(() => toggle.getAttribute('aria-expanded') === 'true', 'structured review expanded');
+            click(toggle);
+            await until(() => toggle.getAttribute('aria-expanded') === 'false', 'structured review recollapsed');
+            await collapsedGeometry('structured-recollapsed');
+            assert(field(goal).value === initialValue && (await observe()).requests.length === 0,
+                'Structured review toggle changed or submitted authored content');
+            checks.push('AC-93 structured collapsed natural height and draft remainder');
+        }
         if (scenario === 'outline-work-selection') {
             await milestone('selection, first-turn failure, retry and return');
             assert(q('#editor-file').title === '파일 (Ctrl+X / F10)' &&
@@ -2034,6 +2076,22 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     assert(pane.scrollHeight<=pane.clientHeight+1,'Draft requires outer scroll: '+JSON.stringify(measures[name]));
                 }
             }
+            async function collapsedGeometry(label) {
+                await nextFrame();
+                assertCollapsed();
+                const content=q('#outline-section-content'), css=getComputedStyle(review), button=getComputedStyle(toggle);
+                const px=value=>parseFloat(value)||0;
+                const children=Array.from(review.children).filter(child=>getComputedStyle(child).display!=='none');
+                assert(content.hidden&&children.length===1&&children[0]===toggle,label+' collapsed children are unexpected');
+                const expected=toggle.getBoundingClientRect().height+px(button.marginTop)+px(button.marginBottom)+
+                    px(css.paddingTop)+px(css.paddingBottom)+px(css.borderTopWidth)+px(css.borderBottomWidth);
+                bounds(label);
+                const actual=measures[label];
+                actual.collapsedNatural=expected;
+                assert(Math.abs(actual.review-expected)<=1,label+' collapsed review is not natural height: '+JSON.stringify(actual));
+                assert(Math.abs(actual.draft-(actual.available-actual.review))<=1,
+                    label+' remaining space not returned to draft: '+JSON.stringify(actual));
+            }
             const englishStatus=/(?:Required|Conditionally required|Optional|Unwritten|Evaluation needed|In progress|Required work held|Requirements met|Improvements possible|Complete|Record incomplete|Intentionally omitted|Held|Related [0-9])/i;
             function containsStatus(text,fragments,label) {
                 assert(!englishStatus.test(text),'English system status in '+label+': '+text);
@@ -2200,6 +2258,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const sameDraft=before=>draft.value===before.value&&draft.selectionStart===before.start&&draft.selectionEnd===before.end;
                 await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
                 assertCollapsed();
+                await collapsedGeometry('grouped-initial-collapsed');
                 const initial=draft.value;
                 const total=roots.length+workChildren.length+characterChildren.length;
                 expectTotal(total);
@@ -2400,6 +2459,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await expand(false);
                 assert(!visible(detail),'Outer collapse left selected detail visible');
                 await checkNaturalHeight('grouped collapsed',false);
+                await collapsedGeometry('grouped-recollapsed');
                 await expand(true);
                 await checkNaturalHeight('grouped reopened',true);
                 assert(expanded('work')&&expanded('characters'),'Outer toggle reset group states');
@@ -2514,6 +2574,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value===stored);
                 assertCollapsed();
                 await checkNaturalHeight('grouped reentry collapsed',false);
+                await collapsedGeometry('grouped-reentry-collapsed');
                 await expand(true);
                 await checkNaturalHeight('grouped reentry expanded',true);
                 assert(disclosures().every(e=>e.getAttribute('aria-expanded')==='false'),'Re-entry retained expanded groups');
@@ -2535,6 +2596,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 q('[data-outline-recovery-choice=resume]').click();
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
                 assertCollapsed();
+                await collapsedGeometry('recovery-collapsed');
                 checks.push('recovery source and resume restore draft with collapsed review');
                 bounds('recovery-resumed');
                 return {scenario,measures,checks};
@@ -2546,6 +2608,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 action('preview').click();
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
                 assertCollapsed();
+                await collapsedGeometry('opened-collapsed');
                 checks.push('unopened draft prompt remains reachable');
                 bounds('opened');
                 return {scenario,measures,checks};
@@ -2555,9 +2618,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if(scenario==='outline-sections-empty') {
                 assert(!visible(review)&&!visible(toggle)&&rows().length===0&&list.querySelectorAll('[data-outline-group-toggle]').length===0,'Empty review uses working space');
                 bounds('empty');
+                assert(Math.abs(measures.empty.draft-measures.empty.available)<=1,
+                    'Empty review did not return available space to draft: '+JSON.stringify(measures.empty));
                 return {scenario,measures,checks:['empty section review removed']};
             }
             assertCollapsed();
+            await collapsedGeometry('initial-collapsed-geometry');
             bounds('collapsed');
             await capture('collapsed');
             const buffer=draft.value;
@@ -2570,6 +2636,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await waitFor(()=>!opened());
             assertCollapsed();
             await checkNaturalHeight('section collapsed',false);
+            await collapsedGeometry('recollapsed-geometry');
             assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,'Keyboard collapse changed draft/selection');
             async function checkCollapsedTab(target, label) {
                 try {
@@ -2806,6 +2873,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await openHelp();
             await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
             assertCollapsed();
+            await collapsedGeometry('reentry-collapsed-geometry');
             assert(draft.value===buffer+'Added local text.','Re-entry did not restore kept draft');
             checks.push('closed/reopened: default collapsed and persisted edit');
             bounds('reopened');
