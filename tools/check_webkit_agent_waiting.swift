@@ -29,6 +29,7 @@ private struct AuthorFixture {
     var currentTodo: String?
     var completedTodo: String?
     var paused = false
+    var showsWorkEvidence = false
 
     func document() -> (buffer: String, nodes: [[String: Any]]) {
         var buffer = "# 전체 개요\n\n- 기본 조합: 소설\n- 개요 형식: 구조화 1\n\n"
@@ -86,9 +87,18 @@ private struct AuthorFixture {
         let related = [goal, Self.other + "/f:motivation", "ending/f:destination"]
         return [("fixture-active", goal, "첫 인물의 목표 정리", related),
                 ("fixture-idle", "ending/f:destination", "결말 보완", ["ending/f:destination"])].map { id, scope, task, targets in
-            ["id": id, "scope": scope, "task": task, "related_sections": targets,
-             "status": id == completedTodo ? "completed" : "open", "importance": "required", "reason": "작업 근거를 확인합니다.",
-             "evidence": [], "actions": id == completedTodo ? ["reopen"] : ["start", "complete", "defer", "exclude"]]
+            var evidence: Any = [Any]()
+            if showsWorkEvidence {
+                if id == "fixture-active" {
+                    evidence = [["section": goal, "quote": "항구의 기록을 지킨다."],
+                                ["section": goal, "quote": "폭풍이 오기 전 등대를 살핀다."]]
+                } else {
+                    evidence = "항구를 떠난다."
+                }
+            }
+            return ["id": id, "scope": scope, "task": task, "related_sections": targets,
+                    "status": id == completedTodo ? "completed" : "open", "importance": "required", "reason": "작업 근거를 확인합니다.",
+                    "evidence": evidence, "actions": id == completedTodo ? ["reopen"] : ["start", "complete", "defer", "exclude"]]
         }
     }
 
@@ -364,7 +374,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
         if ["outline-structured-editor", "outline-structured-small", "outline-work-selection"].contains(scenario) {
-            let fixture = AuthorFixture()
+            let fixture = AuthorFixture(showsWorkEvidence: scenario == "outline-work-selection")
             author = fixture
             authorStartBuffer = fixture.document().buffer
             authorCheckpointBuffer = authorStartBuffer
@@ -1282,6 +1292,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const first = () => observe().then(snapshot => snapshot.first_turns);
             const reply = q('#outline-reply'), target = q('#outline-opinion-target');
             const review = q('#outline-item-review');
+            const evidenceControls = () => [...q('#outline-todo-evidence-entries').querySelectorAll('button')];
+            function evidenceStates(expected, stage) {
+                const controls = evidenceControls();
+                assert(controls.length === expected.length && controls.every((control, index) => {
+                    const quote = document.getElementById(control.getAttribute('aria-controls'));
+                    return visible(control) && quote && quote.hidden === !expected[index] &&
+                        control.getAttribute('aria-expanded') === String(expected[index]);
+                }), `Unexpected evidence disclosure: ${stage}`);
+                return controls;
+            }
             function typeReply(value) {
                 reply.focus();
                 reply.value = value;
@@ -1314,6 +1334,29 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await until(composerReady, 'ready for a reply');
             assert(action('guide').disabled, 'Empty normal composer should not send');
             await pane('todo');
+            await milestone('selected work evidence and independent collapse');
+            const [firstEvidence, secondEvidence] = evidenceStates([false, false], 'first visit to A');
+            const sourceName = control => control.querySelector('.outline-todo-evidence-source').textContent;
+            assert(q('#outline-todo-reason').textContent === '작업 근거를 확인합니다.' &&
+                sourceName(firstEvidence).endsWith('가 › 나 › 목표') && sourceName(firstEvidence) === sourceName(secondEvidence),
+                'The reason or shared source label was lost');
+            const beforeEvidence = await observe();
+            click(firstEvidence);
+            evidenceStates([true, false], 'expand the first quote');
+            click(secondEvidence);
+            evidenceStates([true, true], 'expand the second quote without collapsing the first');
+            assert([firstEvidence, secondEvidence].map(control => document.getElementById(control.getAttribute('aria-controls')).textContent)
+                .join('\n') === '항구의 기록을 지킨다.\n폭풍이 오기 전 등대를 살핀다.', 'Evidence changed the exact quotes');
+            click(firstEvidence);
+            evidenceStates([false, true], 'collapse only the first quote');
+            const afterEvidence = await observe();
+            assert(active('fixture-active') && todo('fixture-active').getAttribute('aria-pressed') === 'true' &&
+                afterEvidence.buffer === beforeEvidence.buffer && afterEvidence.checkpoint === beforeEvidence.checkpoint &&
+                afterEvidence.current_todo_id === beforeEvidence.current_todo_id &&
+                afterEvidence.revision === beforeEvidence.revision && afterEvidence.state_revision === beforeEvidence.state_revision &&
+                afterEvidence.counts['outline.start-todo'] === beforeEvidence.counts['outline.start-todo'] &&
+                afterEvidence.counts['outline.decide-todo'] === beforeEvidence.counts['outline.decide-todo'] &&
+                afterEvidence.plot_requests.length === beforeEvidence.plot_requests.length, 'Evidence issued a work or content action');
             click(todo('fixture-idle'));
             await until(() => active('fixture-idle'), 'explicitly selected different work');
             await command('author-fail-turn');
@@ -1324,9 +1367,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await command('author-settle');
             await until(composerReady, 'retry settled');
             await pane('todo');
+            const [legacyEvidence] = evidenceStates([false], 'B does not inherit A expansion');
+            click(legacyEvidence);
+            evidenceStates([true], 'expand legacy evidence');
+            assert(document.getElementById(legacyEvidence.getAttribute('aria-controls')).textContent === '항구를 떠난다.',
+                'The legacy evidence lost its full text');
             click(todo('fixture-active'));
             await until(() => active('fixture-active') && composerReady(), 'return restores current work');
             await pane('todo');
+            evidenceStates([false, true], 'return restores A’s second quote only');
             click(todo('fixture-active'));
             await pane('guide');
             assert((await first()).join(',') === 'fixture-active,fixture-idle,fixture-idle', 'Reopened work regenerated a first response');
@@ -1470,6 +1519,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await command('snapshot', {suffix:'child-historical-parent-reviewed'});
             return {checks: ['recommendation absent on open without starting a task',
                 'explicit first selection, failure retry, restoration without a new provider turn',
+                'independent evidence quotes from one source, legacy quote, and A-to-B-to-A restoration without a write',
                 'inline wording and previous card actions', 'shared composer, key hints, Escape, modifiers and omission',
                 'distinct review scopes, completion and expandable summary',
                 'broader pending scope preserves a current child result until that child is edited',
