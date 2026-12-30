@@ -347,7 +347,8 @@ function createOutlineEditor({ element, button, onInput, onComposition, onFocus,
     if (recordForm?.intent !== intent) {
       const form = node("form", "", "outline-editor-record-form");
       form.id = "outline-record-form";
-      const name = { "add-record": `${intent.label} 추가`, "rename-record": "구분 제목 변경", "delete-record": "기록 삭제" }[intent.kind];
+      const label = displayLabel(existing.get(intent.key)) || intent.label;
+      const name = { "add-record": `${label} 추가`, "rename-record": "구분 제목 변경", "delete-record": "기록 삭제" }[intent.kind];
       const heading = node("h2", name);
       heading.id = "outline-record-heading";
       const description = node("p", {
