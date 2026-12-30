@@ -1897,12 +1897,36 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             function bounds(name, enforceRatio=true) {
                 const area=q('#outline-working-area'), style=getComputedStyle(area), ar=area.getBoundingClientRect();
                 const rr=review.getBoundingClientRect(), dr=draft.getBoundingClientRect(), pr=pane.getBoundingClientRect();
-                const gap=visible(review)?parseFloat(style.rowGap)||0:0;
-                const available=ar.height-(parseFloat(style.paddingTop)||0)-(parseFloat(style.paddingBottom)||0)
-                    -(parseFloat(style.borderTopWidth)||0)-(parseFloat(style.borderBottomWidth)||0)-gap;
+                assert(style.display==='flex'&&style.flexDirection==='column'&&style.flexWrap==='nowrap',
+                    'Unexpected working-area layout');
+                const px=value=>parseFloat(value)||0;
+                const inset={paddingTop:px(style.paddingTop),paddingBottom:px(style.paddingBottom),
+                    borderTop:px(style.borderTopWidth),borderBottom:px(style.borderBottomWidth)};
+                const children=Array.from(area.children).filter(child=>getComputedStyle(child).display!=='none');
+                const parts=children.map(child=>{
+                    const css=getComputedStyle(child), rect=child.getBoundingClientRect();
+                    assert(child.id&&css.visibility==='visible'&&!['absolute','fixed'].includes(css.position),
+                        'Unexpected working-area child '+child.id);
+                    return {id:child.id,height:rect.height,marginTop:px(css.marginTop),marginBottom:px(css.marginBottom)};
+                });
+                const ids=parts.map(part=>part.id);
+                assert(ids.includes('outline-draft')&&ids.includes('outline-section-review')===visible(review),
+                    'Working-area draft/review missing or inconsistent');
+                assert(ids.every(id=>['outline-draft','outline-section-review','outline-markdown-tools','outline-markdown-notice'].includes(id)),
+                    'Unexpected visible working-area child: '+ids.join(', '));
+                if(scenario==='outline-sections-short') assert(ids.includes('outline-markdown-tools')&&ids.includes('outline-markdown-notice'),
+                    'Short legacy fixture missing fixed controls');
+                const fixed=parts.filter(part=>part.id!=='outline-draft'&&part.id!=='outline-section-review');
+                const fixedHeight=fixed.reduce((sum,part)=>sum+part.height,0);
+                const margins=parts.reduce((sum,part)=>sum+part.marginTop+part.marginBottom,0);
+                const gapSize=px(style.rowGap), gapCount=Math.max(0,parts.length-1), gaps=gapSize*gapCount;
+                const insetHeight=Object.values(inset).reduce((sum,value)=>sum+value,0);
+                const available=ar.height-insetHeight-fixedHeight-margins-gaps;
+                assert(available>0,'Non-positive working-area availability');
                 const shown=intersection(dr,pr);
                 const reviewHeight=visible(review)?rr.height:0;
-                measures[name]={width:innerWidth,height:innerHeight,available,review:reviewHeight,draft:dr.height,shown,
+                measures[name]={width:innerWidth,height:innerHeight,area:ar.height,inset,parts,fixedHeight,margins,gapSize,gapCount,gaps,
+                    available,review:reviewHeight,draft:dr.height,shown,
                     listScroll:list.scrollHeight, listClient:list.clientHeight,detailScroll:detail.scrollHeight,detailClient:detail.clientHeight,
                     paneScroll:pane.scrollHeight,paneClient:pane.clientHeight,selected:selected()?.dataset.outlineSection||null};
                 if(enforceRatio) {
