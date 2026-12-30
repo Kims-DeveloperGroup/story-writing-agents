@@ -604,7 +604,7 @@ remain mandatory. Keep actual durations and earlier failures visible.
 When annotations, logs, or service status show that Actions cannot execute, record the
 affected lanes, exact source and cause. Keep validation incomplete until the applicable
 GitHub Actions run completes. Resume the affected checks after service restoration and
-verify the current source before integration.
+verify the current source before integration. The [WebKit local measurement procedure](docs/design/figma-workflow.md#webkit-document-rail-and-menus) applies when the trusted visual run planned successfully and the macOS measurement job ended before any runner was assigned.
 
 If the managed review workflow also cannot execute, the root may orchestrate the same authorized
 review directly. First inventory native requests, reviews, comments, and existing bot records;
