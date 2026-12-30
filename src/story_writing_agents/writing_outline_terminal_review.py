@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .writing_editor_canvas import cells
 from .writing_outline import (
     OutlineSectionState, OutlineTodo, OutlineTodoEvidence, OutlineTodoStatus, OutlineView, OutlineWritingStatus,
     scope_label,
@@ -186,7 +187,12 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
         tone = "warning" if status is OutlineTodoStatus.DEFERRED else (
             "success" if status is OutlineTodoStatus.COMPLETED else "muted"
         )
-        lines += wrapped(f"  {importance}  {status_text}{markers}", pane.width, target=target, ink=tone)
+        details = f"  {importance}  {status_text}"
+        if cells(details + markers) > pane.width:
+            lines.append(OutlineLine(details, target, tone))
+            lines += wrapped(markers, pane.width, target=target, ink="accent" if active else "muted")
+        else:
+            lines.append(OutlineLine(details + markers, target, tone))
         if selected:
             work_type = "창작 결정" if todo.work_type == "decision" else "작성"
             lines += wrapped(f"중요도: {ui_status_label(todo.importance)} · {work_type}\n사유: {todo.reason}", pane.width)
