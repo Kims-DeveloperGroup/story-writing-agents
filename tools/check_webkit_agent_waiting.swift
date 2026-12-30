@@ -155,6 +155,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var pendingAuthorReview: (result: [String: Any], scopes: [String], complete: String?, sourceRevision: Int)?
     var authorProposalStatus = "pending"
     var workSelectionFixture: Bool { scenario == "outline-work-selection" }
+    var inlineRetryFixture: Bool { ["outline-inline-retry-pointer", "outline-inline-retry-keyboard"].contains(scenario) }
+    let inlineRetryID = String(repeating: "2", count: 32)
+    let inlineRetryFailedRecord = String(repeating: "3", count: 32)
+    let inlineRetryCompletedRecord = String(repeating: "4", count: 32)
+    let inlineRetryError = "Fixture Plot response timed out."
+    let inlineRetryResponse = "Retry completed for the original question."
+    var inlineRetryArguments: [String: Any]?
     var authorProposalID: String { "fixture-author-proposal" }
     var authorPastProposalID: String { "fixture-author-earlier" }
     var authorProposalScope: String { AuthorFixture.lead + "/f:goal" }
@@ -388,7 +395,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.contentView = web
         web.autoresizingMask = [.width, .height]
         if scenario != "outline-work-selection" { window.orderFront(nil) }
-        if sectionFixture || (author != nil && scenario != "outline-work-selection") {
+        if sectionFixture || inlineRetryFixture || (author != nil && scenario != "outline-work-selection") {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(web)
@@ -402,12 +409,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         app.run()
     }
     func state() -> [String: Any] {
-        let startsCurrent = sectionFixture || author != nil || checkingDialogueOrder || ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
+        let startsCurrent = sectionFixture || author != nil || checkingDialogueOrder || inlineRetryFixture ||
+            ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
         let requestCount = ["guide", "reevaluate", "start-todo", "discuss", "reject-edit", "review-items", "apply-edit"]
             .reduce(0) { $0 + keys["outline." + $1, default: 0] }
         let requestID = checkingDialogueOrder || author != nil ? "plot-fixture-request-\(requestCount)" : "plot-fixture-request"
         let finished = phase != "pending" || (startsCurrent && pending == nil)
-        let evaluating = !finished && (pending == "reevaluate" || (pending == "guide" && scenario != "outline-work-selection"))
+        let evaluating = !finished && (pending == "reevaluate" ||
+            (pending == "guide" && scenario != "outline-work-selection" && !inlineRetryFixture))
         let active = finished ? nil : pending
         var snapshot: [String: Any] = [
             "history_group_id": "plot-fixture-group",
@@ -524,6 +533,26 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             snapshot["persistence_notices"] = authorCheckpointFailed ? [notice] : []
             snapshot["recovery_warning"] = authorCheckpointFailed ? AuthorFixture.checkpointError : ""
         }
+        if inlineRetryFixture, var state = snapshot["outline"] as? [String: Any] {
+            let available = inlineRetryArguments == nil
+            let attempt: [String: Any] = [
+                "id": inlineRetryID, "record_id": inlineRetryFailedRecord, "request_id": NSNull(),
+                "after_record_id": NSNull(), "origin_id": NSNull(), "operation": "guide",
+                "proposal_id": NSNull(), "todo_id": NSNull(), "text": NSNull(),
+                "error": inlineRetryError, "state": "failed"
+            ]
+            state["guidance"] = NSNull()
+            state["retry_requests"] = available ? [attempt] : []
+            state["retry_failures"] = []
+            var refs: [[String: Any]] = [
+                ["record_id": inlineRetryFailedRecord, "work_key": "scope:overall", "plot_accepted": false]
+            ]
+            if phase == "complete" {
+                refs.append(["record_id": inlineRetryCompletedRecord, "work_key": "scope:overall", "plot_accepted": true])
+            }
+            state["history_refs"] = refs
+            snapshot["outline"] = state
+        }
         return snapshot
     }
     func refreshAdvice(index: Int) {
@@ -583,6 +612,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     context:nil, characters:characters, charactersIgnoringModifiers:characters,
                     isARepeat:false, keyCode:code) else { exit(2) }
                 app.postEvent(event,atStart:false)
+            }
+            done()
+        case "inline-retry-pointer" where inlineRetryFixture:
+            guard window.isKeyWindow, let x = data["x"] as? Double, let y = data["y"] as? Double,
+                  x.isFinite, y.isFinite, x > 0, y > 0, x < web.bounds.width, y < web.bounds.height else {
+                print("invalid fixture pointer"); exit(2)
+            }
+            let point = web.convert(NSPoint(x: x, y: web.isFlipped ? y : web.bounds.height - y), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { exit(2) }
+                window.sendEvent(event)
             }
             done()
         case "snapshot":
@@ -681,7 +723,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture || author != nil { fixtureCommand(data) }
+            else if sectionFixture || author != nil || inlineRetryFixture { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
@@ -843,12 +885,27 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 pending = operation == "reject-edit" ? "follow-up" : operation
                 stateRevision += 1
                 reply["result"] = state()
+            case "retry-request" where inlineRetryFixture:
+                guard let arguments = args["arguments"] as? [String: Any],
+                      Set(arguments.keys) == ["revision", "state_revision", "retry_id"],
+                      arguments["revision"] as? Int == revision,
+                      arguments["state_revision"] as? Int == stateRevision,
+                      arguments["retry_id"] as? String == inlineRetryID, inlineRetryArguments == nil else {
+                    print("invalid or duplicate inline retry", args); exit(2)
+                }
+                inlineRetryArguments = arguments
+                pending = "guide"
+                phase = "pending"
+                reply["result"] = state()
             case "reevaluate", "guide", "propose":
                 if checkingDialogueOrder || author != nil { phase = "pending"; tick = 0; dialogueAccepted = false }
                 pending = args["operation"] as? String
                 reply["result"] = state()
             case "view":
                 tick += 1
+                if inlineRetryFixture, inlineRetryArguments != nil {
+                    phase = "complete"
+                }
                 if holdNextAuthorView {
                     holdNextAuthorView = false
                     heldAuthorView = reply
@@ -861,7 +918,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             default: print("unhandled outline request", args); exit(2)
             }
         case "editor-outline-dialogue":
-            if checkingDialogueOrder && !scenario.hasSuffix("-empty") && !scenario.hasSuffix("-history-error") {
+            if inlineRetryFixture {
+                var turns: [[String: Any]] = [
+                    ["id": inlineRetryFailedRecord, "text": "The original failed question.",
+                     "response": NSNull(), "error": inlineRetryError, "accepted": true,
+                     "state": "failed", "phase": "outline_guide", "work_key": "scope:overall"]
+                ]
+                if phase == "complete" {
+                    turns.insert(["id": inlineRetryCompletedRecord, "text": NSNull(), "response": inlineRetryResponse,
+                                  "accepted": true, "state": "completed", "phase": "outline_guide",
+                                  "work_key": "scope:overall"], at: 0)
+                }
+                reply["result"] = ["turns": turns, "next_cursor": NSNull()]
+            } else if checkingDialogueOrder && !scenario.hasSuffix("-empty") && !scenario.hasSuffix("-history-error") {
                 guard args["group_id"] as? String == "plot-fixture-group" else { print("wrong history group", args); exit(2) }
                 let olderPage = args["before"] as? String == "older-page"
                 let numbers = olderPage ? [4, 3, 2, 1] : [9, 8, 7, 6, 5]
@@ -903,9 +972,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
     }
     func finishObservations(_ value: Any) {
-        guard let observations = value as? [String: Any],
-              let json = try? JSONSerialization.data(withJSONObject: ["observations": observations, "bridge_requests": keys],
-                                                     options: [.prettyPrinted, .sortedKeys]) else {
+        guard let observations = value as? [String: Any] else {
+            print("invalid observations", value); exit(2)
+        }
+        var evidence: [String: Any] = ["observations": observations, "bridge_requests": keys]
+        if inlineRetryFixture {
+            guard let arguments = inlineRetryArguments, keys["outline.retry-request"] == 1,
+                  keys["outline.guide"] == nil, keys["outline.reevaluate"] == nil else {
+                print("unexpected inline retry requests", keys); exit(2)
+            }
+            evidence["retry_arguments"] = arguments
+        }
+        guard let json = try? JSONSerialization.data(withJSONObject: evidence, options: [.prettyPrinted, .sortedKeys]) else {
             print("invalid observations", value); exit(2)
         }
         do { try json.write(to: output.deletingPathExtension().appendingPathExtension("json")) }
@@ -1667,7 +1745,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await recordAction(added, 'rename');
         await checkRecordModal('rename');
         const renameCopy = recordDialog().textContent;
-        assert(['새 기록', '실제 이름은 이름 필드에 보존', '유효한 작업과 결정은 이어집니다', '이전 근거·승인·제안은 당시 이력']
+        assert(['새 기록', '실제 이름은 이름 필드에 보존', '유효한 작업과 결정은 이어집니다', '이전 근거, 승인 및 제안은 당시 이력']
             .every(fragment => renameCopy.includes(fragment)), 'Rename modal lacks record identity and history explanation');
         await recordForm('항해사', true);
         const renamed = group + '항해사';
@@ -2477,6 +2555,64 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if (scenario.startsWith("outline-sections")) {
                 return await sectionProbe(scenario);
             }
+            if (scenario.startsWith("outline-inline-retry-")) {
+                const selector = "[data-outline-retry-id]";
+                const transcript = q('#outline-transcript');
+                if (!visible(q('#outline-guide-scroll'))) {
+                    q('[data-outline-view=guide]').click();
+                    await waitFor(()=>visible(q('#outline-guide-scroll')));
+                }
+                const button = await waitFor(()=>visible(q(selector)) && !q(selector).disabled && q(selector));
+                assert(button instanceof HTMLButtonElement && button.textContent.trim() === "요청 재시도" &&
+                       transcript.contains(button) && document.querySelectorAll(selector).length === 1,
+                       "Expected one native inline retry button");
+                await waitFor(()=>draft.value.length > 0 && !reply.disabled);
+                const draftBefore = draft.value;
+                const unsent = "Keep this reply in the composer.";
+                reply.value = unsent;
+                reply.dispatchEvent(new InputEvent('input', {bubbles:true, data:unsent, inputType:'insertText'}));
+                const focusedButton = q(selector);
+                assert(visible(focusedButton) && !focusedButton.disabled, "Typing disabled the retry");
+                const retryID = focusedButton.dataset.outlineRetryId;
+                const events = [];
+                for (const type of ['mousedown', 'mouseup', 'click', 'keydown']) {
+                    document.addEventListener(type, event=>{
+                        if (event.target.closest?.(selector)?.dataset.outlineRetryId === retryID) {
+                            events.push({type, trusted:event.isTrusted, detail:event.detail, key:event.key || null});
+                        }
+                    }, true);
+                }
+                let serial = 0;
+                async function command(fields) {
+                    const id = ++serial;
+                    window.webkit.messageHandlers.fixture.postMessage({...fields, serial:id});
+                    await waitFor(()=>window.fixtureDone === id);
+                }
+                const keyboard = scenario.endsWith("-keyboard");
+                if (keyboard) {
+                    assert(focusedButton.tabIndex >= 0, "Retry excluded from keyboard navigation");
+                    focusedButton.focus();
+                    assert(document.activeElement === focusedButton, "Retry cannot receive keyboard focus");
+                    await command({command:'key', code:36, characters:String.fromCharCode(13)});
+                } else {
+                    focusedButton.scrollIntoView({block:'center'});
+                    const bounds = focusedButton.getBoundingClientRect();
+                    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+                    assert(focusedButton.contains(document.elementFromPoint(x,y)), "Native pointer target is obscured");
+                    await command({command:'inline-retry-pointer', x, y});
+                }
+                await waitFor(()=>transcript.textContent.includes("Retry completed for the original question.") && !q(selector));
+                const required = keyboard ? ['keydown', 'click'] : ['mousedown', 'mouseup', 'click'];
+                assert(required.every(type=>events.filter(event=>event.type === type && event.trusted).length === 1),
+                       "Missing or duplicate trusted native activation: " + JSON.stringify(events));
+                assert(events.some(event=>keyboard ? event.type === 'keydown' && event.key === 'Enter' :
+                       event.type === 'click' && event.detail === 1), "Unexpected native activation mode");
+                assert(reply.value === unsent && draft.value === draftBefore, "Retry changed composer or draft");
+                assert(transcript.textContent.split("The original failed question.").length === 2,
+                       "Original author text duplicated or disappeared");
+                return {scenario, retryID, mode:keyboard ? "keyboard" : "pointer", events,
+                        completed:true, draftPreserved:true, composerPreserved:true};
+            }
             if (scenario.startsWith("outline-dialogue-order")) {
                 await waitFor(()=>!draft.hidden && draft.value.length>0 && !reply.disabled);
                 if (!visible(q('#outline-guide-scroll'))) {
@@ -2728,7 +2864,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             switch result {
             case .success(let value):
                 print("observations:", value)
-                if self.author != nil {
+                if self.author != nil || self.inlineRetryFixture {
                     self.finishObservations(value)
                     return
                 }
