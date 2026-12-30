@@ -6231,6 +6231,7 @@ class CliTests(unittest.TestCase):
 
             plot_session = mock.Mock()
             plot_session.capture_plot_responses.return_value = contextlib.nullcontext()
+            plot_session.capture_retry_job.return_value = contextlib.nullcontext()
             external_started = Event()
 
             async def late_browser():
@@ -6271,14 +6272,23 @@ class CliTests(unittest.TestCase):
 
         ready, release = Event(), Event()
         placement_observer = None
+        placement_fails = False
+        transform_fails = False
+        whole_review_fails = False
+        proposal_fails = False
+        retry_author = "장터에서 만난 사람의 말을 떠올렸습니다."
+        retry_author_fails = False
+        retry_author_calls = []
         feedback_failed = False
         item_review_calls = []
         item_review_failed = False
         answer = "저녁 풍경을 관찰했습니다.\n그날의 문장을 유지합니다."
+        additional_answer = "밤에 들은 소리도 적었습니다."
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
+        unrecorded_directive = "제안 없이 현재 문안을 유지해 주세요."
         edit_models = {"지금 문안을 유지해 주세요.": "plot-model", "문안을 계속 유지해 주세요.": "plot-live",
-                       "이번에도 문안을 유지해 주세요.": "plot-partial"}
+                       "이번에도 문안을 유지해 주세요.": "plot-partial", unrecorded_directive: "plot-retry"}
         semantic_text = (
             "# 전체 개요\n\n- 기본 조합: 에세이\n\n"
             "## 주제 및 기획 의도\n\n산책의 의미.\n\n"
@@ -6351,6 +6361,12 @@ class CliTests(unittest.TestCase):
                 outline_phases.append(str(turn.phase))
                 payload = plot_fixture_payload(turn)
                 action = payload.get("action") or {}
+                if payload["author_input"] == retry_author:
+                    retry_author_calls.append(payload["author_input"])
+                    if retry_author_fails:
+                        raise RuntimeError("Fixture author request failed")
+                if turn.phase == "review" and whole_review_fails:
+                    raise RuntimeError("Fixture whole review failed")
                 if action.get("kind") == "rejected" and action.get("reason") == "Change the wording." and not feedback_failed:
                     feedback_failed = True
                     raise RuntimeError("Fixture interruption after rejection")
@@ -6590,8 +6606,9 @@ class CliTests(unittest.TestCase):
                                                     if action["relationship_required"] else None)
                 return plot_fixture_result(turn, reply)
             if turn.phase == "placement":
-                selected, = turn.payload["answers"]
-                self.assertEqual(turn.payload["answers"], {selected: answer})
+                self.assertEqual(tuple(turn.payload["answers"].values()), (answer, additional_answer))
+                if placement_fails:
+                    raise RuntimeError("Fixture placement failed before write")
                 placement_observer = reasoning_activity_observer()
                 self.assertIsNotNone(placement_observer)
                 placement_observer()
@@ -6599,8 +6616,12 @@ class CliTests(unittest.TestCase):
                 ready.set()
                 if not await asyncio.to_thread(release.wait, 10):
                     raise TimeoutError("The outline placement gate was not released.")
-                return {"placements": {selected: {"section": "experience", "detail": None}}}
+                return {"placements": {
+                    selected: {"section": "experience", "detail": None} for selected in turn.payload["answers"]
+                }}
             if turn.phase == "edit":
+                if proposal_fails:
+                    raise RuntimeError("Fixture edit proposal failed")
                 model = edit_models.get(turn.payload["directive"])
                 if model is not None:
                     observer("thread_configuration", {"source": "thread/start", "thread_id": "plot-thread",
@@ -6618,6 +6639,8 @@ class CliTests(unittest.TestCase):
                 selected = next(key for key, row in turn.payload["source"].items() if answer in row["text"])
                 return {"message": "표현을 구체화했습니다.", "edit": {"source_id": selected, "replacement": replacement}}
             self.assertEqual(turn.phase, "transform")
+            if transform_fails:
+                raise RuntimeError("Fixture conversion failed before write")
             section = "experience" if turn.payload["target"] == "essay" else "evidence"
             return {"units": {
                 key: {"action": "place", "section": section, "detail": None, "replacement": None, "merge_into": None}
@@ -6626,6 +6649,16 @@ class CliTests(unittest.TestCase):
 
         def outline(operation, **arguments):
             return request("editor-outline", operation=operation, arguments=arguments)
+
+        def revisions(view):
+            return {"revision": view["revision"], "state_revision": view["state_revision"]}
+
+        def retry_entry(view, operation):
+            entry, = [entry for entry in view["retry_requests"] if entry["operation"] == operation]
+            return entry
+
+        def retry_failed(view, operation):
+            return outline("retry-request", **revisions(view), retry_id=retry_entry(view, operation)["id"])
 
         def settled(*, error=None, warning="", warning_code="incomplete"):
             deadline = monotonic() + 10
@@ -6694,14 +6727,21 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("view")["authentication"], {"provider": "antigravity", "status": "authenticated"})
             self.assertTrue(guided["can_preview"])
             self.assertEqual(guided["guidance"]["question"], "다음에는 어떤 장면을 보았나요?")
+            outline("guide", **revisions(guided), answer=additional_answer, focus=None)
+            guided = settled()
             preview = outline("preview", revision=guided["revision"], preset="essay")["outline"]
             self.assertTrue(preview["preview_open"])
             self.assertNotIn(answer, outline("document", source="draft")["buffer"])
 
             self.assertIsNone(preview["default_answer_id"])
-            selected_answer, = preview["answers"]
-            self.assertEqual(selected_answer["text"], answer)
-            outline("add", revision=preview["revision"], answer_ids=[selected_answer["id"]])
+            self.assertEqual([entry["text"] for entry in preview["answers"]], [answer, additional_answer])
+            placement_fails = True
+            outline("add", **revisions(preview), answer_ids=[entry["id"] for entry in preview["answers"]])
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            self.assertNotIn(answer, outline("document", source="draft")["buffer"])
+            self.assertNotIn(additional_answer, outline("document", source="draft")["buffer"])
+            placement_fails = False
+            self.assertEqual(retry_failed(failed, "add")["pending"], "add")
             try:
                 self.assertTrue(ready.wait(5), "The provider did not reach the placement gate.")
                 waiting = outline("view")
@@ -6735,7 +6775,8 @@ class CliTests(unittest.TestCase):
             placed = settled()
             draft = outline("document", source="draft")["buffer"]
             self.assertEqual(draft.count(answer), 1)
-            self.assertTrue(placed["answers"][0]["applied"])
+            self.assertEqual(draft.count(additional_answer), 1)
+            self.assertTrue(all(entry["applied"] for entry in placed["answers"]))
             group = outline("view")["history_group_id"]
             outline("propose", revision=placed["revision"], request="지금 문안을 유지해 주세요.")
             explained = settled()
@@ -6788,9 +6829,28 @@ class CliTests(unittest.TestCase):
                              ("plot-partial", "high"))
             self.assertNotEqual(live_partial["response_id"], live["response_id"])
             self.assertEqual(explained["guidance"]["response_metadata"], live_partial["response_metadata"])
+            proposal_fails = True
+            with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
+                outline("propose", **revisions(explained), request=unrecorded_directive)
+                failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.",
+                                 warning="이력 기록을 사용할 수 없습니다.", warning_code="unavailable")
+            self.assertIsNone(retry_entry(failed, "propose")["record_id"])
+            proposal_fails = False
+            retry_failed(failed, "propose")
+            explained = settled()
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            directive, = [turn for turn in turns if turn["text"] == unrecorded_directive]
+            self.assertEqual((directive["phase"], directive["state"]), ("outline_edit", "completed"))
+
             ready.clear()
             release.clear()
+            proposal_fails = True
             outline("propose", revision=explained["revision"], request="더 구체적으로 고쳐 주세요.")
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            self.assertEqual(outline("document", source="draft")["buffer"], draft)
+            self.assertIsNone(retry_entry(failed, "propose")["text"])
+            proposal_fails = False
+            retry_failed(failed, "propose")
             try:
                 self.assertTrue(ready.wait(5), "The provider did not reach the edit gate.")
                 waiting = outline("view")
@@ -6801,6 +6861,9 @@ class CliTests(unittest.TestCase):
                 release.set()
             proposed = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], draft)
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            directive, = [turn for turn in turns if turn["text"] == "더 구체적으로 고쳐 주세요."]
+            self.assertEqual(directive["state"], "failed")
             proposal_id = proposed["proposed_edit"]["id"]
             applied = outline("apply-edit", revision=proposed["revision"], proposal_id=proposal_id, review_items=True)
             self.assertEqual(applied["pending"], "review-items")
@@ -6852,8 +6915,21 @@ class CliTests(unittest.TestCase):
             outline("discard", revision=resumed["outline"]["revision"])
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]
-            outline("transform", revision=started["revision"], preset="essay", proposal_id=None)
+            transform_fails = True
+            outline("transform", **revisions(started), preset="essay", proposal_id=None)
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            self.assertEqual(outline("document", source="draft")["buffer"], legacy)
+            transform_fails = False
+            whole_review_fails = True
+            retry_failed(failed, "transform")
+            converted_before_review = settled()
+            self.assertFalse(any(row["operation"] == "transform" for row in converted_before_review["retry_requests"]))
+            converted_text = outline("document", source="draft")["buffer"]
+            whole_review_fails = False
+            retry_failed(converted_before_review, "reevaluate")
             converted = settled()
+            self.assertEqual(outline("document", source="draft")["buffer"], converted_text)
+            self.assertEqual(converted["revision"], converted_before_review["revision"])
             self.assertTrue(converted["has_conversion_original"])
             self.assertEqual(outline("document", source="conversion")["buffer"], legacy)
             self.assertEqual(outline("document", source="original")["buffer"], legacy)
@@ -6875,8 +6951,40 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("view")["history_warnings"], [])
             self.assertEqual(outline("discard", revision=failed["revision"]), clean)
 
-            def revisions(view):
-                return {"revision": view["revision"], "state_revision": view["state_revision"]}
+            active = outline("start", path=path, buffer=legacy)["outline"]
+            retry_author_fails = True
+            with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
+                original_attempt = outline("guide", **revisions(active), answer=retry_author, focus=None)
+                failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.",
+                                 warning="이력 기록을 사용할 수 없습니다.", warning_code="unavailable")
+            button = retry_entry(failed, "guide")
+            self.assertEqual((button["record_id"], button["text"]), (None, retry_author))
+            self.assertEqual((button["request_id"], button["state"]), (original_attempt["request_id"], "failed"))
+            self.assertTrue(button["error"])
+            outline("close", **revisions(failed))
+            reopened = outline("start", path=path, buffer=legacy)
+            self.assertIsNone(reopened["pending"])
+            self.assertEqual(retry_entry(reopened["outline"], "guide")["id"], button["id"])
+            self.assertEqual(retry_author_calls, [retry_author])
+            replayed = retry_failed(reopened["outline"], "guide")
+            failed_again = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            latest = retry_entry(failed_again, "guide")
+            self.assertNotEqual(latest["id"], button["id"])
+            self.assertEqual((latest["origin_id"], latest["request_id"]), (button["id"], replayed["request_id"]))
+            prior = next(row for row in failed_again["retry_failures"] if row["id"] == button["id"])
+            self.assertEqual((prior["record_id"], prior["state"]), (None, "failed"))
+            retry_author_fails = False
+            retry_failed(failed_again, "guide")
+            recovered = settled()
+            self.assertEqual(retry_author_calls, [retry_author] * 3)
+            self.assertEqual([answer["text"] for answer in recovered["answers"]], [retry_author])
+            self.assertEqual(recovered["retry_requests"], [])
+            self.assertEqual(outline("document", source="draft")["buffer"], legacy)
+            outline("close", **revisions(recovered))
+            archived = outline("start", path=path, buffer=legacy)["outline"]
+            self.assertEqual([answer["text"] for answer in archived["answers"]], [retry_author])
+            self.assertEqual(archived["retry_requests"], [])
+            outline("discard", **revisions(archived))
 
             active = outline("start", path=path, buffer=semantic_text)["outline"]
             self.assertFalse(active["restored_work"])
@@ -6919,6 +7027,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(interrupted["settled_request"]["request_id"], request_id)
                 self.assertEqual(interrupted["settled_request"]["responses"], [])
                 self.assertEqual(interrupted["error"], "플롯 설계 요청이 중단되었습니다.")
+                self.assertEqual(interrupted["outline"]["retry_requests"], [])
                 self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
             finally:
                 release.set()
@@ -6942,6 +7051,7 @@ class CliTests(unittest.TestCase):
                 self.assertIsNone(cancelled["queued_review"])
                 self.assertEqual(cancelled["settled_request"]["request_id"], local["request_id"])
                 self.assertEqual(cancelled["error"], "플롯 설계 요청이 중단되었습니다.")
+                self.assertEqual(cancelled["outline"]["retry_requests"], [])
                 self.assertIsNone(outline("view")["pending"])
                 active = cancelled["outline"]
             finally:
@@ -6989,7 +7099,11 @@ class CliTests(unittest.TestCase):
             active = settled()
             self.assertNotEqual(active["evaluation_state"], "current")
             self.assertIsNotNone(active["proposed_edit"])
-            outline("reevaluate", **revisions(active))
+            whole_review_fails = True
+            outline("confirm-completion", **revisions(active))
+            failed = settled(error="전체 개요 재평가를 직접 선택하거나 대화에서 요청할 수 있습니다.")
+            whole_review_fails = False
+            self.assertEqual(retry_failed(failed, "confirm-completion")["pending"], "confirm-completion")
             active = settled()
             self.assertEqual(active["status"], "in_progress")
             self.assertEqual(active["evaluation_state"], "current")
@@ -7025,7 +7139,7 @@ class CliTests(unittest.TestCase):
             pending, = failure["pending_feedback"]
             self.assertEqual((pending["proposal_id"], pending["reason"], pending["state"]),
                              (proposal["id"], "Change the wording.", "failed"))
-            outline("follow-up", **revisions(failure), proposal_id=proposal["id"])
+            retry_failed(failure, "follow-up")
             rejected = settled()
             self.assertIsNone(rejected["proposed_edit"])
             self.assertFalse(rejected["pending_feedback"])
@@ -7516,7 +7630,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual([row[1] for row in auto_calls[previous_calls:]], ["review_items"])
             self.assertEqual(outline("document", source="draft")["buffer"].count(auto_replacement), 1)
 
-            retried = outline("follow-up", **revisions(review_failed), proposal_id=proposal_id)
+            retried = retry_failed(review_failed, "review-items")
             self.assertEqual(retried["pending"], "review-items")
             try:
                 waiting = await_auto_guide()
@@ -7540,17 +7654,24 @@ class CliTests(unittest.TestCase):
             auto_release.clear()
             auto_ready.clear()
             auto_guide_mode = "hold"
-            retry_guide = outline("retry-auto-guide", **revisions(guide_failed), todo_id=next_todo)
+            guide_retry_id = retry_entry(guide_failed, "auto-guide")["id"]
+            retry_guide = retry_failed(guide_failed, "auto-guide")
             try:
                 waiting = await_auto_guide()
                 self.assertEqual(waiting["request_id"], retry_guide["request_id"])
                 self.assertEqual(waiting["outline"]["current_todo_id"], next_todo)
+                duplicate, = exchange(frame(
+                    "duplicate-outline-retry", "editor-outline", operation="retry-request",
+                    arguments={**revisions(waiting["outline"]), "retry_id": guide_retry_id},
+                ))
+                self.assertFalse(duplicate["ok"], duplicate)
                 self.assertEqual(outline("view")["request_id"], retry_guide["request_id"])
             finally:
                 auto_release.set()
             guided = settled()
             self.assertEqual(guided["guidance"]["question"], auto_question)
             self.assertIsNone(guided["auto_guide_retry_todo_id"])
+            self.assertEqual(guided["retry_requests"], [])
             self.assertEqual(auto_calls[previous_calls + 3:], [("guide", "start", next_todo, None)])
             outline("discard", **revisions(guided))
 
@@ -7594,6 +7715,7 @@ class CliTests(unittest.TestCase):
                 self.assertNotEqual((selected["guidance"] or {}).get("question"), late_question)
                 self.assertIsNone(selected["proposed_edit"])
                 self.assertIsNone(selected["auto_guide_retry_todo_id"])
+                self.assertEqual(selected["retry_requests"], [])
                 self.assertEqual(next(todo["status"] for todo in selected["todos"] if todo["id"] == first), "completed")
                 outline("discard", **revisions(selected))
 
@@ -7645,6 +7767,36 @@ class CliTests(unittest.TestCase):
             ))
             self.assertFalse(obsolete["ok"])
             outline("discard", **revisions(accepted))
+
+            active, tasks = start_auto_work()
+            next_todo = tasks["next.experience"]
+            auto_guide_mode = "fail"
+            outline("start-todo", **revisions(active), todo_id=next_todo)
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            self.assertEqual(failed["current_todo_id"], next_todo)
+            auto_guide_mode = "succeed"
+            before = len(auto_calls)
+            retry_failed(failed, "start-todo")
+            accepted = settled()
+            self.assertEqual(accepted["current_todo_id"], next_todo)
+            self.assertEqual(auto_calls[before:], [("guide", "start", next_todo, None)])
+            self.assertEqual(accepted["retry_requests"], [])
+            outline("discard", **revisions(accepted))
+
+            active, tasks = start_auto_work()
+            auto_guide_mode = "fail"
+            outline("start-todo", **revisions(active), todo_id=tasks["next.experience"])
+            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            manual_retry_id = retry_entry(failed, "start-todo")["id"]
+            edited = outline("edit", **revisions(failed), buffer=auto_text + "\nA more recent edit.\n")["outline"]
+            before = len(auto_calls)
+            stale, = exchange(frame(
+                "stale-outline-retry", "editor-outline", operation="retry-request",
+                arguments={**revisions(edited), "retry_id": manual_retry_id},
+            ))
+            self.assertFalse(stale["ok"], stale)
+            self.assertEqual((edited["retry_requests"], len(auto_calls)), ([], before))
+            outline("discard", **revisions(edited))
             auto_guide_mode = "succeed"
 
             auto_whole_mode = "fail"
@@ -7658,13 +7810,33 @@ class CliTests(unittest.TestCase):
             self.assertEqual(next(todo["status"] for todo in unconfirmed["todos"] if todo["id"] == first), "completed")
 
             auto_whole_mode = "succeed"
-            outline("reevaluate", **revisions(unconfirmed))
+            retry_failed(unconfirmed, "reevaluate")
             verified = settled()
             next_todo = next(todo["id"] for todo in verified["todos"] if todo["issue_key"] == "after.whole")
             self.assertEqual(verified["current_todo_id"], next_todo)
             self.assertEqual([row[0] for row in auto_calls[previous_calls:]], ["guide", "review", "review", "guide"])
             self.assertEqual(auto_calls[-1], ("guide", "start", next_todo, None))
             outline("discard", **revisions(verified))
+
+            auto_whole_mode = "fail"
+            active, tasks = start_auto_work()
+            first = tasks["first.intent"]
+            outline("apply-edit", **revisions(active), proposal_id=active["proposed_edit"]["id"], review_items=True)
+            unconfirmed = settled()
+            button = retry_entry(unconfirmed, "reevaluate")
+            calls_before = len(auto_calls)
+            outline("close", **revisions(unconfirmed))
+            reopened = outline("start", path=path, buffer=auto_text, item_review=True, auto_continue=True)
+            self.assertIsNone(reopened["pending"])
+            self.assertEqual(retry_entry(reopened["outline"], "reevaluate")["id"], button["id"])
+            self.assertEqual(len(auto_calls), calls_before)
+            auto_whole_mode = "succeed"
+            retry_failed(reopened["outline"], "reevaluate")
+            reevaluated = settled()
+            self.assertIsNone(reevaluated["current_todo_id"])
+            self.assertEqual(next(todo["status"] for todo in reevaluated["todos"] if todo["id"] == first), "completed")
+            self.assertEqual([row[0] for row in auto_calls[calls_before:]], ["review"])
+            outline("discard", **revisions(reevaluated))
 
             auto_whole_mode = "reopen"
             active, tasks = start_auto_work()

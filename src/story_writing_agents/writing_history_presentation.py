@@ -758,7 +758,7 @@ def _displayed_response_metadata(
 def outline_dialogue_turn(
     detail: HistoryDetail, *, work_key: str | None = None,
     plot_accepted: bool | None = None, proposal_id: str | None = None,
-    accepted_work_key: str | None = None,
+    accepted_work_key: str | None = None, repeat_author: bool = False,
 ) -> dict[str, object]:
     """Project one exact recorded outline turn without inferring proposal identity."""
     request, response = detail.request or {}, detail.response or {}
@@ -779,7 +779,7 @@ def outline_dialogue_turn(
     return {
         "id": detail.entry.record_id, "work_key": work_key,
         "output_work_key": output_work_key,
-        "text": author if isinstance(author, str) else None,
+        "text": author if not repeat_author and isinstance(author, str) else None,
         "response": displayed_response,
         "response_metadata": response_metadata,
         "message": message, "question": question,

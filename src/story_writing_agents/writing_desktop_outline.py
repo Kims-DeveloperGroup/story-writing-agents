@@ -61,6 +61,7 @@ _OPERATIONS = {
     "cancel-queued-review": {"revision", "state_revision"},
     "resolve-recovery": {"revision", "state_revision", "choice", "buffer"},
     "retry-checkpoint": {"revision", "state_revision"},
+    "retry-request": {"revision", "state_revision", "retry_id"},
     "close": {"revision", "state_revision"},
     "interrupt": {"revision", "state_revision", "request_id"},
     "sign-in": {"revision", "state_revision", "request_id"},
@@ -97,7 +98,7 @@ class _PlotJob:
         async def work() -> None:
             with (
                 execution_context(), self.progress.observe(), self.authentication.observe(),
-                session.capture_plot_responses(self.responses),
+                session.capture_plot_responses(self.responses), session.capture_retry_job(self.request_id, self.operation),
             ):
                 await run()
 
@@ -149,7 +150,7 @@ class DesktopOutline:
         view = session.view()
         records: dict[str, dict[str, object]] = {
             ref.record_id: {"work_key": ref.work_key, "plot_accepted": ref.plot_accepted,
-                            "accepted_work_key": ref.output_work_key}
+                            "accepted_work_key": ref.output_work_key, "repeat_author": ref.repeat_author}
             for ref in view.history_refs
         }
         for proposal in view.proposal_history:
@@ -184,6 +185,7 @@ class DesktopOutline:
             if self._job is not None or (self._help is not None and not self._help.closed):
                 raise OutlineBusy("개요 작성 지원 세션이 이미 열려 있습니다. 현재 화면으로 돌아가세요.")
             self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
+            self._help.enable_request_retries()
             if args.get("item_review", False):
                 self._help.enable_item_review()
             if args.get("auto_continue", False):
@@ -272,6 +274,12 @@ class DesktopOutline:
             if action in ("apply-edit", "reject-edit"):
                 raise OutlineBusy("현재 플롯 요청을 마친 뒤 제안을 처리하세요.")
         match action:
+            case "retry-request":
+                if job is not None:
+                    raise OutlineBusy("다른 요청을 시작하기 전에 현재 플롯 설계 요청을 기다리세요.")
+                retry_id = _text(args["retry_id"])
+                operation = help_session.retry_operation(revision, state_revision, retry_id)
+                self._launch(operation, lambda: help_session.retry_request(revision, state_revision, retry_id))
             case "guide":
                 answer, selected = _optional_text(args["answer"]), _optional_text(args["focus"])
                 self._launch(action, lambda: help_session.guide(
@@ -332,6 +340,7 @@ class DesktopOutline:
                     state_revision = help_session.fence_auto_guide(revision, state_revision, next_todo_id=todo_id)
                     self._interrupt(help_session, revision, state_revision, job.request_id, superseded=True)
                     settled = self._settled_request
+                    state_revision = help_session.view().state_revision
                     self._launch(action, lambda: help_session.start_todo(revision, state_revision, todo_id))
                     self._settled_request = settled
                 else:
@@ -474,6 +483,7 @@ class DesktopOutline:
         if job.operation == _AUTO_GUIDE and not superseded:
             session.fence_auto_guide(revision, state_revision)
         session.cancel_auto_continuation()
+        session.cancel_pending_retry()
         job.retire()
         try:
             job.future.result()
@@ -551,6 +561,11 @@ class DesktopOutline:
         return {"history_warnings": warning_payload(warnings), "history_warning": warning_text(warnings),
                 **_persistence_warnings(session.persistence_notices())}
 
+    @staticmethod
+    def _retry_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+        return [{**row, "error": display_notice(row["error"]) if isinstance(row["error"], str) else None}
+                for row in rows]
+
     def _state(
         self, session: OutlineHelp, error: str | None = None, *, include_references: bool = False,
     ) -> dict[str, object]:
@@ -584,6 +599,8 @@ class DesktopOutline:
             **_persistence_warnings(view.persistence_notices),
             "outline": {
                 "state_revision": view.state_revision,
+                "retry_requests": self._retry_rows(session.retry_requests()),
+                "retry_failures": self._retry_rows(session.retry_failures()),
                 "draft_sha256": view.draft_sha256,
                 "status": view.status,
                 "evaluation_state": view.evaluation_state,

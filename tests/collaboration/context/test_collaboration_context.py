@@ -4506,9 +4506,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                 await asyncio.sleep(0.01)
             self.fail("The opted-in item review did not settle.")
 
-        def start_review(snapshot):
+        def start_review(snapshot, retry_id=None):
             revisions = {key: snapshot["outline"][key] for key in ("revision", "state_revision")}
-            review = dispatch("review-items", **revisions, mode="current")
+            review = (dispatch("review-items", **revisions, mode="current") if retry_id is None else
+                      dispatch("retry-request", **revisions, retry_id=retry_id))
             self.assertEqual(review["pending"], "review-items")
             return review
 
@@ -4524,10 +4525,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             incomplete = await settled_review()
             self.assertEqual(incomplete["settled_request"]["request_id"], initial_review["request_id"])
             self.assertEqual(incomplete["outline"]["current_todo_id"], todo.id)
+            self.assertEqual(incomplete["outline"]["item_review"]["results"][-1]["relationship"]["coverage"], "insufficient")
             self.assertEqual(len(calls) - calls_before_open, 1)
 
             responses.extend((completed_relation, next_guide))
-            review = start_review(incomplete)
+            retry, = incomplete["outline"]["retry_requests"]
+            self.assertEqual((retry["operation"], retry["state"]), ("review-items", "failed"))
+            review = start_review(incomplete, retry_id=retry["id"])
             finished = await settled_review()
             self.assertNotEqual(finished["settled_request"]["request_id"], review["request_id"])
             continued = finished["outline"]
@@ -8360,6 +8364,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             decode_checkpoint, decode_saved_review, encode_checkpoint, encode_saved_review, inspect_outline,
         )
         from story_writing_agents.writing_outline import _plot
+        from story_writing_agents.writing_outline._persistence import OutlineRetry
 
         original = (
             "# 전체 개요\r\n\r\n- 기본 조합: 에세이\r\n\r\n"
@@ -8393,6 +8398,22 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         )
         encoded = encode_checkpoint(frame)
         self.assertEqual(decode_checkpoint(encoded), frame)
+        self.assertNotIn("retries", encoded)
+        retry = OutlineRetry(
+            "9" * 32, "guide", frame.draft_revision, "scope:reflection", "a" * 64,
+            state="failed", text="Keep the walk.", answer_id="a1", error="Fixture request failed.",
+        )
+        retry_frame = replace(frame, retries=(retry,))
+        with_retry = encode_checkpoint(retry_frame)
+        self.assertEqual(decode_checkpoint(with_retry), retry_frame)
+        retry_wire, = with_retry["retries"]
+        for retries in (
+            [retry_wire, retry_wire],
+            [{**retry_wire, "operation": "apply-edit"}],
+            [{**retry_wire, "reference_basis": "unknown"}],
+        ):
+            with self.assertRaises(ValueError):
+                decode_checkpoint({**with_retry, "retries": retries})
         restarted_frame = replace(frame, provider_work_id="8" * 32)
         self.assertEqual(decode_checkpoint(encode_checkpoint(restarted_frame)), restarted_frame)
         review_instructions = _plot.plot_instructions(_plot.OutlinePhase.REVIEW)
@@ -8434,6 +8455,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             encode_saved_review(frame, saved_outline_sha256=frame.original_sha256)
         payload = encode_saved_review(frame, saved_outline_sha256=frame.draft_sha256)
         assert payload is not None
+        self.assertEqual(encode_saved_review(retry_frame, saved_outline_sha256=frame.draft_sha256), payload)
         saved = decode_saved_review(payload)
         legacy_saved = {**json.loads(payload), "review": legacy_review}
         self.assertEqual(decode_saved_review(json.dumps(legacy_saved).encode()), saved)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from typing import Literal, Protocol
 
@@ -32,6 +32,8 @@ from ._work import (
 )
 
 MAX_OUTLINE_HISTORY_REFS = 4096
+MAX_OUTLINE_RETRIES = 24
+MAX_OUTLINE_RETRY_TEXT = 32_768
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[0-9a-f]{32}")
 _RULE_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+:[0-9a-f]{64}")
@@ -54,6 +56,8 @@ class OutlineHistoryRef:
     work_key: str | None = None
     historical_scope: str | None = None
     output_work_key: str | None = None
+    repeat_author: bool = False
+    directive_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +84,39 @@ class OutlineSavedReview:
 
 
 @dataclass(frozen=True, slots=True)
+class OutlineRetry:
+    """A single admitted provider stage and the inputs allowed to repeat it."""
+
+    id: str
+    operation: str
+    revision: int
+    work_key: str
+    reference_basis: str
+    state: str = "pending"
+    record_id: str | None = None
+    text: str | None = field(default=None, repr=False)
+    error: str | None = field(default=None, repr=False)
+    answer_id: str | None = None
+    focus: str | None = None
+    inspection_scope: str | None = None
+    action_kind: str | None = None
+    action_source: str | None = None
+    proposal_id: str | None = None
+    todo_id: str | None = None
+    review_mode: str | None = None
+    preset: OutlinePreset | None = None
+    answer_ids: tuple[str, ...] = ()
+    transition: bool = False
+    review_scopes: tuple[str, ...] = ()
+    review_relationship: bool = False
+    request_id: str | None = None
+    origin_id: str | None = None
+    work_basis: str | None = None
+    track_completion: bool = False
+    after_record_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class OutlineCheckpointFrame:
     work_id: str
     original_utf8: bytes
@@ -103,6 +140,7 @@ class OutlineCheckpointFrame:
     reference_selections: tuple[ArtifactReferenceSelection, ...] = ()
     continuations: tuple[OutlineContinuation, ...] = ()
     pending_transitions: tuple[OutlineTransition, ...] = ()
+    retries: tuple[OutlineRetry, ...] = ()
 
     @property
     def original_sha256(self) -> str:
@@ -508,7 +546,8 @@ def _declined(value: object) -> OutlineDeclinedPreset:
 
 def _history_ref(value: object) -> OutlineHistoryRef:
     item = _object(value, "record_id", "answer_id", "plot_accepted", "applied",
-                   *(key for key in ("work_key", "historical_scope", "output_work_key") if type(value) is dict and key in value))
+                   *(key for key in ("work_key", "historical_scope", "output_work_key", "repeat_author", "directive_id")
+                     if type(value) is dict and key in value))
     answer = item["answer_id"]
     if answer is not None:
         _text(answer, limit=128)
@@ -519,7 +558,9 @@ def _history_ref(value: object) -> OutlineHistoryRef:
     return OutlineHistoryRef(_id(item["record_id"]), answer, _bool(item["plot_accepted"]), applied,
                              _optional_text(item.get("work_key")),
                              None if historical is None else _scope(historical, overall=True),
-                             _work_key(item["output_work_key"]) if "output_work_key" in item else None)
+                             _work_key(item["output_work_key"]) if "output_work_key" in item else None,
+                             _bool(item.get("repeat_author", False)),
+                             _id(item["directive_id"]) if "directive_id" in item else None)
 
 
 def _work_key(value: object) -> str:
@@ -642,6 +683,47 @@ def _reference_selection(value: object) -> ArtifactReferenceSelection:
     )
 
 
+def _answer_id(value: object) -> str:
+    if type(value) is not str or re.fullmatch(r"a[1-9][0-9]{0,9}", value) is None:
+        raise ValueError("Invalid outline answer identity.")
+    return value
+
+
+def _retry(value: object) -> OutlineRetry:
+    entry = _object(value, *(key for key in OutlineRetry.__dataclass_fields__
+                             if key != "after_record_id" or isinstance(value, dict) and key in value))
+    operation = _choice(entry["operation"], (
+        "guide", "start-todo", "auto-guide", "discuss", "follow-up", "reevaluate",
+        "confirm-completion", "review-items", "propose", "add", "transform",
+    ))
+    return OutlineRetry(
+        _id(entry["id"]), operation, _number(entry["revision"]), _work_key(entry["work_key"]),
+        _digest(entry["reference_basis"]), _choice(entry["state"], ("pending", "failed", "retired", "interrupted", "cancelled")),
+        None if entry["record_id"] is None else _id(entry["record_id"]),
+        None if entry["text"] is None else _text(entry["text"], limit=MAX_OUTLINE_RETRY_TEXT),
+        None if entry["error"] is None else _text(entry["error"], limit=MAX_OUTLINE_RETRY_TEXT),
+        None if entry["answer_id"] is None else _answer_id(entry["answer_id"]),
+        None if entry["focus"] is None else _scope(entry["focus"], overall=True),
+        None if entry["inspection_scope"] is None else _scope(entry["inspection_scope"], overall=True),
+        None if entry["action_kind"] is None else _choice(entry["action_kind"], (
+            "start", "discuss", "applied", "rejected", "completion", "confirm_completion", "reevaluate",
+        )),
+        None if entry["action_source"] is None else _choice(entry["action_source"], ("author",)),
+        None if entry["proposal_id"] is None else _id(entry["proposal_id"]),
+        None if entry["todo_id"] is None else _todo_id(entry["todo_id"]),
+        None if entry["review_mode"] is None else _choice(entry["review_mode"], ("current", "changed")),
+        None if entry["preset"] is None else OutlinePreset(entry["preset"]),
+        tuple(_answer_id(item) for item in _list(entry["answer_ids"])),
+        _bool(entry["transition"]),
+        _sections(entry["review_scopes"]), _bool(entry["review_relationship"]),
+        None if entry["request_id"] is None else _id(entry["request_id"]),
+        None if entry["origin_id"] is None else _id(entry["origin_id"]),
+        None if entry["work_basis"] is None else _digest(entry["work_basis"]),
+        _bool(entry["track_completion"]),
+        None if entry.get("after_record_id") is None else _id(entry["after_record_id"]),
+    )
+
+
 def _omit_empty_review_fields(review: dict[str, object] | None) -> None:
     if review is not None:
         evaluation = review["evaluation"]
@@ -664,7 +746,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
                     del result[key]
     _omit_empty_review_fields(value["review"])
     for ref in value["history_refs"]:
-        for key in ("historical_scope", "output_work_key"):
+        if not ref["repeat_author"]:
+            del ref["repeat_author"]
+        for key in ("historical_scope", "output_work_key", "directive_id"):
             if ref[key] is None:
                 del ref[key]
     for proposal in value["proposal_history"]:
@@ -681,7 +765,10 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for transition in value["pending_transitions"]:
         if transition["admission_notice"] is None:
             del transition["admission_notice"]
-    for key in ("continuations", "pending_transitions"):
+    for retry in value["retries"]:
+        if retry["after_record_id"] is None:
+            del retry["after_record_id"]
+    for key in ("continuations", "pending_transitions", "retries"):
         if not value[key]:
             del value[key]
     if frame.initial_evaluation_started is None:
@@ -700,7 +787,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
                    "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
                    "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256",
                    *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id", "reference_selections",
-                                      "continuations", "pending_transitions")
+                                      "continuations", "pending_transitions", "retries")
                      if type(value) is dict and key in value))
     if type(item["schema_version"]) is not int or item["schema_version"] != 1:
         raise ValueError("Unsupported outline checkpoint version.")
@@ -732,6 +819,9 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         {entry.work_key for entry in transitions}
     ) != len(transitions):
         raise ValueError("Duplicate outline discussion work.")
+    retries = tuple(_retry(row) for row in _list(item.get("retries", []), limit=MAX_OUTLINE_RETRIES))
+    if len({entry.id for entry in retries}) != len(retries):
+        raise ValueError("Duplicate outline retry identity.")
     frame = OutlineCheckpointFrame(
         _id(item["work_id"]), original, draft, None if saved is None else _digest(saved),
         _number(item["draft_revision"]), _number(item["state_revision"]),
@@ -742,7 +832,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         legacy_feedback, _bool(item.get("work_paused", False)),
         None if "initial_evaluation_started" not in item else _bool(item["initial_evaluation_started"]), pending_feedback,
         None if item.get("provider_work_id") is None else _id(item["provider_work_id"]), selections,
-        continuations, transitions,
+        continuations, transitions, retries,
     )
     proposals = {record.edit.id: record for record in frame.proposal_history}
     pending = tuple(record.work_key for record in frame.proposal_history if record.status == "pending")

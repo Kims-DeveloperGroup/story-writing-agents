@@ -22,6 +22,7 @@ class ItemReviewPlan:
     current_todo_id: str | None
     relationship_required: bool
     basis: tuple[tuple[str, str], ...]
+    retained_relationship: bool = False
 
 
 def _roots(scopes: Iterable[str]) -> tuple[str, ...]:
@@ -183,6 +184,7 @@ def pending_item_review(
 def plan_item_review(
     review: OutlineReviewState, structure: OutlineStructure, mode: str, *,
     applied: tuple[str, ...] = (), todo_id: str | None = None, retry_applied: bool = False,
+    retry_relationship: bool = False,
 ) -> ItemReviewPlan:
     selected = todo_id if applied else review.current_todo_id
     current = _current_scopes(review, structure, selected)
@@ -201,12 +203,16 @@ def plan_item_review(
     relationship = len(current) > 1 and bool(
         applied or mode == "current" and eligible or mode == "changed" and _overlap(requested, current)
     )
-    if last is not None and last.relationship.coverage == "complete" and not applied and not requested:
+    relationship_current = last is not None and last.relationship.coverage == "complete"
+    retained_relationship = relationship and retry_relationship and relationship_current
+    if relationship_current and (retained_relationship or not applied and not requested):
         relationship = False
-    return ItemReviewPlan(requested, current, selected, relationship, basis)
+    return ItemReviewPlan(requested, current, selected, relationship, basis, retained_relationship)
 
 
-def item_review_covers_work(result: OutlineItemReviewResult, todo: OutlineTodo) -> bool:
+def item_review_covers_work(
+    result: OutlineItemReviewResult, todo: OutlineTodo, *, retained_relationship: bool = False,
+) -> bool:
     """Require the accepted scope and relationship findings for one exact task."""
     if result.current_todo_id != todo.id:
         return False
@@ -214,10 +220,9 @@ def item_review_covers_work(result: OutlineItemReviewResult, todo: OutlineTodo) 
     if not targets:
         return False
     if todo.scope == "overall" or len(targets) > 1:
-        return (
-            result.relationship is not None and result.relationship.coverage == "complete"
-            and all(_under(target, result.current) for target in targets)
-        )
+        assessed = result.relationship is not None and result.relationship.coverage == "complete"
+        combined = retained_relationship and any(item.coverage == "complete" for item in result.items)
+        return (assessed or combined) and all(_under(target, result.current) for target in targets)
     return any(item.coverage == "complete" and _under(targets[0], (item.scope,)) for item in result.items)
 
 
@@ -398,18 +403,22 @@ def reconcile_item_review(
         if item.scope in rejected else item for item in findings
     ]
     relationship_complete = relationship is not None and relationship.coverage == "complete"
+    closed_current = review.current_todo_id == plan.current_todo_id and updated.current_todo_id is None
+    # Reuse only a qualified earlier relationship for completion attribution.
+    # The new card and provider request retain only their own findings.
+    combined_completion = closed_current and plan.retained_relationship and bool(complete)
     work_key = None
-    if plan.current_todo_id and (relationship_complete or _overlap(complete, plan.current)):
+    if plan.current_todo_id and (relationship_complete or combined_completion or _overlap(complete, plan.current)):
         work_key = "todo:" + plan.current_todo_id
     elif (plan.current_todo_id is None and review.current_section not in (None, "overall")
           and _under(review.current_section, complete)):
         work_key = "scope:" + review.current_section
     completed_task = None
-    if review.current_todo_id == plan.current_todo_id and plan.current_todo_id and updated.current_todo_id is None:
+    if closed_current and plan.current_todo_id:
         updated = replace(updated, current_section=None)
         todo = next((item for item in updated.todos if item.id == plan.current_todo_id), None)
         if (work_key is not None and todo is not None and todo_status(todo, structure) is OutlineTodoStatus.COMPLETED
-                and (relationship_complete or len(targets := _todo_scopes(todo)) == 1
+                and (relationship_complete or combined_completion or len(targets := _todo_scopes(todo)) == 1
                      and todo.scope != "overall" and _under(targets[0], complete))):
             completed_task = (scope_label(todo.scope, structured=structure.structured)
                               if todo.id.startswith("structure:") else todo.task)
