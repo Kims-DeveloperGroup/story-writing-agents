@@ -1,6 +1,7 @@
 "use strict";
 
-function createOutlineHelp({ element, button, request, editorBuffer, replaceEditorBuffer, report, reportHistoryWarning, updateControls }) {
+function createOutlineHelp({ element, button, request, editorBuffer, replaceEditorBuffer, report,
+  reportHistoryWarning, updateControls, moveToolbar, menuOpen }) {
   const dialog = element("outline-help");
   const draft = element("outline-draft");
   const original = element("outline-original");
@@ -2849,6 +2850,22 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       // being selected. Refresh before using its expected state revision.
       if (s.pending && action !== "cancel-queued-review" &&
           (action !== "finish-work" || finishingGuide)) await refresh(s);
+      if (options.menuExit) {
+        const blocked = navigationBlock(s, true);
+        if (blocked) throw new Error(blocked);
+        const expected = qualified(s);
+        const stored = await call("retry-checkpoint", expected);
+        if (!live(s)) return;
+        if (!snapshot(s, stored) || stored.outline.revision !== expected.revision ||
+            stored.outline.state_revision !== expected.state_revision) {
+          throw new Error("개요 작업이 변경되었습니다. 확인 후 메뉴에서 다시 선택하세요.");
+        }
+        const changed = navigationBlock(s, true);
+        if (changed) throw new Error(changed);
+        if (!Array.isArray(stored.persistence_notices)) throw new Error("개요 작업 보관 결과를 확인할 수 없습니다.");
+        const failure = stored.persistence_notices.find(notice => notice.area === "checkpoint");
+        if (failure) throw new Error(failure.message);
+      }
       if (!live(s) || (finishingGuide && protectedDraft(s)) ||
           (providerAction(s, action) && s.pending && !(replacingGuide && canReplaceAutomaticGuide(s, chosenTodo)))) return;
       if (action === "interrupt") {
@@ -2938,6 +2955,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (action === "close" || action === "discard" || result.closed) {
         close(s, true);
         reportClosed(s, result);
+        return true;
       } else if (action === "apply") {
         close(s, false);
         replaceEditorBuffer(s.entry, result.buffer);
@@ -3141,7 +3159,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     renderWaitingSummary(element("outline-composer-summary"), "");
     clearTimeout(s.editTimer);
     clearTimeout(s.poll);
-    if (dialog.open) dialog.close();
+    if (dialog.open) {
+      moveToolbar(false);
+      dialog.close();
+    }
     wasProtected = false;
     updateControls?.();
     if (restore) s.restore?.();
@@ -3150,6 +3171,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function suspend(s) {
     if (!dialog.open) return;
     clearReviewMeasure();
+    moveToolbar(false);
     dialog.close();
     s.restore?.();
     updateControls?.();
@@ -3159,7 +3181,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (current) {
       if (current.entry.session !== entry.session || current.entry.path !== entry.path) return;
       current.restore = restore;
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) {
+        dialog.showModal();
+        moveToolbar(true);
+      }
       render(current);
       return;
     }
@@ -3176,6 +3201,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     originalSource.value = "original";
     answers.replaceChildren();
     dialog.showModal();
+    moveToolbar(true);
     render(s);
     try {
       const result = await call("start", { path: entry.path, buffer: entry.buffer, item_review: true, auto_continue: true });
@@ -3593,6 +3619,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const s = current;
     if (!s?.view || event.defaultPrevented) return;
     const unmodified = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+    if (unmodified && menuOpen() && ["F2", "F8", "F9"].includes(event.key)) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "F5" && unmodified) { event.preventDefault(); return; }
     if (event.isComposing || event.keyCode === 229 || draftComposition(s) || s.composingReply ||
         event.repeat || event.altKey || event.ctrlKey || event.shiftKey) return;
@@ -3633,7 +3663,37 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
     }, { capture: true, passive: false });
   }
-  return { open, showing: () => dialog.open,
+  function composing() {
+    return Boolean(current && (draftComposition(current) || current.composingReply));
+  }
+
+  function navigationBlock(s, closing = false) {
+    if (!s?.view || s.opening || (s.action && !closing) || s.loadingDraft || s.pending || protectedDraft(s)) {
+      return "개요 작업이 끝난 뒤 이동할 수 있습니다.";
+    }
+    if (composing()) return "입력 조합을 마친 뒤 이동하세요.";
+    if (conflict(s) || s.referencePicker || s.record || s.opinion || s.confirmDiscard ||
+        s.reasonOpen || s.more || dialog.querySelector(".outline-editor-record-menu:not([hidden])")) {
+      return "현재 개요 작업의 선택이나 결정을 마친 뒤 이동하세요.";
+    }
+    if (reply.value.trim()) return "작성 중인 메시지를 보내거나 입력을 비운 뒤 이동하세요.";
+    return "";
+  }
+
+  async function leaveForMenu() {
+    const s = current;
+    const blocked = navigationBlock(s);
+    if (!s || !dialog.open) return false;
+    if (blocked) {
+      s.error = blocked;
+      render(s);
+      return false;
+    }
+    return await perform("close", {}, { menuExit: true }) === true;
+  }
+
+  return { open, showing: () => dialog.open, composing,
+    navigationBlock: () => navigationBlock(current), leaveForMenu,
     protects: path => Boolean(current && current.entry.path === path && protectedDraft(current)),
     reset: () => { if (current) close(current, false); } };
 }

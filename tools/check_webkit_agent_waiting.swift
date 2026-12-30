@@ -1917,8 +1917,17 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await command('author-settle');
         await until(() => !visible(q('#outline-evaluation-overlay')) && !field(goal).readOnly && !field(goal).disabled,
             'evaluation protection released');
+        const documents = q('#editor-documents'), tools = q('#editor-tools');
+        assert(q('#outline-help').contains(documents) && q('#outline-help').contains(tools) &&
+            documents.title === '문서 (Ctrl+G)' && tools.title === '도구 (Ctrl+R)' &&
+            documents.getAttribute('aria-keyshortcuts') === 'Control+G' && tools.getAttribute('aria-keyshortcuts') === 'Control+R',
+            'Outline Help did not retain its own shortcut keys with the shared menu bar');
         click(action('close'));
         await until(() => !q('#outline-help').open, 'ordinary close');
+        assert(q('#writing-editor').contains(documents) && q('#writing-editor').contains(tools) &&
+            documents.title === '문서 (Ctrl+G / F2)' && tools.title === '도구 (Ctrl+R / F8)' &&
+            documents.getAttribute('aria-keyshortcuts') === 'Control+G F2' && tools.getAttribute('aria-keyshortcuts') === 'Control+R F8',
+            'Returning to the editor did not restore the slash display and document shortcuts');
         await openHelp();
         await pane('draft');
         await until(() => visible(editor) && field(motivation)?.value === '재시도할 입력', 'working draft re-entry');
@@ -1927,7 +1936,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             'Re-entry kept a disclosure from the previous session');
         assert(final.buffer === clean && final.original === original.original && final.requests.length === inspected &&
             !final.counts['editor-save'] && !final.counts['outline.apply'] && !final.counts['outline.discard'], 'Temporary edits crossed file/Apply/discard boundary');
-        checks.push('SC-07/08 whole evaluation protection and close/reopen without file writes');
+        checks.push('SC-07/08 whole evaluation protection, menu shortcuts and close/reopen without file writes');
         return {checks, geometry, dimensions: [innerWidth, innerHeight], theme: expectedTheme, bridge: final};
         """# }
 

@@ -959,6 +959,8 @@ pre.advice-copy { margin: 0; min-width: 0; }
   overflow: hidden;
 }
 #outline-help[open] { display: flex; flex-direction: column; }
+#outline-help > .editor-toolbar { flex: 0 0 44px; }
+#outline-help > .editor-toolbar > .editor-file-actions { display: none; }
 #outline-help .eyebrow {
   color: var(--muted);
   font: 600 13px / 18px Inter, system-ui, sans-serif;
@@ -1793,7 +1795,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
 }
 #outline-edit-review .outline-actions button[data-story-shortcut]::after { margin-inline-start: 5px; }
 .outline-actions:empty, .outline-actions:not(:has(button:not([hidden]))) { display: none; }
-#outline-help button { min-height: 40px; }
+#outline-help button:not(.editor-toolbar button) { min-height: 40px; }
 .outline-composer-context {
   display: grid;
   gap: 8px;
