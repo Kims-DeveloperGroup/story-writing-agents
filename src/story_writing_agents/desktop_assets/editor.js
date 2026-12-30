@@ -442,7 +442,7 @@ function createDraftEditor(paper, plain, { changed, compositionChanged }) {
   };
 }
 
-function createEditorMenubar(toolbar, toolbarPopup, { options, captureFocus, runAction, positionTrigger, positionPopup }) {
+function createEditorMenubar(toolbar, toolbarPopup, { options, captureFocus, runAction, canOpen, positionTrigger, positionPopup }) {
   const triggers = [...toolbar.querySelectorAll('[aria-haspopup="menu"]')];
   const allTriggers = [...triggers, positionTrigger];
   let current;
@@ -492,7 +492,7 @@ function createEditorMenubar(toolbar, toolbarPopup, { options, captureFocus, run
   }
 
   function open(trigger, last = false) {
-    if (trigger.disabled) return;
+    if (trigger.disabled || !canOpen()) return;
     const local = trigger === positionTrigger;
     if (local && !trigger.getClientRects().length) return;
     const targetPopup = local ? positionPopup : toolbarPopup;
@@ -500,7 +500,7 @@ function createEditorMenubar(toolbar, toolbarPopup, { options, captureFocus, run
     if (current) current.setAttribute("aria-expanded", "false");
     else {
       const previous = document.activeElement;
-      restore = captureFocus() || (() => {
+      restore = captureFocus(trigger) || (() => {
         const target = previous && previous !== document.body && previous.getClientRects().length ? previous : trigger;
         target.focus({ preventScroll: true });
       });
@@ -538,7 +538,7 @@ function createEditorMenubar(toolbar, toolbarPopup, { options, captureFocus, run
     if (!popup) return;
     const enabled = popup.querySelectorAll("button:enabled");
     const initial = local && !last ? popup.querySelector('[aria-checked="true"]') : undefined;
-    (initial || enabled[last ? enabled.length - 1 : 0])?.focus({ preventScroll: local });
+    (initial || enabled[last ? enabled.length - 1 : 0] || trigger).focus({ preventScroll: local });
   }
 
   for (const trigger of allTriggers) {
@@ -714,6 +714,8 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   const element = id => document.getElementById(id);
   const root = element("writing-editor");
   const toolbar = root.querySelector(".editor-toolbar");
+  const outlineDialog = element("outline-help");
+  const toolbarPopup = element("editor-dropdown");
   const showAdvice = element("editor-show-advice");
   const hideAdvice = element("editor-hide-advice");
   const reviewSaved = element("editor-review");
@@ -779,7 +781,18 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
   }
   const outline = createOutlineHelp({
     element, button, request, editorBuffer, replaceEditorBuffer, report, reportHistoryWarning,
-    updateControls: renderStatus
+    updateControls: renderStatus,
+    moveToolbar: inOutline => {
+      menubar.close(false);
+      (inOutline ? outlineDialog : root).prepend(toolbar);
+      const keys = inOutline ? ["Control+G", "Control+R"] : ["Control+G F2", "Control+R F8"];
+      for (const [index, id] of ["editor-documents", "editor-tools"].entries()) {
+        const trigger = element(id);
+        trigger.setAttribute("aria-keyshortcuts", keys[index]);
+        trigger.title = trigger.textContent + " (" + keys[index].replace("Control+", "Ctrl+").replace(" ", " 또는 ") + ")";
+      }
+    },
+    menuOpen: () => !toolbarPopup.hidden
   });
   const advice = createAdvicePanel({
     element, button, request, getDocument: () => active, openDocument, documentName: formatDocumentName,
@@ -788,19 +801,31 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     visible: adviceVisible, reveal: () => setAdvice(true), updateControls: renderStatus,
     clearHistoryWarning: () => reportHistoryWarning("")
   });
-  const menubar = createEditorMenubar(toolbar, element("editor-dropdown"), {
+  const menubar = createEditorMenubar(toolbar, toolbarPopup, {
     options: {
-      "editor-file": flows.fileOptions, "editor-documents": documentOptions, "editor-tools": toolOptions,
+      "editor-file": () => menuOptions(flows.fileOptions()),
+      "editor-documents": () => menuOptions(documentOptions()),
+      "editor-tools": () => menuOptions(toolOptions()),
       "editor-advice-position": dock.options
     },
     positionTrigger: element("editor-advice-position"),
     positionPopup: element("editor-advice-position-menu"),
-    captureFocus: () => {
+    captureFocus: trigger => {
+      if (outline.showing()) {
+        const previous = pointerOutlineFocus || document.activeElement;
+        pointerOutlineFocus = undefined;
+        return () => {
+          if (outlineDialog.contains(previous) && previous.getClientRects().length &&
+              !previous.closest("[inert], :disabled")) previous.focus({ preventScroll: true });
+          else trigger.focus({ preventScroll: true });
+        };
+      }
       const restore = captureFocus() || pointerAdviceFocus;
       pointerAdviceFocus = undefined;
       return restore;
     },
-    runAction: runEditorAction
+    runAction: runMenuAction,
+    canOpen: () => !outline.showing() || !outline.composing()
   });
 
   function changeBuffer() {
@@ -1198,7 +1223,11 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     };
   }
 
+  let pointerOutlineFocus;
   document.addEventListener("pointerdown", event => {
+    const outlineMenuTrigger = outline.showing() && event.target.closest?.(".editor-menubar button");
+    pointerOutlineFocus = outlineMenuTrigger ? document.activeElement : undefined;
+    if (outlineMenuTrigger && outline.composing()) event.preventDefault();
     pointerFocus = event.target.closest?.(".editor-toolbar button, .advice-rail button") ? currentWritingFocus() : undefined;
     const field = document.activeElement;
     pointerAdviceFocus = event.target.closest?.(".editor-menubar button, #editor-advice-position") && field?.closest("#editor-advice")
@@ -1369,6 +1398,27 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     "editor-reference-picker": shortcuts.F6,
     "editor-advice-more": shortcuts["Control+O"]
   };
+
+  function menuOptions(options) {
+    if (!outline.showing()) return options;
+    const blocked = outline.navigationBlock();
+    const entries = options.map(option => {
+      if (!Array.isArray(option)) return option;
+      const [label, run, key, disabled, path, selected] = option;
+      return [label, run, key?.replace(/\bF9\b/, "").trim() || null,
+        disabled || Boolean(blocked) || selected || run === openOutlineHelp, path, selected];
+    });
+    return blocked ? [blocked, ...entries] : entries;
+  }
+
+  function runMenuAction(run) {
+    if (!outline.showing()) return runEditorAction(run);
+    const entry = editorBuffer();
+    outline.leaveForMenu().then(closed => {
+      if (closed && !root.hidden && active?.path === entry.path && state.session === entry.session &&
+          !composing && !pending && !flows.showingDecision()) runEditorAction(run);
+    }).catch(error => report(error.message));
+  }
 
   function runEditorAction(run) {
     menubar.close();
