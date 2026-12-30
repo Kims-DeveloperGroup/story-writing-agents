@@ -62,7 +62,7 @@ def run_file_command_on_host(
             elif status == "code_required":
                 detail, prompt = "Google 인증 코드: " + "•" * min(len(code), 40), "Enter 확인, Esc 취소"
             elif status == "authenticated":
-                detail, prompt = "로그인이 완료되었습니다. 원래 요청 확인 중", "Esc 취소"
+                detail, prompt = "로그인 완료, 원래 요청 확인 중", "Esc 취소"
             else:
                 detail, prompt = "이 작업의 경고를 확인하고 있습니다.", "Esc 취소"
             canvas.put(3, 2, detail)
