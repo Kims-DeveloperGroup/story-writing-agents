@@ -1569,7 +1569,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (result.pending === "auto-guide") {
       todoId = s.view.current_todo_id;
       s.focusReviewProgress = false;
-      s.focusReplyAfterTurn = false;
+      if (s.focusReplyAfterTurn === true) s.focusReplyAfterTurn = false;
     } else if (result.pending === "start-todo") {
       todoId = s.startIntent?.id;
     }
@@ -2202,7 +2202,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (waiting) {
       if (s.focusReviewProgress) {
         s.focusReviewProgress = false;
-        s.focusReplyAfterTurn = true;
+        s.focusReplyAfterTurn ||= true;
         composerPending.focus({ preventScroll: true });
       }
       composerPending.dataset.state = s.accepted ? "waiting" : "sending";
@@ -2216,9 +2216,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.guide.textContent = opinion?.mode === "reject" ? "거절 확인" : "전송";
     renderWaitingSummary(element("outline-composer-summary"), waiting ? s.progress?.reasoning_summary : "");
     if (!waiting && !s.action && s.focusReplyAfterTurn) {
+      const handoff = s.focusReplyAfterTurn;
       s.focusReplyAfterTurn = false;
       if (dialog.open && s.pane === "guide" &&
-          [document.body, dialog, composerPending].includes(document.activeElement)) reply.focus();
+          [document.body, dialog, composerPending].includes(document.activeElement)) {
+        if (handoff === true) reply.focus();
+        else {
+          if (reply.value === handoff.value) reply.setSelectionRange(...handoff.selection);
+          reply.focus({ preventScroll: true });
+        }
+      }
     }
     const authStatus = s.authentication?.status;
     const authPending = s.pending && ["required", "signing_in", "code_required"].includes(authStatus);
@@ -2740,6 +2747,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     if (options.opinion && (s.opinion !== options.opinion || !opinionAvailable(s))) return;
     const record = action === "edit-structured" ? s.record : null;
+    const focused = document.activeElement;
+    if (retrying && (focused === reply || focused?.dataset?.outlineRetryId === retrying.id)) {
+      s.focusReplyAfterTurn = {
+        retryId: retrying.id, value: reply.value,
+        selection: [reply.selectionStart, reply.selectionEnd, reply.selectionDirection]
+      };
+    }
     s.action = action;
     s.error = "";
     s.completionNotice = undefined;
@@ -3296,6 +3310,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     perform("resolve-recovery", { choice: control.dataset.outlineRecoveryChoice })
   ));
 
+  document.addEventListener("focusin", event => {
+    const handoff = current?.focusReplyAfterTurn;
+    if (handoff?.retryId && ![reply, dialog, composerPending].includes(event.target) &&
+        event.target.dataset?.outlineRetryId !== handoff.retryId) current.focusReplyAfterTurn = false;
+  });
   reply.addEventListener("compositionstart", () => { if (current) current.composingReply = true; });
   reply.addEventListener("compositionend", () => { if (current) current.composingReply = false; });
   reply.addEventListener("input", () => { if (current) render(current); });
