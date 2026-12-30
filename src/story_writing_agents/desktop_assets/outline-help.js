@@ -51,7 +51,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const actionLabels = { complete: "완료", defer: "보류", exclude: "제외", reopen: "다시 열기",
     keep_detail: "세부 내용 유지", omit_optional: "선택 사항 생략" };
   const providerActions = new Set(["guide", "propose", "reevaluate", "review-items", "start-todo", "auto-guide",
-    "retry-auto-guide", "discuss", "follow-up", "add", "transform"]);
+    "retry-auto-guide", "retry-request", "discuss", "follow-up", "add", "transform"]);
   const automaticWrites = new Set(["add", "transform"]);
   const evaluations = new Set(["reevaluate", "transform"]);
   const reviewActions = new Set(["reevaluate", "confirm-completion"]);
@@ -889,6 +889,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     discuss: "추가 논의", completion: "완성 확인" };
   const historyRecordIds = view => new Set([...(view?.history_refs || []).map(item => item.record_id),
     ...(view?.proposal_history || []).map(item => item.history_record_id).filter(Boolean)]);
+  const retryRequests = s => s.view?.retry_requests || [];
+  const retryFailures = s => s.view?.retry_failures || [];
+  const retryRequest = (s, id) => retryRequests(s).find(retry => retry.id === id);
+  const retryOwnedByTurn = (retry, turn) => (turn.id && retry.request_id === turn.id) ||
+    (retry.record_id && turn.recordIds?.includes(retry.record_id));
 
   function cardRecord(s, id) {
     return s.view?.proposal_history?.find(item => item.edit.id === id) ||
@@ -1042,7 +1047,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       item.item_review && item.todo_id && item.todo_id !== s.view?.current_todo_id &&
         !(s.view?.item_review?.changed || []).some(scope => item.scopes?.includes(scope)) :
       item.action === "rejected");
-    const visible = !s.pending && !conflict(s) ? records : [];
+    const inlineProposals = new Set(retryRequests(s).filter(retry => retry.proposal_id &&
+      (retry.operation === "follow-up" || retry.operation === "review-items")).map(retry => retry.proposal_id));
+    const visible = !s.pending && !conflict(s) ? records.filter(item => !inlineProposals.has(item.proposal_id)) : [];
     const key = JSON.stringify([visible, disabled, s.labelSignature]);
     const field = applied ? "appliedRetriesKey" : "feedbackRetriesKey";
     if (s[field] === key) return target.childElementCount > 0;
@@ -1258,6 +1265,34 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return name + (consonant && consonant !== 8 ? "으로 전환" : "로 전환");
   }
 
+  function placeRetryFailures(s, shown, failures) {
+    const local = new Map(s.localTurns.filter(turn => turn.id).map(turn => [turn.id, turn]));
+    const historyOrder = (s.view?.history_refs || []).map(ref => ref.record_id);
+    const visibleIds = new Set(shown.map(turn => turn.id));
+    const byAnchor = new Map();
+    for (const failure of failures) {
+      let anchor = failure.after_record_id ?? null;
+      if (anchor && !visibleIds.has(anchor)) {
+        const index = historyOrder.indexOf(anchor);
+        anchor = index < 0 ? undefined : historyOrder.slice(0, index).findLast(id => visibleIds.has(id)) ?? null;
+      }
+      if (!byAnchor.has(anchor)) byAnchor.set(anchor, []);
+      byAnchor.get(anchor).push({
+        id: failure.id, failureId: failure.id, text: failure.record_id ? null : failure.text,
+        error: failure.error, state: failure.state,
+        phase: ["reevaluate", "confirm-completion"].includes(failure.operation) ? "outline_review" : null,
+        action: ["start-todo", "auto-guide"].includes(failure.operation) ? "start" : null,
+        work_key: failure.todo_id ? "todo:" + failure.todo_id : null,
+        scrollId: local.get(failure.request_id)?.scrollId
+      });
+    }
+    return [
+      ...(byAnchor.get(null) || []),
+      ...shown.flatMap(turn => [turn, ...(turn.id ? byAnchor.get(turn.id) || [] : [])]),
+      ...(byAnchor.get(undefined) || [])
+    ];
+  }
+
   function drawTranscript(s) {
     const records = s.view?.proposal_history || [];
     const itemReviews = new Map((s.view?.item_review?.results || []).map(item => [item.id, item]));
@@ -1271,6 +1306,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const pendingReplies = new Map(s.liveResponses);
     const byRecord = new Map([...pendingReplies.values()].filter(item => item.record_id)
       .map(item => [item.record_id, item]));
+    const eligible = retryRequests(s);
+    const unavailable = s.historyUnavailable ? eligible.filter(retry => retry.record_id &&
+      !represented.has(retry.record_id) && !byRecord.has(retry.record_id) && !itemReviews.has(retry.record_id)) : [];
+    const failures = [...retryFailures(s), ...unavailable];
+    const fallbackRequests = new Set(failures.map(failure => failure.request_id).filter(Boolean));
+    const byRetryId = new Map(eligible.map(retry => [retry.id, retry]));
+    const byRetryRecord = new Map(eligible.filter(retry => retry.record_id).map(retry => [retry.record_id, retry]));
+    const byRetryRequest = new Map(eligible.filter(retry => retry.request_id).map(retry => [retry.request_id, retry]));
     const shown = visibleTurns.map(turn => {
       const liveReply = byRecord.get(turn.id);
       if (!liveReply) return turn;
@@ -1290,7 +1333,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     });
     for (const turn of s.localTurns) {
       if (turn === s.currentTurn && currentRecords.some(id => represented.has(id))) continue;
-      shown.push(turn);
+      const retry = byRetryRequest.get(turn.id);
+      if (retry?.record_id && itemReviews.has(retry.record_id) && !represented.has(retry.record_id)) {
+        shown.push({ id: retry.record_id, state: turn.state, error: turn.error });
+      } else if (!fallbackRequests.has(turn.id) && !(retry?.record_id && represented.has(retry.record_id))) shown.push(turn);
       for (const reply of pendingReplies.values()) {
         if (reply.request_id !== turn.id) continue;
         shown.push(liveTurn(reply));
@@ -1298,18 +1344,20 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
     }
     shown.push(...Array.from(pendingReplies.values(), liveTurn));
+    const turns = placeRetryFailures(s, shown, failures);
     const activeId = proposalCurrent(s) ? s.view.proposed_edit.id : null;
     const history = new Map((s.view?.history_refs || []).map(ref => [ref.record_id, ref.historical_scope]));
     const resumedResponse = s.view?.discussion_restored && s.guidance?.response_record_id;
     const reviewedScopes = new Set([...itemReviews.values()].flatMap(result => result.items.map(item => item.scope)));
     const reviewFreshness = [...reviewedScopes].map(scope => sectionState(s, scope)?.review_state);
-    const signature = JSON.stringify([shown, records, [...history], activeId, [...itemReviews], changed, reviewFreshness,
-      s.labelSignature, s.todoSignature, currentRecords, s.currentTurn?.accepted, resumedResponse]);
+    const signature = JSON.stringify([turns, eligible, records, [...history], activeId, [...itemReviews], changed,
+      reviewFreshness, s.labelSignature, s.todoSignature, currentRecords, s.currentTurn?.accepted, resumedResponse]);
     if (s.transcriptSignature !== signature) {
       const scroll = s.dialogueScroll;
       const focused = document.activeElement;
       const activeControl = focused?.dataset.outlineProposalControl;
       const detailFocus = focused?.dataset.outlineReviewDetail;
+      const retryFocus = focused?.dataset.outlineRetryId;
       const staticFocused = proposalCard.contains(focused);
       if (proposalCard.parentElement !== proposalFallback) proposalFallback.append(proposalCard);
       transcript.replaceChildren();
@@ -1339,11 +1387,30 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         renderedReviews.add(review.id);
         return key;
       }
+      function appendFailure(turn, key, retry) {
+        const detail = retry?.error || turn.error;
+        if (!retry && !detail && !["failed", "cancelled", "interrupted"].includes(turn.state)) return null;
+        const errorKey = "error:" + (retry?.id || turn.failureId || key);
+        if (!retry) markDialogueItem(node("p", detail || "요청 미완료", "error"), errorKey);
+        else {
+          const row = node("div", undefined, "outline-request-failure");
+          if (detail && detail !== "요청 미완료") row.append(node("p", detail, "error"));
+          const control = button("요청 재시도", () => perform("retry-request", { retry_id: retry.id }));
+          control.dataset.outlineRetryId = retry.id;
+          row.append(control);
+          markDialogueItem(row, errorKey);
+        }
+        return errorKey;
+      }
       scroll.latest = [];
-      for (const turn of shown) {
+      for (const turn of turns) {
+        const retry = turn.failureId ? byRetryId.get(turn.failureId) :
+          turn.scrollId ? byRetryRequest.get(turn.id) : byRetryRecord.get(turn.id);
         const review = itemReviews.get(turn.id);
         if (review) {
-          if (!renderedReviews.has(review.id)) scroll.latest = [appendReview(review)];
+          if (!renderedReviews.has(review.id)) {
+            scroll.latest = [appendReview(review), appendFailure(turn, turn.id, retry)].filter(Boolean);
+          }
           continue;
         }
         const key = turn.scrollId || turn.id;
@@ -1380,13 +1447,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           entry.push(response);
           appendOutput(card, response, turn.state === "completed" && !historical ? turn.output_work_key : null);
         }
-        if (turn.error || ["failed", "cancelled", "interrupted"].includes(turn.state)) {
-          const error = "error:" + key;
-          entry.push(error);
-          markDialogueItem(node("p", turn.error || "요청 미완료", "error"), error);
-        }
         const linked = records.find(record => record.edit.id === turn.proposal_id && record.history_record_id === turn.id);
         if (linked && !seen.has(linked.edit.id)) entry.push(appendProposal(linked, true, turn.output_work_key));
+        const failure = appendFailure(turn, key, retry);
+        if (failure) entry.push(failure);
         if (entry.length) scroll.latest = entry;
       }
       const hasTurnStart = scroll.latest.length > 0;
@@ -1397,7 +1461,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       for (const review of itemReviews.values()) {
         if (renderedReviews.has(review.id)) continue;
         const key = appendReview(review);
-        if (!hasTurnStart) scroll.latest = [key];
+        const failure = appendFailure({}, review.id, byRetryRecord.get(review.id));
+        if (!hasTurnStart) scroll.latest = [key, failure].filter(Boolean);
       }
       s.transcriptSignature = signature;
       if (staticFocused && focused.isConnected && !focused.hidden) focused.focus({ preventScroll: true });
@@ -1405,8 +1470,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         control.dataset.outlineProposalControl === activeControl)?.focus({ preventScroll: true });
       else if (detailFocus) [...transcript.querySelectorAll("[data-outline-review-detail]")].find(control =>
         control.dataset.outlineReviewDetail === detailFocus)?.focus({ preventScroll: true });
+      else if (retryFocus) [...transcript.querySelectorAll("[data-outline-retry-id]")].find(control =>
+        control.dataset.outlineRetryId === retryFocus)?.focus({ preventScroll: true });
     }
-    for (const control of transcript.querySelectorAll("[data-outline-proposal-control]")) {
+    for (const control of transcript.querySelectorAll("[data-outline-proposal-control], [data-outline-retry-id]")) {
       control.disabled = busy(s) || Boolean(s.pending || s.opinion) || conflict(s);
     }
   }
@@ -1462,14 +1529,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function queueDialogueResult(s, turn, settled) {
     if (turn.scrollGroup !== s.historyGroup) return;
+    const retryKeys = retryRequests(s).filter(retry => retryOwnedByTurn(retry, turn)).map(retry => "error:" + retry.id);
     const keys = turn.state === "failed"
-      ? ["error:" + turn.scrollId, ...(turn.recordIds || []).map(id => "error:" + id)]
+      ? [...retryKeys, "error:" + turn.scrollId, ...(turn.recordIds || []).map(id => "error:" + id)]
       : [
         ...(settled?.responses || []).filter(item => item.response_id && item.response && item.response_metadata)
           .map(item => item.record_id || item.response_id).reverse().flatMap(id => ["reply:" + id, "review:" + id]),
         ...(turn.response ? ["reply:" + turn.scrollId] : []),
         ...dialogueResultKeys(s.view).filter(key => !turn.resultBaseline.has(key)),
-        ...(turn.recordIds || []).flatMap(id => ["reply:" + id, "review:" + id])
+        ...(turn.recordIds || []).flatMap(id => ["reply:" + id, "review:" + id]),
+        ...retryKeys
       ];
     if (keys.length) s.dialogueScroll.target = { kind: turn.state === "failed" ? "error" : "result", keys };
   }
@@ -1482,7 +1551,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.currentTurn = { text, response: null, accepted: false, state: "sending", operation,
       answerCount: s.view.answers.length, baseline: [...historyRecordIds(options.previousView || s.view)],
       targetSerial: s.targetSerial,
-      todoId: args.todo_id, opinion: options.opinion, opinionText: options.opinionText,
+      todoId: args.todo_id, retryOperation: options.retryOperation, opinion: options.opinion, opinionText: options.opinionText,
       scrollId: "local-" + ++scroll.serial, scrollGroup: s.historyGroup, resultBaseline: new Set(dialogueResultKeys(s.view)) };
     s.accepted = false;
     s.localTurns.push(s.currentTurn);
@@ -1500,7 +1569,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (result.pending === "auto-guide") {
       todoId = s.view.current_todo_id;
       s.focusReviewProgress = false;
-      s.focusReplyAfterTurn = false;
+      if (s.focusReplyAfterTurn === true) s.focusReplyAfterTurn = false;
     } else if (result.pending === "start-todo") {
       todoId = s.startIntent?.id;
     }
@@ -1552,13 +1621,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     const loaded = new Set(s.turns.map(item => item.id));
     if (turn.recordIds.some(id => loaded.has(id))) s.localTurns = s.localTurns.filter(item => item !== turn);
-    if (turn.operation === "start-todo" && turn.todoId) {
+    if (turn.todoId && (turn.operation === "start-todo" || turn.retryOperation === "start-todo")) {
       if (turn.state === "failed") s.failedTodoStarts.add(turn.todoId);
       else s.failedTodoStarts.delete(turn.todoId);
     }
     if (turn.state === "failed") {
       if (turn.opinion) restoreOpinion(s, turn.opinion, turn.opinionText, turn.error);
-      else if (turn.text && !reply.value && s.view.answers.length <= turn.answerCount) reply.value = turn.text;
+      else if (turn.text && !reply.value && s.view.answers.length <= turn.answerCount &&
+          ![...retryRequests(s), ...retryFailures(s)].some(retry => retryOwnedByTurn(retry, turn))) reply.value = turn.text;
     }
     if (turn.state === "completed" && turn.operation === "propose") s.requestEdit = false;
     queueDialogueResult(s, turn, settled);
@@ -1968,7 +2038,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const activeRefs = (view?.history_refs || []).filter(ref => ref.work_key === "todo:" + activeTodo?.id);
     const failedFirstTurn = activeTodo && (view.auto_guide_retry_todo_id === activeTodo.id ||
       s.failedTodoStarts.has(activeTodo.id) || activeRefs.length && !activeRefs.some(ref => ref.plot_accepted));
-    controls["retry-start-todo"].hidden = !failedFirstTurn || waiting || recovering || view?.work_paused;
+    const inlineFirstGuide = activeTodo && retryRequests(s).some(retry => retry.todo_id === activeTodo.id &&
+      ["start-todo", "auto-guide"].includes(retry.operation));
+    controls["retry-start-todo"].hidden = !failedFirstTurn || inlineFirstGuide || waiting || recovering || view?.work_paused;
     controls["retry-start-todo"].disabled = reviewing || recovering;
     element("outline-work-paused").hidden = !view?.work_paused;
     const recordedGuidance = s.turns.some(turn => turn.response) || s.localTurns.some(turn => turn.response);
@@ -2130,7 +2202,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (waiting) {
       if (s.focusReviewProgress) {
         s.focusReviewProgress = false;
-        s.focusReplyAfterTurn = true;
+        s.focusReplyAfterTurn ||= true;
         composerPending.focus({ preventScroll: true });
       }
       composerPending.dataset.state = s.accepted ? "waiting" : "sending";
@@ -2144,9 +2216,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls.guide.textContent = opinion?.mode === "reject" ? "거절 확인" : "전송";
     renderWaitingSummary(element("outline-composer-summary"), waiting ? s.progress?.reasoning_summary : "");
     if (!waiting && !s.action && s.focusReplyAfterTurn) {
-      s.focusReplyAfterTurn = false;
-      if (dialog.open && s.pane === "guide" &&
-          [document.body, dialog, composerPending].includes(document.activeElement)) reply.focus();
+      const handoff = s.focusReplyAfterTurn;
+      const canReturnFocus = dialog.open &&
+        [document.body, dialog, composerPending].includes(document.activeElement);
+      if (handoff === true) {
+        s.focusReplyAfterTurn = false;
+        if (canReturnFocus && s.pane === "guide") reply.focus();
+      } else if (!canReturnFocus || recovering || s.referencePicker || (compact.matches && s.pane !== "guide")) {
+        s.focusReplyAfterTurn = false;
+      } else if (!reply.disabled && reply.getClientRects().length) {
+        s.focusReplyAfterTurn = false;
+        if (reply.value === handoff.value) reply.setSelectionRange(...handoff.selection);
+        reply.focus({ preventScroll: true });
+      }
     }
     const authStatus = s.authentication?.status;
     const authPending = s.pending && ["required", "signing_in", "code_required"].includes(authStatus);
@@ -2649,6 +2731,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       return;
     }
     if (!s?.view) return;
+    const retrying = action === "retry-request" ? retryRequest(s, args.retry_id) : null;
+    if (action === "retry-request" && !retrying) return;
     const chosenTodo = args.todo_id ? s.view.todos.find(todo => todo.id === args.todo_id) : null;
     const replacingGuide = action === "start-todo" && canReplaceAutomaticGuide(s, chosenTodo);
     const finishingGuide = action === "finish-work" && s.pending === "auto-guide";
@@ -2666,11 +2750,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     if (options.opinion && (s.opinion !== options.opinion || !opinionAvailable(s))) return;
     const record = action === "edit-structured" ? s.record : null;
+    const focused = document.activeElement;
+    if (retrying && (focused === reply || focused?.dataset?.outlineRetryId === retrying.id)) {
+      s.focusReplyAfterTurn = {
+        retryId: retrying.id, value: reply.value,
+        selection: [reply.selectionStart, reply.selectionEnd, reply.selectionDirection]
+      };
+    }
     s.action = action;
     s.error = "";
     s.completionNotice = undefined;
     if (action === "follow-up") s.feedbackProposalId = args.proposal_id;
-    if (!replacingGuide) beginTurn(s, action, args, options);
+    if (!replacingGuide && !retrying) beginTurn(s, action, args, options);
     if (providerAction(s, action)) {
       s.historyWarning = "";
       reportHistoryWarning?.("");
@@ -2739,6 +2830,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           record && record.revision !== s.view.revision)) {
         throw new Error("초안이 변경되었습니다. 현재 기록을 다시 확인하세요.");
       }
+      if (retrying && !retryRequest(s, retrying.id)) return;
+      if (retrying) beginTurn(s, action, { todo_id: retrying.todo_id }, { retryOperation: retrying.operation });
       if (replacingGuide && !s.pending) beginTurn(s, action, args, options);
       const prior = s.pending;
       const submitted = qualified(s);
@@ -2926,6 +3019,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   async function select(pane) {
     const s = current;
     if (!s?.view || s.referencePicker || conflict(s) || draftComposition(s)) return;
+    if (pane !== "guide" && s.focusReplyAfterTurn?.retryId) s.focusReplyAfterTurn = false;
     s.pane = pane;
     if (pane === "draft" || pane === "context") s.reader = pane;
     if (pane === "todo" && !compact.matches) s.todosOpen = true;
@@ -3220,6 +3314,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     perform("resolve-recovery", { choice: control.dataset.outlineRecoveryChoice })
   ));
 
+  document.addEventListener("focusin", event => {
+    const handoff = current?.focusReplyAfterTurn;
+    if (handoff?.retryId && ![reply, dialog, composerPending].includes(event.target) &&
+        event.target.dataset?.outlineRetryId !== handoff.retryId) current.focusReplyAfterTurn = false;
+  });
   reply.addEventListener("compositionstart", () => { if (current) current.composingReply = true; });
   reply.addEventListener("compositionend", () => { if (current) current.composingReply = false; });
   reply.addEventListener("input", () => { if (current) render(current); });
