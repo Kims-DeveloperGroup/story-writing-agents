@@ -13,7 +13,7 @@ from .writing_outline import OutlineEdit, OutlineView
 from .writing_ui_text import progress_label, response_metadata_payload, status_label as ui_status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlineLine, OutlinePane, OutlinePicker, wrapped
 from .writing_outline_terminal_review import (
-    evaluation_label, paint_information, paint_todos, section_name, section_summary, status_label, work_label,
+    evaluation_label, paint_information, paint_todos, section_name, section_summary, selected_todo, status_label, work_label,
 )
 
 
@@ -100,14 +100,18 @@ class OutlinePresentation:
             self._paint_recovery(frame, top, footer, wide)
         elif wide:
             plot_left = 1 + frame.width - 35
+            plot = OutlinePane("guide", plot_left, top, 35, footer)
             outline_left = 23 if self.todo_expanded else 1
             if self.todo_expanded:
-                self._paint_pane(frame, OutlinePane("todo", 1, top, 21, footer))
+                current = selected_todo(view, view.current_todo_id)
+                visible = current is not None and self._current_work_title(plot, current.task)[1]
+                self._paint_pane(frame, OutlinePane("todo", 1, top, 21, footer),
+                                 current_work_visible=visible)
             for divider in (22, plot_left - 1) if self.todo_expanded else (plot_left - 1,):
                 for row in range(top, footer):
                     canvas.put(row, divider, "│", 1, ink="divider")
             self._paint_pane(frame, OutlinePane(self.document_tab, outline_left, top, plot_left - outline_left - 1, footer))
-            self._paint_pane(frame, OutlinePane("guide", plot_left, top, 35, footer))
+            self._paint_pane(frame, plot)
         else:
             self._paint_pane(frame, OutlinePane(self.tab, 1, top, frame.width, footer))
         self._paint_footer(frame, wide)
@@ -180,13 +184,14 @@ class OutlinePresentation:
         caption = "Tab / Shift+Tab 초점 · PgUp / PgDn 스크롤" if wide else "PgUp/PgDn · Tab 초점 전환"
         frame.canvas.put(footer + 1, 1, caption, frame.width, ink="muted")
 
-    def _paint_pane(self, frame: OutlineFrame, pane: OutlinePane) -> None:
+    def _paint_pane(self, frame: OutlineFrame, pane: OutlinePane, *, current_work_visible: bool = False) -> None:
         frame.panes.append(pane)
         if pane.name == "guide":
             self._paint_guide(frame, pane)
         elif pane.name == "todo":
             paint_todos(frame, pane, identity=self.selected_todo, focused=self.tab == pane.name,
-                        scroll=self.scroll, reveal=self.reveal_todo, mutable=self.mutable, pending=self.pending)
+                        scroll=self.scroll, reveal=self.reveal_todo, mutable=self.mutable, pending=self.pending,
+                        current_work_visible=current_work_visible)
         elif pane.name in ("context", "sections", "warnings"):
             paint_information(frame, pane, focused=self.tab == pane.name, scroll=self.scroll,
                               warnings=self.warnings, history_warning=self.history_warning,
@@ -336,12 +341,17 @@ class OutlinePresentation:
             lines += wrapped(self.submitted, width)
         return lines
 
+    def _current_work_title(self, pane: OutlinePane, task: str) -> tuple[list[OutlineLine], bool]:
+        lines = wrapped(f"현재 작업: {task}", pane.width)
+        capacity = max(0, min(pane.bottom - pane.top - 3, 1 if self.pending else 2))
+        return lines[:capacity], len(lines) <= capacity
+
     def _paint_guide(self, frame: OutlineFrame, pane: OutlinePane) -> None:
         view = frame.view
         focus = self.target_scope or view.current_section or (
             view.guidance.focus.section if view.guidance and view.guidance.focus else None
         )
-        current = next((todo for todo in view.todos if todo.id == view.current_todo_id), None)
+        current = selected_todo(view, view.current_todo_id) if not view.work_paused else None
         recommended = next((todo for todo in view.todos if todo.id == view.recommended_todo_id), None)
         heading = "플롯 · " + (section_name(current.scope, view) if current else section_name(focus, view)) if current or focus else "플롯"
         if view.work_paused:
@@ -358,9 +368,11 @@ class OutlinePresentation:
                 lines.append(OutlineLine(actions=((f"start_recommended:{recommended.id}", "[추천 작업 시작]"),)))
         if current is not None:
             # Keep current work available even when older dialogue is scrolled.
-            if field_row - pane.top >= 5:
-                frame.canvas.put(pane.top + 1, pane.left, "현재 · " + current.task, pane.width, ink="muted")
-                pane = OutlinePane(pane.name, pane.left, pane.top + 1, pane.width, pane.bottom)
+            title, _ = self._current_work_title(pane, current.task)
+            for offset, line in enumerate(title, start=1):
+                frame.canvas.put(pane.top + offset, pane.left, line.text, pane.width, ink="muted")
+            if title:
+                pane = OutlinePane(pane.name, pane.left, pane.top + len(title), pane.width, pane.bottom)
         elif focus:
             lines = wrapped(f"대상 · {section_name(focus, view)}", pane.width, ink="accent") + lines
         if self.queued_review:
