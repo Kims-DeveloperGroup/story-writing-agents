@@ -1846,6 +1846,8 @@ print(f"SHELL_VALUE={input('shell> ')}")
 
 
     def _exercise_markdown_editor_pty(self) -> None:
+        from hashlib import sha256
+
         outline = (
             "## Plot Progression\r\n가나다라 A sequence.\r\n## Conflict\r\nA risk.\r\n"
             "## Ending\r\nA result.\r\n## Required Setup\r\nAn opening.\r\n"
@@ -1975,7 +1977,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
 
         try:
             probe.resize(38, 22)
-            probe.wait_for_text("저장됨")
+            probe.wait_for_text("Saved · rev " + sha256(outline.encode("utf-8")).hexdigest()[:12])
             mark = probe.output_mark()
             probe.send_bytes(b"\x1b[B\x1b[C\x1b[C")
             probe.wait_for_text("가나 다라 A sequence.", after=mark,
@@ -2004,7 +2006,7 @@ print("EDITOR_LEGACY_RESTORED", flush=True)
             send_expect(b"\x1b[B\r1-999\r", "Enter a range within")
             send_expect(b"\x01\x1b[C\x1b[C\x0b3\r\x1b[18~", "Fixture range review")
             send_expect(b"\x1b", "A sequence.", fresh=True)
-            send_expect(b"\x1b[20~", "저장됨", fresh=True)
+            send_expect(b"\x1b[20~", "Saved · rev " + sha256(edited.encode("utf-8")).hexdigest()[:12], fresh=True)
             probe.send_interrupt()
             probe.wait_for_text("EDITOR_PTY_RESTORED")
             probe.wait_for_text("EDITOR_LEGACY_VIEW")
