@@ -6848,7 +6848,7 @@ class CliTests(unittest.TestCase):
             outline("propose", revision=explained["revision"], request="더 구체적으로 고쳐 주세요.")
             failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
             self.assertEqual(outline("document", source="draft")["buffer"], draft)
-            self.assertEqual(retry_entry(failed, "propose")["text"], "더 구체적으로 고쳐 주세요.")
+            self.assertIsNone(retry_entry(failed, "propose")["text"])
             proposal_fails = False
             retry_failed(failed, "propose")
             try:
