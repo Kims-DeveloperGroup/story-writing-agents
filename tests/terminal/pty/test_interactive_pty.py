@@ -2342,7 +2342,7 @@ view.page("Fixture response", ("Fixture body", ResponseMetadata("gpt-5.4", "high
         compact_wait("에이전트 표시")
         compact_wait("[저장] <Ctrl+S>")
         closed = compact_rows()
-        self.assertRegex(closed[4], _cell_text('^┌─문서: 전체 개요 <Shift\\+Tab>──────┐'))
+        self.assertRegex(closed[4], _cell_text('^┌─문서: 전체 개요 <Shift\\+Tab>───────┐'))
         self.assertTrue(all(line[0] == line[36] == "│" for line in closed[5:10]))
         self.assertEqual(closed[9][2:17], _cell_text("[저장] <Ctrl+S>"))
         self.assertEqual(closed[10][:37], "├" + "─" * 35 + "┤")
