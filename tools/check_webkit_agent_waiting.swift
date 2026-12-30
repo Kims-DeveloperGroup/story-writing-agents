@@ -1285,7 +1285,6 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         if (scenario === 'outline-structured-small') return await tinyLayout();
         if (scenario === 'outline-work-selection') {
             await milestone('selection, first-turn failure, retry and return');
-            await openHelp();
             await pane('todo');
             const active = id => todo(id)?.hasAttribute('data-current');
             const plot = () => observe().then(snapshot => snapshot.plot_requests);
