@@ -388,26 +388,24 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const todos = groups.get(scope);
         if (!todos?.length) continue;
         const group = node("section", null, "outline-todo-group");
-        const activeTodos = todos.filter(remaining);
-        const required = activeTodos.filter(todo => todo.importance === "required").length;
-        const improvements = activeTodos.length - required;
-        const held = activeTodos.filter(todo => todo.status === "deferred").length;
-        const count = countsText({
-          required_remaining: required, improvement_remaining: improvements, deferred_remaining: held
-        });
-        group.append(node("h4", sectionName(s, scope)));
-        if (count) {
-          const summary = node("p", count);
-          summary.toggleAttribute("data-held", held > 0);
-          group.append(summary);
-        }
+        const heading = node("div", null, "outline-todo-group-heading");
+        heading.append(node("h4", sectionName(s, scope)),
+          node("span", `${todos.filter(remaining).length}건 남음`, "outline-todo-count"));
+        group.append(heading);
         for (const todo of todos) {
           const importance = todo.importance === "required" ? "필수" : "개선";
           const row = button("", () => chooseTodo(s, todo), "quiet outline-todo-row");
-          const markers = [importance, todoLabels[todo.status],
-            todo.id === activeId && "현재 작업",
-            todo.id === s.selectedTodoId && "선택됨"].filter(Boolean);
-          row.append(node("span", todo.task, "outline-todo-task"), node("span", markers.join(" · "), "outline-task-meta"));
+          const metadata = node("span", null, "outline-task-meta");
+          const status = node("span", todoLabels[todo.status], "outline-todo-status");
+          status.dataset.status = todo.status;
+          if (todo.status === "completed") {
+            const check = node("span", "✓", "outline-todo-check");
+            check.setAttribute("aria-hidden", "true");
+            status.prepend(check);
+          }
+          metadata.append(node("span", importance, "outline-todo-importance"), status);
+          if (todo.id === activeId) metadata.append(node("span", "현재 작업", "outline-todo-current"));
+          row.append(node("span", todo.task, "outline-todo-task"), metadata);
           row.toggleAttribute("data-current", todo.id === activeId);
           row.dataset.outlineTodoId = todo.id;
           row.dataset.importance = todo.importance;
