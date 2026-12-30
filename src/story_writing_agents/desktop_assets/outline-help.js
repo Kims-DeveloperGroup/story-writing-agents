@@ -1251,18 +1251,27 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     rememberGuidePosition(scroll, view);
   }
 
-  function transitionLabel(s, workKey) {
+  function transitionWork(s, workKey) {
+    if (!workKey) return null;
     const todoId = workKey.startsWith("todo:") ? workKey.slice(5) : null;
-    const todo = s.view?.todos.find(item => item.id === todoId);
-    const scope = todo?.scope || (workKey.startsWith("scope:") ? workKey.slice(6) : null);
+    const todo = todoId && s.view?.todos.find(item => item.id === todoId);
+    const structuralScope = todoId?.startsWith("structure:") ? todoId.slice(10) : null;
+    const directScope = workKey.startsWith("scope:") ? workKey.slice(6) : null;
+    const scope = todo?.scope || directScope || structuralScope;
     if (!scope || (!todo && scope === "overall")) return null;
     const item = sectionState(s, scope);
+    if (!item && !s.scopeLabels.has(scope) && !Object.hasOwn(sectionLabels, scope)) return null;
     const name = (item ? ownSectionName(s, item, Boolean(item.parent)) :
-      sectionName(s, scope).split(" › ").at(-1))?.trim();
+      sectionName(s, scope).split(" › ").at(-1)).trim();
     if (!name) return null;
     const ending = name.charCodeAt(name.length - 1) - 0xAC00;
     const consonant = ending >= 0 && ending < 11172 ? ending % 28 : 0;
-    return name + (consonant && consonant !== 8 ? "으로 전환" : "로 전환");
+    return {
+      // A structural TODO and direct work on its exact scope share one dialogue group.
+      identity: structuralScope === scope ? "scope:" + scope : workKey,
+      title: name + (consonant && consonant !== 8 ? "으로 전환" : "로 전환"),
+      description: todo?.task?.trim()
+    };
   }
 
   function placeRetryFailures(s, shown, failures) {
@@ -1364,12 +1373,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const seen = new Set();
       let lastWork = null;
       function appendOutput(card, key, workKey) {
-        const label = workKey && transitionLabel(s, workKey);
-        if (label) {
-          if (lastWork && lastWork !== workKey) {
-            markDialogueItem(node("p", label, "outline-work-transition"), "transition:" + key);
+        const work = transitionWork(s, workKey);
+        if (work) {
+          if (lastWork && lastWork !== work.identity) {
+            const divider = node("div", undefined, "outline-work-transition");
+            const title = node("p", undefined, "outline-work-transition-title");
+            title.append(node("span", work.title));
+            divider.append(title);
+            if (work.description) divider.append(node("p", work.description, "outline-work-transition-description"));
+            markDialogueItem(divider, "transition:" + key);
           }
-          lastWork = workKey;
+          lastWork = work.identity;
         }
         markDialogueItem(card, key);
       }
