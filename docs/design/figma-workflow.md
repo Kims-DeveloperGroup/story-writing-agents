@@ -335,10 +335,11 @@ The **WebKit visual validation** workflow first plans against the pinned PR merg
 Shared desktop inputs select the full registered pilot; unclassified desktop assets select
 the pilot and appear as unmapped. Unrelated changes do not schedule macOS. Impacted runs
 publish the exact plan and native measurements; deliberate scratch-page drift verifies the
-probe on tooling changes. The protected **Acceptance gate** verifies the current base, HEAD,
-merge tree and exact expected cases against the same successful Actions attempt. It accepts
-neither an expired or missing artifact nor a report for another candidate. This does not replace
-independent design QA, the ordinary package checks or the final pre-merge preflight.
+probe on tooling changes. The protected **Acceptance gate** verifies the current base, HEAD, merge tree and
+exact expected cases. The standard route uses the successful plan and measurement
+of the same Actions attempt. Evidence must be accessible and apply to the current
+candidate. Independent design QA, package checks and the final pre-merge preflight
+are separate acceptance requirements.
 
 When the visual workflow or its producers change, or when a newer `main` requires a fresh
 merge snapshot, dispatch the workflow from `main` for the same-repository PR:
@@ -352,6 +353,37 @@ If the trusted producer cannot measure the new contract, do not add an exception
 producer change from adoption of the new expectations so the old producer remains compatible
 until the new one is integrated. Rerun all jobs rather than only the failed job so both
 artifacts share one attempt.
+
+When the current manually dispatched run from `main` has a successful planning
+job and GitHub cancels its measurement job before assigning any macOS runner, a
+repository administrator may submit local measurements. An active run or a job
+that ran and failed requires normal hosted recovery. Fetch the PR merge checkout
+and use the `main` revision's Swift probe and verifier, the merge checkout's
+desktop assets, and the same run attempt's `plan.json`:
+
+```sh
+swift "$trusted/tools/check_webkit_document_rail.swift" \
+  "$candidate/src/story_writing_agents/desktop_assets/index.html" plan.json measurements.json
+node "$trusted/.github/scripts/visual-contracts.mjs" check plan.json measurements.json
+```
+
+The administrator records the local host and actual result in a comment on the
+same PR and includes exactly one fenced evidence block. Use the actual run and
+attempt numbers and insert the complete JSON objects:
+
+````markdown
+```webkit-visual-evidence
+{"runId":123456,"attempt":1,"plan":{},"measurements":{}}
+```
+````
+
+Under the PR's **Verification** heading, add `Local WebKit visual evidence:
+<comment URL>` as a single Markdown line. Post a new comment for corrections.
+The gate checks the comment's current administrator identity, the current run
+attempt, the GitHub plan, the candidate base, head and merge tree, and all
+measurements. It rejects a comment after editing or deletion. A newer run or a
+different checkout requires current evidence. The local route continues to
+require baseline approval when applicable and the other acceptance checks.
 
 For a changed baseline, link the maintainer's PR comment under
 `Visual contract approval: <comment URL>`. The comment records the independently verified
