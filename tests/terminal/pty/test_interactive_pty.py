@@ -4368,7 +4368,7 @@ raise SystemExit(main())
         process.wait_for_text("", readiness=lambda: "<PgDn>" in rows()[22])
         execution_rows = rows()[13:22]
         select(b"\x1b[6~", "<PgUp>")
-        self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), _cell_text('요청한 제공자.*응답 제한 시간: 173(?:\\.0)? s.*로컬 소요 시간\\(호출\\) · (?:< )?\\d+\\.\\d{3} s.*언어: KO'))
+        self.assertRegex(" ".join(line[87:].strip(" │┃") for line in execution_rows + rows()[13:22]), _cell_text('요청한 제공자.*응답 제한 시간: 173(?:\\.0)? s.*로컬 소요 시간\\(호출\\): (?:< )?\\d+\\.\\d{3} s.*언어: KO'))
         select(b"\x1b", "실행 정보")
         select(b"\x1b[B" * 2, "제공자가")
         select(b"\r", "fixture-turn")
