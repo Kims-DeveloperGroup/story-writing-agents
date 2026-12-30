@@ -301,6 +301,22 @@ test('deleting the linked design review invalidates acceptance through the comme
     ['pending', 'failure']);
 });
 
+test('a changed linked local WebKit approval triggers current visual evaluation', t => {
+  const model = records();
+  model.pr.changed_files = 1;
+  model.pr.base.repo = { id: 42 };
+  model.pr.head.repo.id = 42;
+  model.pr.body += '\nLocal WebKit visual evidence: https://github.com/owner/repo/pull/50#issuecomment-75';
+  const { run, calls } = cliFixture(t, model, {
+    files: [{ filename: 'src/story_writing_agents/desktop_assets/editor.css' }],
+    commentEvent: { issue: { number: 50, state: 'open', pull_request: {} }, comment: { id: 75 } },
+  })('dispatch', 50);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /WebKit visual validation: Current visual merge checkout is unavailable/);
+  assert.deepEqual(calls.filter(call => call.target.endsWith('/statuses/' + head))
+    .map(call => call.data.state), ['pending', 'failure']);
+});
+
 test('publisher invalidates the same head when the Issue body changes mid-check', t => {
   const verify = cliFixture(t, records(), { stale: true });
   const { run, calls } = verify('publish', 50);

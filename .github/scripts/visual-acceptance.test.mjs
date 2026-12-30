@@ -274,3 +274,123 @@ test('baseline approval cannot remove a registered case or observation', () => {
     assert.throws(() => candidate.check(), /Do not remove registered visual coverage/);
   }
 });
+
+
+const localId = 124;
+const localEndpoint = `${root}/issues/comments/${localId}`;
+const localUrl = `https://github.com/owner/repo/pull/50#issuecomment-${localId}`;
+const adminEndpoint = `${root}/collaborators/reviewer/permission`;
+
+function localFixture() {
+  const candidate = fixture({ event: 'workflow_dispatch' });
+  candidate.run.conclusion = 'failure';
+  candidate.responses.set(runEndpoint(candidate.run.id), { ...candidate.run });
+  Object.assign(candidate.jobs[1], { conclusion: 'cancelled', runner_id: 0, runner_name: '', steps: [] });
+  candidate.artifacts.pop();
+  candidate.responses.set(candidate.artifactsEndpoint, pages('artifacts', candidate.artifacts));
+  candidate.pr.body = `## Verification\nLocal WebKit visual evidence: ${localUrl}`;
+  const user = { login: 'reviewer', id: 321, type: 'User' };
+  const created = '2026-12-30T04:00:00Z';
+  const comment = {
+    id: localId, html_url: localUrl, issue_url: `https://api.github.com/${root}/issues/${number}`,
+    user, created_at: created, updated_at: created,
+  };
+  const receipt = { runId: candidate.run.id, attempt: candidate.run.run_attempt, plan: candidate.plan, measurements: candidate.report };
+  function updateReceipt() {
+    comment.body = 'Reviewed local measurements.\n\n```webkit-visual-evidence\n' +
+      JSON.stringify(receipt) + '\n```';
+    candidate.responses.set(localEndpoint, comment);
+  }
+  candidate.responses.set(adminEndpoint, { permission: 'admin', user });
+  updateReceipt();
+  return { ...candidate, receipt, comment, updateReceipt };
+}
+
+test('administrator-approved local measurements use the current successful plan when no runner was assigned', () => {
+  const candidate = localFixture();
+  assert.equal(candidate.check(), undefined);
+  assert.deepEqual(candidate.artifactReads, [[701, 'plan.json']]);
+});
+
+test('local evidence cannot replace running, failed or assigned measurement jobs', () => {
+  for (const change of [
+    { conclusion: 'failure' },
+    { runner_id: 92 },
+    { runner_name: 'macOS runner' },
+    { steps: [{ name: 'Set up job' }] },
+    { run_attempt: 1 },
+  ]) {
+    const candidate = localFixture();
+    Object.assign(candidate.jobs[1], change);
+    assert.throws(() => candidate.check(), /before a macOS runner was assigned|current visual job/);
+  }
+  const pending = localFixture();
+  pending.responses.get(runEndpoint(pending.run.id)).status = 'in_progress';
+  assert.throws(() => pending.check(), /no successful current attempt/);
+
+  const external = localFixture();
+  external.pr.head.repo = { ...repository, id: 777 };
+  assert.throws(() => external.check(), /no successful current attempt/);
+});
+
+test('local proof requires matching attempts, plans and complete passing measurements', () => {
+  for (const [change, expected] of [
+    [candidate => candidate.receipt.runId++, /current run attempt and plan/],
+    [candidate => candidate.receipt.attempt++, /current run attempt and plan/],
+    [candidate => { candidate.receipt.plan = { ...candidate.plan, tree: head }; }, /current run attempt and plan/],
+    [candidate => candidate.receipt.measurements.cases.pop(), /missing measurement case/],
+    [candidate => { candidate.receipt.measurements.cases[0].actual['menu.documentsHeight'] = 0; }, /expected 31, got 0/],
+  ]) {
+    const candidate = localFixture();
+    change(candidate);
+    candidate.updateReceipt();
+    assert.throws(() => candidate.check(), expected);
+  }
+
+  const lostPlan = localFixture();
+  lostPlan.artifacts[0].expired = true;
+  assert.throws(() => lostPlan.check(), /Missing unique current visual artifact/);
+});
+
+test('invalid or changed local approvals cannot authorize a PR', () => {
+  for (const change of [
+    { id: localId + 1 },
+    { issue_url: `https://api.github.com/${root}/issues/51` },
+    { updated_at: '2026-12-30T04:01:00Z' },
+    { user: { login: 'reviewer', id: 321, type: 'Bot' } },
+  ]) {
+    const candidate = localFixture();
+    Object.assign(candidate.comment, change);
+    assert.throws(() => candidate.check(), /unedited individual approval/);
+  }
+  const demoted = localFixture();
+  demoted.responses.get(adminEndpoint).permission = 'write';
+  assert.throws(() => demoted.check(), /current repository administrator/);
+
+  const deleted = localFixture();
+  deleted.responses.set(localEndpoint, {});
+  assert.throws(() => deleted.check(), /unedited individual approval/);
+
+  const duplicated = localFixture();
+  duplicated.pr.body += `\nLocal WebKit visual evidence: ${localUrl}`;
+  assert.throws(() => duplicated.check(), /no successful current attempt/);
+
+  const changed = localFixture();
+  let calls = 0;
+  const api = path => {
+    if (path === localEndpoint && ++calls === 2) {
+      changed.comment.body += '\nCorrection';
+    }
+    return structuredClone(changed.responses.get(path));
+  };
+  assert.throws(() => checkVisualEvidence(changed.pr, { root, api, readArtifact: changed.readArtifact }),
+    /approval changed during evaluation/);
+});
+
+test('a successful current hosted run takes precedence over local evidence', () => {
+  const candidate = fixture({ event: 'workflow_dispatch' });
+  candidate.pr.body = `## Verification\nLocal WebKit visual evidence: ${localUrl}`;
+  assert.equal(candidate.check(), undefined);
+  assert.deepEqual(candidate.artifactReads, [[701, 'plan.json'], [702, 'measurements.json']]);
+  assert.ok(!candidate.calls.includes(localEndpoint));
+});
