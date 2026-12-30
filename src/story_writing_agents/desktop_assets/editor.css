@@ -1429,7 +1429,56 @@ pre.advice-copy { margin: 0; min-width: 0; }
   overflow: auto;
   overscroll-behavior: contain;
 }
-#outline-todo-selected-title { font: 600 14px / 20px Inter, system-ui, sans-serif; }
+#outline-todo-detail-scroll > h4 { color: var(--muted); }
+#outline-todo-selected-title {
+  font: 600 16px / 22px Inter, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.outline-todo-detail-block { min-width: 0; }
+.outline-todo-detail-block h5 {
+  margin: 0 0 4px;
+  font: 600 14px / 20px Inter, system-ui, sans-serif;
+}
+#outline-todo-reason, .outline-todo-evidence-quote {
+  margin: 0;
+  color: var(--ink);
+  font: 400 15px / 22px Inter, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+#outline-todo-evidence-entries { display: grid; gap: 5px; }
+#outline-todo-selected-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.outline-todo-evidence-entry {
+  min-width: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+#outline-help .outline-todo-evidence-entry > .outline-todo-evidence-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 11px;
+  text-align: start;
+  white-space: normal;
+}
+.outline-todo-evidence-source { min-width: 0; overflow-wrap: anywhere; }
+#outline-help .outline-todo-evidence-toggle[data-story-shortcut] {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.outline-todo-evidence-action { color: var(--accent); }
+.outline-todo-evidence-quote {
+  margin: 2px 11px 9px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--accent);
+  white-space: pre-wrap;
+}
 #outline-todo-decision {
   text-align: start;
   padding: 0;
@@ -1932,6 +1981,9 @@ pre.advice-copy { margin: 0; min-width: 0; }
   #outline-help[data-recovery="conflict"] .outline-header { min-height: 68px; }
   #outline-help[data-recovery="conflict"] .outline-document { display: flex; }
   .outline-todo-header { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .outline-todo:has(#outline-todo-details:not([hidden])) > #outline-todo-list {
+    max-height: min(42%, 128px);
+  }
   .outline-todo-actions { grid-template-columns: repeat(2, minmax(0, 160px)); }
   #outline-edit-review .outline-actions:has(button:not([hidden])), .outline-prior-proposal .outline-actions {
     grid-template-columns: minmax(0, 168px) minmax(0, 110px);
