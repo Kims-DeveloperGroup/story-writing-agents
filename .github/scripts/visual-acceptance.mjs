@@ -138,29 +138,87 @@ function newestRun(pr, root, api, trustedOnly) {
   }
   const run = api(`${root}/actions/runs/${latest.id}`);
   if (run.id !== latest.id || !matchesRun(run, pr, workflow.id, latest.event) ||
-      !positive(run.run_attempt) || run.run_attempt !== latest.run_attempt ||
-      run.status !== 'completed' || run.conclusion !== 'success') {
+      !positive(run.run_attempt) || run.run_attempt !== latest.run_attempt) {
     throw new Error(`Latest WebKit visual run ${latest.id} has no successful current attempt`);
   }
   return run;
 }
 
-function readAttempt(pr, run, root, api, readArtifact) {
+const localEvidenceLabel = 'Local WebKit visual evidence: ';
+const planJobName = 'Plan WebKit visual validation';
+const measureJobName = 'Measure WebKit visual contracts';
+
+export function localVisualCommentId(pr, root) {
+  const lines = (pr.body || '').split(/\r?\n/).filter(line => line.startsWith(localEvidenceLabel));
+  if (lines.length !== 1) return undefined;
+  const prefix = `https://github.com/${root.slice('repos/'.length)}/pull/${pr.number}#issuecomment-`;
+  const link = lines[0].slice(localEvidenceLabel.length);
+  const id = link.startsWith(prefix) && Number(link.slice(prefix.length));
+  if (positive(id) && link === prefix + id) return String(id);
+}
+
+function readLocalApproval(pr, id, root, api) {
+  const comment = api(`${root}/issues/comments/${id}`);
+  const link = `https://github.com/${root.slice('repos/'.length)}/pull/${pr.number}#issuecomment-${id}`;
+  const author = comment.user;
+  const body = comment.body;
+  if (String(comment.id) !== id || comment.html_url !== link ||
+      typeof comment.issue_url !== 'string' || !comment.issue_url.endsWith(`/${root}/issues/${pr.number}`) ||
+      author?.type !== 'User' || !positive(author.id) || !/^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i.test(author.login || '') ||
+      !Number.isFinite(Date.parse(comment.created_at)) || comment.created_at !== comment.updated_at ||
+      typeof body !== 'string' || Buffer.byteLength(body) > 48 * 1024) {
+    throw new Error('Local WebKit evidence must be an unedited individual approval on this pull request');
+  }
+  const role = api(`${root}/collaborators/${author.login}/permission`);
+  if (role.permission !== 'admin' || role.user?.id !== author.id) {
+    throw new Error('Local WebKit evidence requires a current repository administrator');
+  }
+  return { body, authorId: author.id, createdAt: comment.created_at };
+}
+
+function localMeasurement(approval, run, plan) {
+  const blocks = [...approval.body.replace(/\r\n/g, '\n').matchAll(/^```webkit-visual-evidence\n([\s\S]*?)\n```$/gm)];
+  if (blocks.length !== 1) throw new Error('Local WebKit approval must contain one evidence block');
+  let evidence;
+  try {
+    evidence = JSON.parse(blocks[0][1]);
+  } catch (error) {
+    throw new Error('Local WebKit evidence is not valid JSON', { cause: error });
+  }
+  if (evidence?.runId !== run.id || evidence.attempt !== run.run_attempt || !isDeepStrictEqual(evidence.plan, plan)) {
+    throw new Error('Local WebKit evidence does not match the current run attempt and plan');
+  }
+  return evidence.measurements;
+}
+
+function currentJob(jobs, name, runner, run) {
+  const matching = jobs.filter(job => job.name === name);
+  const job = matching[0];
+  if (matching.length !== 1 || job.status !== 'completed' || job.run_id !== run.id ||
+      job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha || !job.labels?.includes(runner)) {
+    throw new Error(`Missing successful current visual job: ${name}`);
+  }
+  return job;
+}
+
+function readAttempt(pr, run, root, api, readArtifact, local) {
   const endpoint = `${root}/actions/runs/${run.id}`;
   const jobs = paginated(api, `${endpoint}/attempts/${run.run_attempt}/jobs?per_page=100`, 'jobs');
-  for (const [name, runner] of [
-    ['Plan WebKit visual validation', 'ubuntu-24.04'],
-    ['Measure WebKit visual contracts', 'macos-15'],
-  ]) {
-    const matching = jobs.filter(job => job.name === name);
-    const job = matching[0];
-    if (matching.length !== 1 || job.status !== 'completed' || job.conclusion !== 'success' ||
-        job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha ||
-        !job.labels?.includes(runner)) throw new Error(`Missing successful current visual job: ${name}`);
+  const planner = currentJob(jobs, planJobName, 'ubuntu-24.04', run);
+  const measurement = currentJob(jobs, measureJobName, 'macos-15', run);
+  if (planner.conclusion !== 'success') throw new Error(`Missing successful current visual job: ${planJobName}`);
+  if (local) {
+    if (measurement.conclusion !== 'cancelled' || measurement.runner_id !== 0 ||
+        measurement.runner_name !== '' || !Array.isArray(measurement.steps) || measurement.steps.length !== 0) {
+      throw new Error('Local WebKit evidence requires cancellation before a macOS runner was assigned');
+    }
+  } else if (measurement.conclusion !== 'success') {
+    throw new Error(`Missing successful current visual job: ${measureJobName}`);
   }
+
   const artifacts = paginated(api, `${endpoint}/artifacts?per_page=100`, 'artifacts');
   const sourceRepo = (run.event === 'workflow_dispatch' ? pr.base : pr.head).repo.id;
-  const names = ['plan', 'measurements'];
+  const names = local ? ['plan'] : ['plan', 'measurements'];
   return names.map(kind => {
     const name = `webkit-visual-${kind}-a${run.run_attempt}`;
     const matching = artifacts.filter(artifact => artifact.name === name);
@@ -201,14 +259,25 @@ export function checkVisualEvidence(pr, { root, api, readArtifact }) {
   const expected = expectedPlan(pr, impact.paths, root, api);
   checkBaseline(pr, expected, root, api);
   const trustedOnly = impact.paths.some(path => producerPaths.has(path));
+  const localId = localVisualCommentId(pr, root);
   const run = newestRun(pr, root, api, trustedOnly);
-  const [plan, report] = readAttempt(pr, run, root, api, readArtifact);
+  const useLocal = Boolean(localId && pr.head.repo.id === pr.base.repo.id &&
+    run.event === 'workflow_dispatch' && run.conclusion === 'failure');
+  if (run.status !== 'completed' || (run.conclusion !== 'success' && !useLocal)) {
+    throw new Error(`Latest WebKit visual run ${run.id} has no successful current attempt`);
+  }
+  const [plan, report] = readAttempt(pr, run, root, api, readArtifact, useLocal);
   if (!isDeepStrictEqual(plan, expected)) {
     throw new Error('WebKit visual plan does not match the current merge tree, contract or cases');
   }
-  verifyVisualMeasurements(expected, report);
+  const approval = useLocal ? readLocalApproval(pr, localId, root, api) : null;
+  verifyVisualMeasurements(expected, approval ? localMeasurement(approval, run, expected) : report);
+  if (approval && !isDeepStrictEqual(approval, readLocalApproval(pr, localId, root, api))) {
+    throw new Error('Local WebKit approval changed during evaluation');
+  }
   const current = newestRun(pr, root, api, trustedOnly);
-  if (current.id !== run.id || current.run_attempt !== run.run_attempt) {
+  if (current.id !== run.id || current.run_attempt !== run.run_attempt ||
+      current.status !== run.status || current.conclusion !== run.conclusion) {
     throw new Error('Visual run changed during evaluation');
   }
   if (api(`${root}/git/ref/pull/${pr.number}/merge`).object?.sha !== expected.checkout) {
