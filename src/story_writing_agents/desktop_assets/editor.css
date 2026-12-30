@@ -1752,18 +1752,31 @@ pre.advice-copy { margin: 0; min-width: 0; }
 #outline-edit-target { color: var(--muted); font: 600 13px / 18px Inter, system-ui, sans-serif; }
 #outline-edit-reason { color: var(--muted); font-size: 13px; line-height: 19px; }
 .outline-work-transition {
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.outline-work-transition-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  color: var(--muted);
-  font: 600 13px / 19px Inter, system-ui, sans-serif;
-  overflow-wrap: anywhere;
+  margin: 0;
+  text-align: center;
+  font: 600 13px / 18px Inter, system-ui, sans-serif;
 }
-.outline-work-transition::before, .outline-work-transition::after {
+.outline-work-transition-title > span { min-width: 0; }
+.outline-work-transition-title::before, .outline-work-transition-title::after {
   content: "";
   flex: 1 0 12px;
   border-top: 1px solid var(--line);
+}
+.outline-work-transition-description {
+  margin: 4px 0 0;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  font: 400 13px / 20px Inter, system-ui, sans-serif;
 }
 .outline-review-completion {
   display: flex;
