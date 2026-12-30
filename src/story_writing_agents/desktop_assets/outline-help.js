@@ -2217,14 +2217,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     renderWaitingSummary(element("outline-composer-summary"), waiting ? s.progress?.reasoning_summary : "");
     if (!waiting && !s.action && s.focusReplyAfterTurn) {
       const handoff = s.focusReplyAfterTurn;
-      s.focusReplyAfterTurn = false;
-      if (dialog.open && s.pane === "guide" &&
-          [document.body, dialog, composerPending].includes(document.activeElement)) {
-        if (handoff === true) reply.focus();
-        else {
-          if (reply.value === handoff.value) reply.setSelectionRange(...handoff.selection);
-          reply.focus({ preventScroll: true });
-        }
+      const canReturnFocus = dialog.open &&
+        [document.body, dialog, composerPending].includes(document.activeElement);
+      if (handoff === true) {
+        s.focusReplyAfterTurn = false;
+        if (canReturnFocus && s.pane === "guide") reply.focus();
+      } else if (!canReturnFocus || recovering || s.referencePicker || (compact.matches && s.pane !== "guide")) {
+        s.focusReplyAfterTurn = false;
+      } else if (!reply.disabled && reply.getClientRects().length) {
+        s.focusReplyAfterTurn = false;
+        if (reply.value === handoff.value) reply.setSelectionRange(...handoff.selection);
+        reply.focus({ preventScroll: true });
       }
     }
     const authStatus = s.authentication?.status;
@@ -3016,6 +3019,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   async function select(pane) {
     const s = current;
     if (!s?.view || s.referencePicker || conflict(s) || draftComposition(s)) return;
+    if (pane !== "guide" && s.focusReplyAfterTurn?.retryId) s.focusReplyAfterTurn = false;
     s.pane = pane;
     if (pane === "draft" || pane === "context") s.reader = pane;
     if (pane === "todo" && !compact.matches) s.todosOpen = true;
