@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from .writing_editor_canvas import cells
 from .writing_outline import (
     OutlineSectionState, OutlineTodo, OutlineTodoEvidence, OutlineTodoStatus, OutlineView, OutlineWritingStatus,
     scope_label,
@@ -169,7 +168,7 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
     previous_scope = None
     for todo in (todo for group in groups.values() for todo in group):
         if todo.scope != previous_scope:
-            if previous_scope is not None:
+            if lines and (lines[-1].text or lines[-1].actions):
                 lines.append(OutlineLine())
             label = f"{section_name(todo.scope, view)}  {_group_summary(groups[todo.scope], statuses)}"
             lines += wrapped(label, pane.width, ink="ink")
@@ -188,11 +187,12 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
             "success" if status is OutlineTodoStatus.COMPLETED else "muted"
         )
         details = f"  {importance}  {status_text}"
-        if cells(details + markers) > pane.width:
+        combined = wrapped(details + markers, pane.width, target=target, ink=tone)
+        if markers and len(combined) > 1:
             lines.append(OutlineLine(details, target, tone))
             lines += wrapped(markers, pane.width, target=target, ink="accent" if active else "muted")
         else:
-            lines.append(OutlineLine(details + markers, target, tone))
+            lines.extend(combined)
         if selected:
             work_type = "창작 결정" if todo.work_type == "decision" else "작성"
             lines += wrapped(f"중요도: {ui_status_label(todo.importance)} · {work_type}\n사유: {todo.reason}", pane.width)
