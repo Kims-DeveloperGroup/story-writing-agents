@@ -478,6 +478,7 @@ class OutlineHelp:
         self._activate_proposal()
         by_record = {turn.ref.record_id: turn for turn in self._restored_history}
         legacy_guidance = None
+        restored_directives: set[str] = set()
         for ref in frame.history_refs:
             if ref.applied and ref.answer_id is not None:
                 self._applied.add(ref.answer_id)
@@ -491,7 +492,14 @@ class OutlineHelp:
                     "recovery", "history_missing", "Some earlier outline dialogue could not be restored.", False,
                 )
                 continue
-            if turn.author_text is not None and not ref.repeat_author:
+            # Restore an accepted edit's directive even if an earlier
+            # failed History row owns its UI display.
+            restore_author = (
+                ref.directive_id not in restored_directives if ref.directive_id is not None else not ref.repeat_author
+            )
+            if turn.author_text is not None and restore_author:
+                if ref.directive_id is not None:
+                    restored_directives.add(ref.directive_id)
                 author = {"role": "author", "text": turn.author_text, "history_record_id": ref.record_id}
                 if ref.work_key is not None:
                     author["work_key"] = ref.work_key
@@ -627,11 +635,27 @@ class OutlineHelp:
         finally:
             _retry_job.reset(token)
 
+    def _has_durable_directive(self, directive_id: str) -> bool:
+        return any(ref.directive_id == directive_id and not ref.repeat_author for ref in self._history_refs)
+
+    def _fallback_directive_owner(self, retry: OutlineRetry) -> bool:
+        directive_id = retry.origin_id or retry.id
+        if self._has_durable_directive(directive_id):
+            return False
+        fallback_id = next((
+            entry.id for entry in self._retries.values()
+            if (entry.origin_id or entry.id) == directive_id and entry.record_id is None
+        ), None)
+        return fallback_id == retry.id
+
     def _project_retry(self, retry: OutlineRetry) -> dict[str, object]:
         state = {"pending": "interrupted", "retired": "failed"}.get(retry.state, retry.state)
-        show_text = retry.origin_id is None and (
-            retry.answer_id is None or not any(ref.answer_id == retry.answer_id for ref in self._history_refs)
-        )
+        if retry.operation == "propose" and retry.answer_id is None:
+            show_text = self._fallback_directive_owner(retry)
+        else:
+            show_text = retry.origin_id is None and (
+                retry.answer_id is None or not any(ref.answer_id == retry.answer_id for ref in self._history_refs)
+            )
         return {"id": retry.id, "record_id": retry.record_id, "request_id": retry.request_id,
                 "origin_id": retry.origin_id, "operation": retry.operation,
                 "text": retry.text if show_text else None, "error": retry.error, "state": state}
@@ -2327,9 +2351,9 @@ class OutlineHelp:
                 units = source_units(self._text, sentences=False)
                 proposal_request = edit_request(units, request)
                 original = self._text
-                retry_source = _retry_source.get()
-                repeat_author = retry_source is not None and retry_source[0] is self
                 retry_id = self._begin_retry("propose", text=request)
+                retry = self._retries.get(retry_id)
+                directive_id = None if retry is None else retry.origin_id or retry.id
                 captured = self._state_revision
             if retry_id is not None:
                 self._checkpoint_if_open()
@@ -2338,8 +2362,10 @@ class OutlineHelp:
                 nonlocal captured
                 with self._guard:
                     self._check(revision, state_revision=captured)
-                    if record_id is not None:
-                        self._admit_history(record_id, None, work_key=self._work_key(), repeat_author=repeat_author)
+                    if record_id is not None and self._admit_history(
+                        record_id, None, work_key=self._work_key(), directive_id=directive_id,
+                        repeat_author=directive_id is not None and self._has_durable_directive(directive_id),
+                    ):
                         self._bind_retry(retry_id, record_id)
                     captured = self._state_revision
                     frame = self._frame()
@@ -2922,14 +2948,18 @@ class OutlineHelp:
 
     def _admit_history(
         self, record_id: str, answer_id: str | None, *, work_key: str, repeat_author: bool = False,
-    ) -> None:
+        directive_id: str | None = None,
+    ) -> bool:
         if len(self._history_refs) >= MAX_OUTLINE_HISTORY_REFS:
             self._persistence_notices["recovery"] = OutlinePersistenceNotice(
                 "recovery", "history_limit", "The outline History reference limit was reached.", False,
             )
-            return
-        self._history_refs.append(OutlineHistoryRef(record_id, answer_id, False, False, work_key, repeat_author=repeat_author))
+            return False
+        self._history_refs.append(OutlineHistoryRef(
+            record_id, answer_id, False, False, work_key, repeat_author=repeat_author, directive_id=directive_id,
+        ))
         self._state_revision += 1
+        return True
 
     @contextmanager
     def capture_plot_responses(self, responses: list[tuple[str, OutlineGuidance]]) -> Iterator[None]:

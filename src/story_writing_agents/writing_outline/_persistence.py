@@ -57,6 +57,7 @@ class OutlineHistoryRef:
     historical_scope: str | None = None
     output_work_key: str | None = None
     repeat_author: bool = False
+    directive_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -544,7 +545,8 @@ def _declined(value: object) -> OutlineDeclinedPreset:
 
 def _history_ref(value: object) -> OutlineHistoryRef:
     item = _object(value, "record_id", "answer_id", "plot_accepted", "applied",
-                   *(key for key in ("work_key", "historical_scope", "output_work_key", "repeat_author") if type(value) is dict and key in value))
+                   *(key for key in ("work_key", "historical_scope", "output_work_key", "repeat_author", "directive_id")
+                     if type(value) is dict and key in value))
     answer = item["answer_id"]
     if answer is not None:
         _text(answer, limit=128)
@@ -556,7 +558,8 @@ def _history_ref(value: object) -> OutlineHistoryRef:
                              _optional_text(item.get("work_key")),
                              None if historical is None else _scope(historical, overall=True),
                              _work_key(item["output_work_key"]) if "output_work_key" in item else None,
-                             _bool(item.get("repeat_author", False)))
+                             _bool(item.get("repeat_author", False)),
+                             _id(item["directive_id"]) if "directive_id" in item else None)
 
 
 def _work_key(value: object) -> str:
@@ -742,7 +745,7 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for ref in value["history_refs"]:
         if not ref["repeat_author"]:
             del ref["repeat_author"]
-        for key in ("historical_scope", "output_work_key"):
+        for key in ("historical_scope", "output_work_key", "directive_id"):
             if ref[key] is None:
                 del ref[key]
     for proposal in value["proposal_history"]:

@@ -6286,8 +6286,9 @@ class CliTests(unittest.TestCase):
         additional_answer = "밤에 들은 소리도 적었습니다."
         replacement = "밤이 되기 직전의 풍경을 보았습니다."
         direction = "공원 개방 시간을 늘리자는 논평입니다."
+        unrecorded_directive = "제안 없이 현재 문안을 유지해 주세요."
         edit_models = {"지금 문안을 유지해 주세요.": "plot-model", "문안을 계속 유지해 주세요.": "plot-live",
-                       "이번에도 문안을 유지해 주세요.": "plot-partial"}
+                       "이번에도 문안을 유지해 주세요.": "plot-partial", unrecorded_directive: "plot-retry"}
         semantic_text = (
             "# 전체 개요\n\n- 기본 조합: 에세이\n\n"
             "## 주제 및 기획 의도\n\n산책의 의미.\n\n"
@@ -6828,6 +6829,19 @@ class CliTests(unittest.TestCase):
                              ("plot-partial", "high"))
             self.assertNotEqual(live_partial["response_id"], live["response_id"])
             self.assertEqual(explained["guidance"]["response_metadata"], live_partial["response_metadata"])
+            proposal_fails = True
+            with mock.patch.object(writing_history, "_next_sequence", side_effect=OSError("Fixture disk full")):
+                outline("propose", **revisions(explained), request=unrecorded_directive)
+                failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.",
+                                 warning="이력 기록을 사용할 수 없습니다.", warning_code="unavailable")
+            self.assertIsNone(retry_entry(failed, "propose")["record_id"])
+            proposal_fails = False
+            retry_failed(failed, "propose")
+            explained = settled()
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            directive, = [turn for turn in turns if turn["text"] == unrecorded_directive]
+            self.assertEqual((directive["phase"], directive["state"]), ("outline_edit", "completed"))
+
             ready.clear()
             release.clear()
             proposal_fails = True
@@ -6847,6 +6861,9 @@ class CliTests(unittest.TestCase):
                 release.set()
             proposed = settled()
             self.assertEqual(outline("document", source="draft")["buffer"], draft)
+            turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
+            directive, = [turn for turn in turns if turn["text"] == "더 구체적으로 고쳐 주세요."]
+            self.assertEqual(directive["state"], "failed")
             proposal_id = proposed["proposed_edit"]["id"]
             applied = outline("apply-edit", revision=proposed["revision"], proposal_id=proposal_id, review_items=True)
             self.assertEqual(applied["pending"], "review-items")
