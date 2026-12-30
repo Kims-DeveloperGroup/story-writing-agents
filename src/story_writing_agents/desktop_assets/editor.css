@@ -1231,7 +1231,8 @@ pre.advice-copy { margin: 0; min-width: 0; }
 #outline-section-content {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  /* Preserve the list's natural height before flex constrains its scroll area. */
+  grid-template-rows: minmax(0, max-content);
   gap: 8px;
   min-height: 0;
 }

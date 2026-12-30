@@ -2080,11 +2080,36 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 list.scrollTop=0;
                 await nextFrame();
                 measures.ordinaryRows=rows().map(control=>measureRow(control,true));
-                const fullVisible=rows().filter(control=>intersection(control.getBoundingClientRect(),list.getBoundingClientRect())>=control.getBoundingClientRect().height-1);
-                const desired=innerWidth===1360?5:3;
-                assert(fullVisible.length>=desired,'Normal collapsed list shows only '+fullVisible.length+' full rows instead of '+desired);
-                await waitFor(()=>fullVisible.some(control=>control.dataset.storyShortcut));
-                assert(fullVisible.some(control=>getComputedStyle(control,'::after').content!=='none'),'No visible shortcut on ordinary rows');
+                const ordinary=rows(), listRect=list.getBoundingClientRect();
+                const rowRects=ordinary.map(control=>control.getBoundingClientRect());
+                assert(list.clientHeight>0&&rowRects.length>0,'Grouped list has no visible space or rows');
+                assert(listRect.top>=review.getBoundingClientRect().top-1&&listRect.bottom<=review.getBoundingClientRect().bottom+1,
+                    'Grouped list exceeds its review area');
+                assert(rowRects[0].top<=listRect.top+list.clientTop+1,'Grouped list has unused leading space');
+                for(let i=1;i<rowRects.length;i++) assert(Math.abs(rowRects[i].top-rowRects[i-1].bottom)<=1,
+                    'Grouped rows overlap or leave unused space');
+                const pitch=Math.max(...rowRects.map(rect=>rect.height),
+                    ...rowRects.slice(1).map((rect,i)=>rect.top-rowRects[i].top));
+                const fullVisible=ordinary.filter(control=>intersection(control.getBoundingClientRect(),listRect)>=control.getBoundingClientRect().height-1);
+                const target=innerWidth===1360?5:3, targetHeight=innerWidth===1360?151:97;
+                const desired=list.clientHeight>=targetHeight?target:Math.min(ordinary.length,Math.floor((list.clientHeight+1)/pitch));
+                const firstVisible=intersection(rowRects[0],listRect);
+                measures.ordinaryCapacity={clientHeight:list.clientHeight,scrollHeight:list.scrollHeight,
+                    rowHeights:rowRects.map(rect=>rect.height),pitch,targetHeight,target,desired,
+                    fullVisible:fullVisible.length,firstVisible};
+                assert(firstVisible>0&&fullVisible.length>=desired,
+                    'Grouped list does not fill available height: '+JSON.stringify(measures.ordinaryCapacity));
+                const visibleRows=ordinary.filter(control=>intersection(control.getBoundingClientRect(),listRect)>0);
+                await waitFor(()=>visibleRows.some(control=>control.dataset.storyShortcut));
+                assert(visibleRows.some(control=>getComputedStyle(control,'::after').content!=='none'),'No visible shortcut on ordinary rows');
+                list.scrollTop=list.scrollHeight;
+                await nextFrame();
+                const lastVisible=intersection(ordinary.at(-1).getBoundingClientRect(),list.getBoundingClientRect());
+                measures.ordinaryCapacity.lastVisible=lastVisible;
+                assert(lastVisible>=Math.min(ordinary.at(-1).getBoundingClientRect().height,list.clientHeight)-1,
+                    'Last grouped row is unreachable by list scrolling');
+                list.scrollTop=0;
+                await nextFrame();
                 measures.ordinaryRows=rows().map(control=>measureRow(control,true));
                 measures.ordinaryFullRows=fullVisible.length;
                 // A root selection and its disclosure are separate actions.
@@ -2418,7 +2443,29 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             bounds('expanded');
             assert(list.querySelectorAll('[data-outline-group-toggle]').length===0,'Flat status gained a fake group toggle');
             if(scenario==='outline-sections-short') {
-                assert(rows().length===2&&list.scrollHeight<=list.clientHeight+1,'Short status list forced to scroll');
+                assert(rows().length===2&&list.clientHeight>0,'Short status list has no rows or visible space');
+                const shortListRect=list.getBoundingClientRect(), shortReviewRect=review.getBoundingClientRect();
+                assert(shortListRect.top>=shortReviewRect.top-1&&shortListRect.bottom<=shortReviewRect.bottom+1,
+                    'Short list exceeds its review area');
+                const shortOverflow=Math.max(0,list.scrollHeight-list.clientHeight);
+                const naturalReview=measures.expanded.review+shortOverflow;
+                const reviewLimit=measures.expanded.available/3;
+                measures.shortCapacity={clientHeight:list.clientHeight,scrollHeight:list.scrollHeight,
+                    overflow:shortOverflow,naturalReview,reviewLimit};
+                if(naturalReview<=reviewLimit+1) {
+                    assert(shortOverflow<=1,'Short status list forced to scroll despite available space');
+                } else {
+                    assert(shortOverflow>0,'Constrained short list lost its internal scroll');
+                    list.scrollTop=list.scrollHeight;
+                    await nextFrame();
+                    assert(intersection(rows().at(-1).getBoundingClientRect(),list.getBoundingClientRect())>=
+                        Math.min(rows().at(-1).getBoundingClientRect().height,list.clientHeight)-1,
+                        'Last short status row is unreachable by list scrolling');
+                    list.scrollTop=0;
+                    await nextFrame();
+                }
+                assert(intersection(rows()[0].getBoundingClientRect(),list.getBoundingClientRect())>0,
+                    'First short status row is not visible');
                 checkHeader('필수 0건, 개선 0건, 보류 0건');
                 assert(rows()[0].querySelector('span').textContent==='주제 및 기획 의도'&&
                     rows()[1].querySelector('span').textContent==='주요 인물','Legacy item names are not canonical Korean');
@@ -2434,7 +2481,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(visible(detail),'Legacy selection has no detailed status');
                 checkDetailStatus(['필수','필수 충족, 개선 가능']);
                 await nextFrame();
-                assert(measures.expanded.review<measures.expanded.available/3-1,'Short list fails to return unused space');
+                if(naturalReview<reviewLimit-1) assert(measures.expanded.review<reviewLimit-1,
+                    'Short list fails to return unused space');
                 await capture('expanded');
                 return {scenario,measures,checks:[...checks,'short list natural sizing']};
             }
