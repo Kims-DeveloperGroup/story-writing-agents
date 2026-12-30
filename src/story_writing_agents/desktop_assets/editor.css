@@ -1084,6 +1084,8 @@ pre.advice-copy { margin: 0; min-width: 0; }
 #outline-dialogue-jump[data-direction="first"] { inset-block-start: 8px; }
 #outline-dialogue-jump[data-direction="last"] { inset-block-end: 8px; }
 #outline-guide-viewport #outline-dialogue-jump:is(:hover, :focus-visible) { color: var(--ink); }
+.outline-request-failure { display: grid; justify-items: start; gap: 8px; }
+.outline-request-failure button:not(:disabled) { color: var(--ink); }
 .outline-guide-header { display: grid; gap: 8px; max-height: 36%; overflow: auto; }
 .outline-work-heading { display: grid; gap: 5px; color: var(--muted); font-size: 13px; line-height: 19px; }
 .outline-work-heading #outline-focus { color: var(--ink); }

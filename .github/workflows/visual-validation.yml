@@ -32,6 +32,7 @@ jobs:
       head: ${{ steps.source.outputs.head }}
       checkout: ${{ steps.source.outputs.checkout }}
       affected: ${{ steps.plan.outputs.affected }}
+      retry_input: ${{ steps.plan.outputs.retry_input }}
     steps:
       - name: Resolve pinned source
         id: source
@@ -81,6 +82,12 @@ jobs:
           node --test "$tooling/.github/scripts/visual-contracts.test.mjs"
           node "$tooling/.github/scripts/visual-contracts.mjs" plan "$BASE" "$HEAD_SHA" "$CHECKOUT" "$RUNNER_TEMP/plan.json"
           jq -r '"affected=" + ((.cases | length > 0) | tostring)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            jq -r '"retry_input=" + (any(.paths[];
+              . == "src/story_writing_agents/desktop_assets/outline-help.js" or
+              . == "src/story_writing_agents/desktop_assets/editor.css" or
+              . == "tools/check_webkit_agent_waiting.swift") | tostring)' "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+          fi
           jq -c '{paths,unmapped,cases:[.cases[].id]}' "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -146,3 +153,52 @@ jobs:
           name: webkit-visual-measurements-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/webkit-visual/measurements.json
           if-no-files-found: error
+
+  retry-input:
+    name: Verify native WebKit retry input
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.retry_input == 'true'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.checkout }}
+          path: candidate
+          persist-credentials: false
+      - name: Verify pointer and keyboard activate the same retry
+        working-directory: candidate
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          HEAD_SHA: ${{ needs.plan.outputs.head }}
+          CHECKOUT: ${{ needs.plan.outputs.checkout }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CHECKOUT"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          report="$RUNNER_TEMP/webkit-retry-input"
+          mkdir -p "$report"
+          for mode in pointer keyboard; do
+            swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+              "$report/$mode.png" "outline-inline-retry-$mode" light 1360 860
+          done
+          jq -n --arg base "$BASE" --arg head "$HEAD_SHA" --arg checkout "$CHECKOUT" --arg tree "$tree" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --slurpfile pointer "$report/pointer.json" --slurpfile keyboard "$report/keyboard.json" '
+              $pointer[0] as $p | $keyboard[0] as $k |
+              if ($p.observations.mode == "pointer" and $k.observations.mode == "keyboard" and
+                  $p.observations.completed and $k.observations.completed and
+                  $p.retry_arguments == $k.retry_arguments and
+                  $p.bridge_requests["outline.retry-request"] == 1 and $k.bridge_requests["outline.retry-request"] == 1)
+              then {criterion:"AC-452",base:$base,head:$head,checkout:$checkout,tree:$tree,
+                    run:$run,attempt:$attempt,pointer:$p,keyboard:$k}
+              else error("Native pointer and keyboard retry evidence differs") end
+            ' > "$report/receipt.json"
+          jq -c '{criterion,base,head,checkout,pointer:.pointer.retry_arguments,keyboard:.keyboard.retry_arguments}' \
+            "$report/receipt.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: webkit-retry-input-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/webkit-retry-input/
+          if-no-files-found: warn
