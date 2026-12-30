@@ -7084,7 +7084,7 @@ class CliTests(unittest.TestCase):
             self.assertIsNotNone(active["proposed_edit"])
             whole_review_fails = True
             outline("confirm-completion", **revisions(active))
-            failed = settled(error="플롯 전문가가 요청을 완료하지 못했습니다.")
+            failed = settled(error="전체 개요 재평가를 직접 선택하거나 대화에서 요청할 수 있습니다.")
             whole_review_fails = False
             self.assertEqual(retry_failed(failed, "confirm-completion")["pending"], "confirm-completion")
             active = settled()
