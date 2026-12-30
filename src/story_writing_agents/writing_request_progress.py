@@ -182,7 +182,7 @@ class RequestProgress:
         progress = self.snapshot()
         minutes, seconds = divmod(progress["elapsed_seconds"], 60)
         status = progress_label(progress["activity"]) or (observed if progress["reasoning_observed"] else waiting)
-        return f"{minutes}:{seconds:02d} · {status}"
+        return f"{status} (경과 {minutes}:{seconds:02d})"
 
 
 _current: ContextVar[RequestProgress | None] = ContextVar("writing_request_progress", default=None)

@@ -159,7 +159,7 @@ jobs:
     needs: plan
     if: github.event_name == 'pull_request' && needs.plan.outputs.retry_input == 'true'
     runs-on: macos-15
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -212,3 +212,135 @@ jobs:
           name: webkit-retry-input-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/webkit-retry-input/
           if-no-files-found: warn
+
+  outline-layout:
+    name: Verify outline layout (${{ matrix.width }}×${{ matrix.height }}, ${{ matrix.theme }})
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.retry_input == 'true'
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { width: 1360, height: 860, theme: light }
+          - { width: 1360, height: 860, theme: dark }
+          - { width: 650, height: 740, theme: light }
+          - { width: 650, height: 740, theme: dark }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.checkout }}
+          path: candidate
+          persist-credentials: false
+      - name: Verify status and editor scenarios
+        working-directory: candidate
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          HEAD_SHA: ${{ needs.plan.outputs.head }}
+          CHECKOUT: ${{ needs.plan.outputs.checkout }}
+          WIDTH: ${{ matrix.width }}
+          HEIGHT: ${{ matrix.height }}
+          THEME: ${{ matrix.theme }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CHECKOUT"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          report="$RUNNER_TEMP/outline-layout"
+          mkdir -p "$report"
+          failed=0
+          for scenario in outline-sections-unopened outline-sections-short outline-sections-empty outline-sections-recovery outline-sections-many outline-sections-grouped; do
+            if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+              "$report/$scenario.png" "$scenario" "$THEME" "$WIDTH" "$HEIGHT" &&
+              test -s "$report/$scenario.png" &&
+              jq -e --arg scenario "$scenario" --arg theme "$THEME" --argjson width "$WIDTH" --argjson height "$HEIGHT" \
+                '.observations.scenario == $scenario and .observations.measures.viewport == {width:$width,height:$height,theme:$theme}' \
+                "$report/$scenario.json" >/dev/null; then
+              echo "$scenario passed"
+            else
+              echo "::error::$scenario failed or produced invalid evidence"
+              failed=1
+            fi
+          done
+          if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+            "$report/outline-structured-editor.png" outline-structured-editor "$THEME" "$WIDTH" "$HEIGHT" &&
+            test -s "$report/outline-structured-editor.png" &&
+            jq -e --arg theme "$THEME" --argjson width "$WIDTH" --argjson height "$HEIGHT" \
+              '.observations.theme == $theme and .observations.dimensions == [$width,$height]' \
+              "$report/outline-structured-editor.json" >/dev/null; then
+            echo 'outline-structured-editor passed'
+          else
+            echo '::error::outline-structured-editor failed or produced invalid evidence'
+            failed=1
+          fi
+          if [[ "$WIDTH" == 1360 ]]; then
+            if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+              "$report/outline-structured-small.png" outline-structured-small "$THEME" 420 300 &&
+              test -s "$report/outline-structured-small.png" &&
+              jq -e --arg theme "$THEME" '.observations.theme == $theme and .observations.dimensions == [420,300]' \
+                "$report/outline-structured-small.json" >/dev/null; then
+              echo 'outline-structured-small passed'
+            else
+              echo '::error::outline-structured-small failed or produced invalid evidence'
+              failed=1
+            fi
+          fi
+          jq -n --arg base "$BASE" --arg head "$HEAD_SHA" --arg checkout "$CHECKOUT" --arg tree "$tree" \
+            --arg theme "$THEME" --argjson width "$WIDTH" --argjson height "$HEIGHT" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson failed "$failed" \
+            '{base:$base,head:$head,checkout:$checkout,tree:$tree,theme:$theme,width:$width,height:$height,
+              run:$run,attempt:$attempt,failed:$failed}' > "$report/receipt.json"
+          test "$failed" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: outline-layout-${{ matrix.width }}-${{ matrix.theme }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/outline-layout/
+          if-no-files-found: error
+
+  native-shortcuts:
+    name: Verify native shortcut dispatch
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.retry_input == 'true'
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.checkout }}
+          path: candidate
+          persist-credentials: false
+      - name: Check independent shortcuts and contexts
+        working-directory: candidate
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          HEAD_SHA: ${{ needs.plan.outputs.head }}
+          CHECKOUT: ${{ needs.plan.outputs.checkout }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CHECKOUT"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          report="$RUNNER_TEMP/native-shortcuts"
+          mkdir -p "$report"
+          failed=0
+          for scenario in shortcut-display shortcut-control-g shortcut-f2 shortcut-control-r shortcut-f8 shortcut-control-x shortcut-f10 shortcut-control-s shortcut-f9 shortcut-hierarchy archive-hierarchy shortcut-form-f9 shortcut-reference-f9; do
+            if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+              "$report/$scenario.png" "$scenario" light 1360 860 &&
+              test -s "$report/$scenario.png" &&
+              jq -e --arg scenario "$scenario" '.observations.scenario == $scenario' "$report/$scenario.json" >/dev/null; then
+              echo "$scenario passed"
+            else
+              echo "::error::$scenario failed or produced invalid evidence"
+              failed=1
+            fi
+          done
+          jq -n --arg base "$BASE" --arg head "$HEAD_SHA" --arg checkout "$CHECKOUT" --arg tree "$tree" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson failed "$failed" \
+            '{base:$base,head:$head,checkout:$checkout,tree:$tree,run:$run,attempt:$attempt,failed:$failed}' > "$report/receipt.json"
+          test "$failed" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: native-shortcuts-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-shortcuts/
+          if-no-files-found: error

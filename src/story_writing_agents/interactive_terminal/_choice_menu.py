@@ -195,7 +195,7 @@ def _render_menu(
     if highlighted is not None and not _visible_choice(highlighted, hit_rows):
         add("창을 넓혀 선택하거나 Esc" if show_shortcuts else "Widen terminal to select, or Esc")
     else:
-        hint = "Tab/방향키 · Enter · Esc" if show_shortcuts else "Click or arrows/Tab, Enter, Esc"
+        hint = "Tab/방향키, Enter, Esc" if show_shortcuts else "Click or arrows/Tab, Enter, Esc"
         add(hint)
     return "\n".join(painted), hit_rows, bindings
 

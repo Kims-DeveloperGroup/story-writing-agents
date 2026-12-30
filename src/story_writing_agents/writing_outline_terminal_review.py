@@ -14,7 +14,7 @@ _STATUS_LABELS = {
     OutlineWritingStatus.EVALUATION_NEEDED: "평가 필요",
     OutlineWritingStatus.IN_PROGRESS: "진행 중",
     OutlineWritingStatus.REQUIRED_DEFERRED: "필수 작업 보류",
-    OutlineWritingStatus.REQUIRED_MET: "필수 충족 · 개선 가능",
+    OutlineWritingStatus.REQUIRED_MET: "필수 충족 (개선 가능)",
     OutlineWritingStatus.COMPLETE: "완료",
 }
 
@@ -27,10 +27,25 @@ _TODO_STATUS_LABELS = {
 }
 
 
+_DISPLAY_SCOPE_LABELS = {
+    "experience/r:observation:": ("경험·관찰", "경험 또는 관찰"),
+    "emotion/r:emotion:": ("감정·인식", "감정 또는 인식"),
+    "reflection/f:connection": ("경험·관찰과의 연결", "경험 또는 관찰과의 연결"),
+    "counterarguments/r:counterargument:": ("반론·한계", "반론 또는 한계"),
+}
+
+
+def _display_scope_label(key: str, label: str) -> str:
+    original, replacement = _DISPLAY_SCOPE_LABELS.get(key, ("", ""))
+    if original and label.endswith(original):
+        return label[:-len(original)] + replacement
+    return label
+
+
 def section_name(key: str | None, view: OutlineView | None = None) -> str:
     if key and view is not None and (view.structure.structured or "/" in key):
         label = next((state.label for state in view.section_states if state.section == key), None)
-        return label or scope_label(key)
+        return _display_scope_label(key, label or scope_label(key))
     return scope_label(key, structured=False) if key else "전체"
 
 
@@ -60,30 +75,30 @@ def idea_actions(view: OutlineView, identity: str) -> tuple[tuple[str, str], ...
 
 
 def evaluation_label(view: OutlineView) -> str:
-    return "전체 평가 · " + _FRESHNESS_LABELS.get(view.evaluation_state, view.evaluation_state)
+    return "전체 평가: " + _FRESHNESS_LABELS.get(view.evaluation_state, view.evaluation_state)
 
 
 def status_label(view: OutlineView) -> str:
     status = _STATUS_LABELS[view.status]
     if view.evaluation_state == "insufficient":
-        return "평가 미완료 · 평가 필요"
+        return "평가 미완료 (평가 필요)"
     if view.evaluation_state == "stale":
-        return status + " · 이전 검토"
+        return status + " (이전 검토)"
     return status
 
 
 def work_label(view: OutlineView, *, compact: bool = False) -> str:
     if view.recovery == "conflict":
-        return "원본 변경됨 · 초안 선택"
+        return "원본이 변경되었습니다. 초안을 선택하세요"
     if view.work_paused:
-        return "작업 마침 · 임시 초안 유지"
+        return "작업 마침 (임시 초안 유지)"
     if any(item.area == "checkpoint" for item in view.persistence_notices):
-        return "임시 초안 저장 실패 · 편집기에서 저장"
+        return "임시 초안 저장 실패. 편집기에서 저장하세요"
     if view.recovery == "unavailable":
-        return "복구 미완료 · 편집기에서 저장"
+        return "복구 미완료. 편집기에서 저장하세요"
     if view.restored_work:
-        return "초안 복원됨 · 편집기에서 저장" if compact else "임시 초안 복원됨 · 편집기에서 저장"
-    return "임시 초안 유지됨 · 편집기에서 저장" if view.preview_open else "임시 초안 · 편집기에서 저장"
+        return "초안 복원됨. 편집기에서 저장하세요" if compact else "임시 초안 복원됨. 편집기에서 저장하세요"
+    return "임시 초안 유지됨. 편집기에서 저장하세요" if view.preview_open else "임시 초안 (편집기에서 저장)"
 
 
 def section_summary(state: OutlineSectionState, *, compact: bool = False, held: bool = False) -> str:
@@ -97,7 +112,7 @@ def section_summary(state: OutlineSectionState, *, compact: bool = False, held: 
     }[state.status]
     remaining = (("R", counts.required_remaining), ("I", counts.improvement_remaining),
                  ("H", counts.deferred_remaining))
-    name = state.label or section_name(state.section)
+    name = _display_scope_label(state.section, state.label or section_name(state.section))
     suffix = " ".join(f"{label}{count}" for label, count in remaining if count or not compact)
     freshness = _FRESHNESS_LABELS.get(state.review_state, state.review_state)
     if state.need is not None:
@@ -106,10 +121,10 @@ def section_summary(state: OutlineSectionState, *, compact: bool = False, held: 
                    "보류" if held and content != "보류" else "",
                    "필수 내용 미충족" if state.actual_required_unmet else "",
                    "기록 불완전" if state.local_incomplete else "", freshness, suffix)
-        return name + " · " + " · ".join(part for part in details if part)
+        return name + ": " + ", ".join(part for part in details if part)
     if compact:
         return " ".join(part for part in (name, content, suffix, freshness) if part)
-    return f"{name}: {content} · {freshness} · {suffix}"
+    return f"{name}: {content}, {freshness}, {suffix}"
 
 
 def selected_todo(view: OutlineView, identity: str | None) -> OutlineTodo | None:
@@ -153,7 +168,7 @@ def _evidence_lines(view: OutlineView, evidence: OutlineTodoEvidence, width: int
         return wrapped(f"근거: {evidence}", width)
     lines = []
     for item in evidence or ():
-        lines += wrapped(f"근거 · {section_name(item.section, view)}: {item.quote}", width)
+        lines += wrapped(f"근거: {section_name(item.section, view)}: {item.quote}", width)
     return lines
 
 
@@ -170,7 +185,7 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
         if todo.scope != previous_scope:
             if lines and (lines[-1].text or lines[-1].actions):
                 lines.append(OutlineLine())
-            label = f"{section_name(todo.scope, view)}  {_group_summary(groups[todo.scope], statuses)}"
+            label = f"{section_name(todo.scope, view)}: {_group_summary(groups[todo.scope], statuses)}"
             lines += wrapped(label, pane.width, ink="ink")
             previous_scope = todo.scope
         status = statuses[todo.id]
@@ -195,14 +210,14 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
             lines.extend(combined)
         if selected:
             work_type = "창작 결정" if todo.work_type == "decision" else "작성"
-            lines += wrapped(f"중요도: {ui_status_label(todo.importance)} · {work_type}\n사유: {todo.reason}", pane.width)
+            lines += wrapped(f"중요도: {ui_status_label(todo.importance)}, {work_type}\n사유: {todo.reason}", pane.width)
             for issue_key in todo.prerequisite_issue_keys:
                 prerequisite = next((item for item in view.todos if item.issue_key == issue_key), None)
                 if prerequisite is not None:
-                    lines += wrapped(f"선행 결정 · {prerequisite.task} · {ui_status_label(statuses[prerequisite.id].value)}",
+                    lines += wrapped(f"선행 결정: {prerequisite.task} ({ui_status_label(statuses[prerequisite.id].value)})",
                                      pane.width, target=f"todo:{prerequisite.id}")
             if todo.scope_excess:
-                lines += wrapped("범위 초과" + (" · 세부 내용 유지 승인" if todo.author_decision and todo.author_decision.action == "keep_detail" else ""),
+                lines += wrapped("범위 초과" + (" (세부 내용 유지 승인)" if todo.author_decision and todo.author_decision.action == "keep_detail" else ""),
                                  pane.width, ink="warning")
             if todo.id == view.recommended_todo_id and view.recommendation_reason:
                 lines += wrapped(f"추천 이유: {view.recommendation_reason}", pane.width)
@@ -210,12 +225,12 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
             if todo.related_sections:
                 lines += wrapped("관련: " + ", ".join(section_name(key, view) for key in todo.related_sections), pane.width)
             decision = todo.author_decision
-            lines += wrapped("작성자: " + (f"{ui_status_label(decision.action)} · {decision.reason or '사유 없음'}"
+            lines += wrapped("작성자: " + (f"{ui_status_label(decision.action)}: {decision.reason or '사유 없음'}"
                                             if decision else "결정 없음"), pane.width)
             if todo.decision_history:
                 lines += wrapped("이전 결정", pane.width, ink="muted")
                 for prior in todo.decision_history:
-                    lines += wrapped(f"{ui_status_label(prior.action)} · {prior.reason or '사유 없음'}", pane.width, ink="muted")
+                    lines += wrapped(f"{ui_status_label(prior.action)}: {prior.reason or '사유 없음'}", pane.width, ink="muted")
             if todo.reopen_suggestion:
                 lines += wrapped(f"재검토: {todo.reopen_suggestion.reason}", pane.width, ink="warning")
                 lines += _evidence_lines(view, todo.reopen_suggestion.evidence, pane.width)
@@ -238,16 +253,16 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
         context = view.working_context
         lines = wrapped(f"의도: {context.intent or '미정'}", pane.width)
         for idea in context.ideas:
-            lines += wrapped(f"{_IDEA_LABELS[idea.status]} · {idea.text}", pane.width, ink="accent")
+            lines += wrapped(f"{_IDEA_LABELS[idea.status]}: {idea.text}", pane.width, ink="accent")
             if idea.source_scope:
-                lines += wrapped(f"대상 · {section_name(idea.source_scope, view)}", pane.width)
+                lines += wrapped(f"대상: {section_name(idea.source_scope, view)}", pane.width)
             lines += wrapped(f"사유: {idea.reason}", pane.width)
             if idea.author_evidence:
                 lines += wrapped(f"작성자 근거: {idea_author_evidence(idea.author_evidence, idea.id)}", pane.width)
             if idea.history:
                 lines += wrapped("이전 결정", pane.width, ink="muted")
                 for prior in idea.history:
-                    lines += wrapped(f"{_IDEA_LABELS[prior.status]} · {prior.text}\n{prior.reason}", pane.width)
+                    lines += wrapped(f"{_IDEA_LABELS[prior.status]}: {prior.text}\n{prior.reason}", pane.width)
                     if prior.author_evidence:
                         lines += wrapped(idea_author_evidence(prior.author_evidence, idea.id), pane.width, ink="muted")
             if mutable:
@@ -263,7 +278,7 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
             _paint_structured_sections(frame, pane, focused=focused, scroll=scroll,
                                        selected=selected_section, reveal=reveal_section)
             return
-        frame.heading(pane, "항목 상태 · 읽기 전용", focused=focused)
+        frame.heading(pane, "항목 상태 (읽기 전용)", focused=focused)
         parts = [status_label(view), evaluation_label(view)]
         if view.evaluated_sha256:
             parts.append(f"평가 자료: {view.evaluated_sha256}")
@@ -274,7 +289,7 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
             parts.append(section_summary(state))
             item = assessments.get(state.section)
             if state.reviewed_revision is not None:
-                parts.append(f"검토 시점 · 작업 리비전 {state.reviewed_revision}")
+                parts.append(f"검토 시점: 작업 리비전 {state.reviewed_revision}")
             if state.review_reason:
                 parts.append(display_notice(state.review_reason))
             if item:
@@ -296,7 +311,7 @@ def paint_information(frame: OutlineFrame, pane: OutlinePane, *, focused: bool, 
 def _paint_structured_sections(frame: OutlineFrame, pane: OutlinePane, *, focused: bool,
                                scroll: dict[str, int], selected: str | None, reveal: bool) -> None:
     view = frame.view
-    frame.heading(pane, "항목 상태 · ↑↓ / Enter", focused=focused)
+    frame.heading(pane, "항목 상태 (↑↓ 이동, Enter 선택)", focused=focused)
     lines = wrapped(evaluation_label(view), pane.width, ink="muted")
     assessments = {item.section: item for item in view.assessment}
     statuses = dict(view.todo_statuses)
@@ -315,9 +330,9 @@ def _paint_structured_sections(frame: OutlineFrame, pane: OutlinePane, *, focuse
                 lines += wrapped(view.review.evaluation.detail_observation, pane.width)
         if active:
             if state.reviewed_revision is not None:
-                lines += wrapped(f"검토 시점 · 작업 리비전 {state.reviewed_revision}", pane.width)
+                lines += wrapped(f"검토 시점: 작업 리비전 {state.reviewed_revision}", pane.width)
             if state.reviewed_sha256 and state.section != "overall":
-                lines += wrapped(f"검토 자료 · {state.reviewed_sha256}", pane.width, ink="muted")
+                lines += wrapped(f"검토 자료: {state.reviewed_sha256}", pane.width, ink="muted")
             if state.review_reason:
                 lines += wrapped(display_notice(state.review_reason), pane.width, ink="warning")
             if view.optional_action(state.section) == "reopen":
@@ -335,7 +350,7 @@ def _paint_structured_sections(frame: OutlineFrame, pane: OutlinePane, *, focuse
                 and (todo.scope == state.section or todo.id in state.related_todo_ids)
             )
             for todo in related:
-                lines += wrapped(f"할 일 · {section_name(todo.scope, view)} · {todo.task}", pane.width,
+                lines += wrapped(f"할 일: {todo.task} ({section_name(todo.scope, view)})", pane.width,
                                  target=f"todo:{todo.id}", ink="muted")
             lines.append(OutlineLine())
     frame.paint_lines(OutlinePane("sections", pane.left, pane.top + 1, pane.width, pane.bottom),

@@ -503,6 +503,8 @@ jobs:
           python-version: ${{ env.RUNTIME_TEST_PYTHON_VERSION }}
       - name: Verify requirements discovery records
         run: node --test .github/scripts/requirements-discovery-check.test.mjs
+      - name: Verify disposable WebKit host controls
+        run: node --test .github/scripts/story-dom.test.mjs
       - name: 공유 fixture의 선택 영향 선언 확인
         run: PYTHONPATH=src python -m tests.runner.owner_map
       - name: Check patch whitespace

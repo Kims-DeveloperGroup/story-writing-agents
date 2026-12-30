@@ -43,7 +43,7 @@ ACTIVITY_LABELS = {
 STATUS_LABELS = {
     "completed": "완료", "failed": "실패", "cancelled": "취소됨",
     "interrupted": "중단됨", "in_progress": "진행 중", "reserved": "준비 대기 중",
-    "submitted": "제출됨 · 결과 대기 중", "unsent": "미전송",
+    "submitted": "제출됨 (결과 대기 중)", "unsent": "미전송",
 }
 TRANSMISSION_LABELS = {
     "not_sent": "미전송", "unknown": "전송 미확인", "handed_off": "전송 계층에 전달됨",
@@ -386,7 +386,7 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
     request = _short_title(detail.entry.title)
     title = label
     if kind == "instructions":
-        title = f"{agent} · {'상속된 지침' if content.get('inherited') is True else '역할 지침'}"
+        title = f"{agent}: {'상속된 지침' if content.get('inherited') is True else '역할 지침'}"
     elif kind == "prompt":
         title = request or label
     elif kind == "turn_submit_attempt":
@@ -405,7 +405,7 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
         else:
             stage = _short_title(content.get("stage"))
             status = _short_title(content.get("status")) or _short_title(content.get("outcome"))
-            title = " · ".join(filter(None, (_OUTCOME_STAGES.get(stage, stage or "기록된 작업"),
+            title = ": ".join(filter(None, (_OUTCOME_STAGES.get(stage, stage or "기록된 작업"),
                                               STATUS_LABELS.get(status, status))))
     elif kind == "tool_call":
         name = _short_title(content.get("name")) or _short_title(content.get("tool"))
@@ -423,11 +423,11 @@ def _event_title(detail: HistoryDetail, event: HistoryEvent, label: str,
         path = _short_title(content.get("path"))
         if path:
             range_key = "requested_range" if content.get("status") == "denied" else "line_range"
-            title = f"{path} · {_range_label(content, range_key)}"
+            title = f"{path}: {_range_label(content, range_key)}"
         elif kind == "tool_return" and (transport := _short_title(content.get("transport"))):
-            title = f"{transport} · {_short_title(content.get('status')) or label}"
+            title = f"{transport}: {_short_title(content.get('status')) or label}"
     elif kind == "thread_configuration":
-        title = " · ".join(filter(None, (_short_title(content.get("model")),
+        title = ", ".join(filter(None, (_short_title(content.get("model")),
                                          _short_title(content.get("model_provider")),
                                          _short_title(content.get("effort"))))) or label
     elif kind == "model_rerouted":
@@ -574,7 +574,7 @@ def _event_evidence(event: HistoryEvent, evidence: EvidenceByRead) -> SourceEvid
 
 def _event_label(event: HistoryEvent, evidence: EvidenceByRead) -> str:
     if event.kind == "tool_return" and event.content.get("status") == "denied":
-        return "도구 반환 · 거부됨"
+        return "도구 반환: 거부됨"
     if event.kind == "host_snapshot" and event.content.get("kind") == "virtual_outline":
         return "개요 스냅샷 준비"
     if event.kind in ("tool_return", "source_read", "source_delivery"):
@@ -584,7 +584,7 @@ def _event_label(event: HistoryEvent, evidence: EvidenceByRead) -> str:
         if state == "acp_same_turn" and event.kind == "source_read":
             return EVENT_LABELS[event.kind]
         legacy = "전달 확인" if state == "model_delivery" else "전달 미확인"
-        return f"{EVENT_LABELS[event.kind]} · {legacy}"
+        return f"{EVENT_LABELS[event.kind]}: {legacy}"
     if event.kind == "outcome" and event.content.get("outcome") == "timeout":
         return "응답 시간 초과"
     if event.kind == "instructions" and event.content.get("inherited") is True:
@@ -714,7 +714,7 @@ def _execution_metadata(detail: HistoryDetail) -> list[dict[str, str]]:
                 reroutes += 1
                 reroute = f"{_literal(previous)} → {_literal(current)} ({source})"
     if reroutes > 1:
-        reroute += f" · {reroutes}개 기록된 변경 · 실행 세부 정보 참고"
+        reroute += f" (기록된 변경 {reroutes}개, 실행 세부 정보 참고)"
     rows.extend((
         ("마지막으로 보고된 스레드 모델 제공자", reported["model_provider"]),
         ("마지막으로 보고된 스레드 모델", reported["model"]),

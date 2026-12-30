@@ -217,7 +217,7 @@ class DocumentRail:
             limit = min(limit, self._middle_size)
         group = self.manuscripts[self.start].group if self.manuscripts else ""
         if compact:
-            title = "원고" + (" · " + group if group else "")
+            title = "원고" + (" › " + group if group else "")
             if framed:
                 plane.put(group_row, 0, "├" + "─" * (plane.width - 2) + "┤", ink="line")
                 title += " "

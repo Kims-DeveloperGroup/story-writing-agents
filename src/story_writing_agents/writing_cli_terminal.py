@@ -69,9 +69,9 @@ if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
 
 _EDITOR_HELP = (
-    "F2 문서 · F3 전문가 · F4 질문",
-    "F5 저장본 검토 · F6 참고 자료 · F7 에이전트",
-    "Ctrl+O 에이전트 메뉴 · F9 저장 · F10 파일 메뉴",
+    "F2 문서, F3 전문가, F4 질문",
+    "F5 저장본 검토, F6 참고 자료, F7 에이전트",
+    "Ctrl+O 에이전트 메뉴, F9 저장, F10 파일 메뉴",
     "Tab 또는 방향키로 동작을 선택하고 Enter 또는 클릭으로 실행하세요.",
 )
 
@@ -107,7 +107,7 @@ class _Terminal:
                 canvas = EditorCanvas(max(1, columns - 1), max(1, rows), theme, host.color_enabled())
                 canvas.put(1, 2, "Google 인증 코드", ink="accent", bold=True)
                 canvas.put(3, 2, "•" * min(len(value), max(1, columns - 5)))
-                canvas.put(5, 2, "Enter/F9 확인 · Esc 취소", ink="muted")
+                canvas.put(5, 2, "Enter/F9 확인, Esc 취소", ink="muted")
                 host.present(canvas.render())
                 event = host.read_event()
                 if event == "key\tinterrupt":
@@ -192,9 +192,9 @@ def _submit(
     for warning in outcome.result.warnings:
         location = warning.path if warning.line is None else f"{warning.path}:{warning.line}"
         reason = warning_label(warning.code.value)
-        lines.append(" · ".join(filter(None, (reason, location, warning.related_path, warning_heading(warning.heading)))))
+        lines.append("\n".join(filter(None, (reason, location, warning.related_path, warning_heading(warning.heading)))))
     if outcome.advice:
-        lines.append(f"총괄 · {outcome.advice.response_text}")
+        lines.append(f"총괄: {outcome.advice.response_text}")
     for line in lines:
         ui.show(line)
     try:
@@ -228,7 +228,7 @@ def _prompt_path(ui: _Terminal, label: str) -> Path | None:
 
 def _confirm_initialize(root: Path, ui: _Terminal, theme: MenuTheme) -> bool:
     if not ui.confirm(
-        "집필 워크스페이스 초기화", f"워크스페이스 위치 · {root}",
+        "집필 워크스페이스 초기화", f"워크스페이스 위치: {root}",
         "워크스페이스 초기화", "i", theme=theme,
     ):
         return False
@@ -252,7 +252,7 @@ def _require_recent_workspace(path: Path) -> Path:
 
 def _recent_choices(entries: tuple[Path, ...], current: Path | None = None) -> tuple[Choice, ...]:
     return tuple(
-        Choice(f"recent:{index}", f"{'현재 · ' if path == current else ''}{path}",
+        Choice(f"recent:{index}", f"{'현재: ' if path == current else ''}{path}",
                enabled=path != current)
         for index, path in enumerate(entries)
     )
@@ -321,18 +321,18 @@ def _copy_from_archive(
         content = read_archive_markdown(root, source)
         command = prepare_archive_copy(session.load_document(destination), content)
         worktree = require_ready_session_resources(workspace.main_root, name).identity.worktree_root
-        detail = "\n".join((f"V2 · {source}", f"V3 · {worktree / destination}", f"대상 세션 · {name}"))
+        detail = "\n".join((f"V2: {source}", f"V3: {worktree / destination}", f"대상 세션: {name}"))
         if not ui.confirm(
             "Markdown 복사 확인", detail, "v3 복사 확인", "F9", theme=theme, back_label="뒤로",
         ):
             return
         outcome = _submit(ui, session, runner, command, theme=theme)
         if outcome.result.status is CommandStatus.COMPLETED:
-            ui.show(f"보관함 복사본 저장됨 · {destination}")
+            ui.show(f"보관함 복사본 저장됨: {destination}")
             ui.choose(
                 "Markdown을 v3에 복사했습니다.",
                 (
-                    Choice("session", f"대상 세션 · {name}", enabled=False),
+                    Choice("session", f"대상 세션: {name}", enabled=False),
                     Choice("destination", destination, enabled=False),
                     Choice("done", "완료"),
                 ),
@@ -376,7 +376,7 @@ class _WritingMenu:
 
     def _session_lines(self) -> tuple[str, ...]:
         return tuple(
-            f"{item.identity.session_id}  ·  {status_label(item.state.value)}"
+            f"{item.identity.session_id} ({status_label(item.state.value)})"
             for item in WritingSession.list(self.root).sessions
         ) or ("집필 세션 없음. 새 세션을 선택하여 생성하세요.",)
 
@@ -536,7 +536,7 @@ class _WritingMenu:
         except OSError:
             return "로컬 환경 설정을 저장할 수 없어 화면 테마가 변경되지 않았습니다."
         self._theme = theme
-        return f"화면 테마 · {status_label(theme.value)}"
+        return f"화면 테마: {status_label(theme.value)}"
 
     def _show_reply_language(self) -> None:
         action = self.ui.choose(
@@ -581,9 +581,9 @@ class _WritingMenu:
             field = self.ui.choose(
                 label,
                 (
-                    Choice("provider", "제공자 · " + ("Codex" if codex else "AGY")),
-                    Choice("model", "모델 · " + (profile["model"] or "기본값")),
-                    Choice("effort", "추론 수준 · " + (profile["effort"] or "기본값")),
+                    Choice("provider", "제공자: " + ("Codex" if codex else "AGY")),
+                    Choice("model", "모델: " + (profile["model"] or "기본값")),
+                    Choice("effort", "추론 수준: " + (profile["effort"] or "기본값")),
                     Choice("back", "뒤로"),
                 ),
                 theme=self._theme, highlighted_id=selected,
@@ -604,7 +604,7 @@ class _WritingMenu:
             discovery = self.catalog.antigravity_snapshot(self.root, profile["model"])
             _, decisions, (discovery,) = self.settings.execution_with_qualified_catalogs(self.root, (discovery,))
             if decisions[agent].state is AvailabilityState.UNAVAILABLE:
-                empty = "현재 사용 불가 · 기본값 선택"
+                empty = "현재 사용 불가 (기본값 선택)"
                 missing = "저장값"
             elif discovery is not None and discovery.state is ProviderCatalogState.AUTHENTICATION_REQUIRED:
                 empty = "AGY Google 로그인 필요"
@@ -638,7 +638,7 @@ class _WritingMenu:
         current = profile[f"{field}Override"]
         selected = "default" if current is None else f"value:{current}"
         if current is not None and not any(item.identity == selected for item in choices):
-            choices += (Choice(selected, f"{current} · {missing}", enabled=False),)
+            choices += (Choice(selected, f"{current} ({missing})", enabled=False),)
         if not any(item.enabled and item.identity == selected for item in choices):
             selected = None
         action = self.ui.choose(
@@ -783,7 +783,7 @@ class _WritingMenu:
             case "inspect":
                 self._show_lobby_summary(
                     "워크스페이스 검사",
-                    (f"집필 워크스페이스 · {self.root}", "스키마 · Story v3", *self._session_lines()),
+                    (f"집필 워크스페이스: {self.root}", "스키마: Story v3", *self._session_lines()),
                 )
             case "initialize":
                 root = _prompt_path(self.ui, "새 워크스페이스 폴더")
@@ -870,7 +870,7 @@ class _WritingMenu:
             while True:
                 match result["status"]:
                     case "authenticated":
-                        options = (Choice("ready", "로그인됨 · " + name + " 사용 가능", enabled=False),)
+                        options = (Choice("ready", "로그인됨: " + name + " 사용 가능", enabled=False),)
                         if view is None:
                             options += (Choice("settings", "설정"), Choice("back", "집필로 돌아가기"))
                         else:
@@ -1137,9 +1137,9 @@ class _WritingMenu:
             self._show_lobby_summary("커밋 상태", ("대기 중인 커밋 없음.",))
             return
         state = status_label(result.state.value)
-        lines = [f"커밋 상태 · {state}", f"미리보기 · {result.preview_id}"]
+        lines = [f"커밋 상태: {state}", f"미리보기: {result.preview_id}"]
         if result.commit_id is not None:
-            lines.append(f"커밋 · {result.commit_id}")
+            lines.append(f"커밋: {result.commit_id}")
         if result.settlement_required:
             lines.append("이 커밋은 아직 복구가 필요합니다.")
         self._show_lobby_summary("커밋 상태", tuple(lines))
@@ -1237,7 +1237,7 @@ def run_writing_terminal(
                     startup_notice = None
                     if selection is None:
                         choice = ui.choose(
-                            f"워크스페이스 · {root}",
+                            f"워크스페이스: {root}",
                             (Choice("open", "워크스페이스 열기"), Choice("init", "워크스페이스 초기화"),
                              *_recent_choices(entries), Choice("quit", "종료")),
                             theme=theme,

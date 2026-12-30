@@ -136,7 +136,7 @@ def idea_author_evidence(value: str | None, idea_id: str) -> str | None:
     labels = {"focus": "집중 논의", "confirm": "확정", "reject": "거절", "defer": "보류", "reopen": "다시 탐색"}
     if not separator or identity != idea_id or action not in labels:
         return value
-    return labels[action] + (reason_separator + reason if reason_separator else " · 직접 선택")
+    return labels[action] + (reason_separator + reason if reason_separator else " (직접 선택)")
 
 
 def warning_label(code: str) -> str:

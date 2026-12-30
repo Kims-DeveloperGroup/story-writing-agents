@@ -14,7 +14,15 @@ HERE = Path(__file__).resolve().parent
 CANDIDATE = HERE.parents[3]
 
 
-def launch(run: Path) -> int:
+def viewport_size(value: str) -> tuple[int, int]:
+    import re
+    match = re.fullmatch(r"([0-9]{1,5})x([0-9]{1,5})", value)
+    if not match or not all(1 <= int(part) <= 2048 for part in match.groups()):
+        raise argparse.ArgumentTypeError("viewport must be WIDTHxHEIGHT, each between 1 and 2048")
+    return tuple(map(int, match.groups()))
+
+
+def launch(run: Path, viewport: tuple[int, int] | None = None) -> int:
     from story_writing_agents import writing_desktop
     from story_writing_agents.cli import main
 
@@ -28,9 +36,11 @@ def launch(run: Path) -> int:
     control = run / "dom"
     control.mkdir(mode=0o700)
     host = (Path(writing_desktop.__file__).parent / "desktop_assets/host.js").read_text()
-    injection = (HERE / "story-dom.js").read_text().replace(
-        "TEST_CONTROL_PATH", json.dumps(str(control))
-    )
+    injection = (HERE / "story-dom.js").read_text()
+    for marker, value in (("TEST_CONTROL_PATH", str(control)), ("TEST_VIEWPORT", viewport)):
+        if injection.count(marker) != 1:
+            raise ValueError(f"Test control point changed: {marker}")
+        injection = injection.replace(marker, json.dumps(value), 1)
     replacements = {
         "app.setActivationPolicy($.NSApplicationActivationPolicyRegular);":
             "app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);",
@@ -49,6 +59,13 @@ def launch(run: Path) -> int:
     );
     web.loadFileURLAllowingReadAccessToURL(''',
     }
+    if viewport is not None:
+        replacements.update({
+            "const width = Math.max(1, Math.min(1360, visible.width - 16));":
+                f"const width = {viewport[0]};",
+            "const height = Math.max(1, Math.min(860, visible.height - 44));":
+                f"const height = {viewport[1]};",
+        })
     for marker, replacement in replacements.items():
         if host.count(marker) != 1:
             raise ValueError(f"Candidate host control point changed: {marker}")
@@ -99,8 +116,16 @@ def evaluate(run: Path, expression: str, capture: bool) -> None:
             if response.get("id") == identifier:
                 print(json.dumps(response, ensure_ascii=False))
                 host = response.get("host", {})
+                actual = response.get("viewport")
+                valid_viewport = (isinstance(actual, list) and len(actual) == 2
+                                  and all(type(value) is int and value > 0 for value in actual))
+                screenshot = response.get("screenshot")
+                valid_capture = not capture or (isinstance(screenshot, str) and Path(screenshot).is_file())
                 if ("error" in response or response.get("unsupportedNativeAction")
-                        or any(host.get(key) is not False for key in ("active", "key", "visible"))):
+                        or not valid_viewport or not valid_capture
+                        or any(host.get(key) is not False for key in ("active", "key", "visible"))
+                        or (response.get("expectedViewport") is not None
+                            and response.get("viewport") != response["expectedViewport"])):
                     raise SystemExit(1)
                 return
             time.sleep(0.1)
@@ -111,7 +136,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("launch")
+    launch_parser = sub.add_parser("launch")
+    launch_parser.add_argument("--viewport", type=viewport_size, metavar="WIDTHxHEIGHT")
     command = sub.add_parser("eval")
     command.add_argument("expression", help="JavaScript expression in the test page")
     command.add_argument("--capture", action="store_true")
@@ -120,7 +146,7 @@ def main() -> int:
     if not run.is_dir() or run.stat().st_uid != os.getuid() or run.stat().st_mode & 0o077:
         parser.error("Use an owned private mktemp directory")
     if args.action == "launch":
-        return launch(run)
+        return launch(run, args.viewport)
     evaluate(run, args.expression, args.capture)
     return 0
 

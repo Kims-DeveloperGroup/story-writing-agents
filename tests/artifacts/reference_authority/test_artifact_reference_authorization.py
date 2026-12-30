@@ -1933,7 +1933,7 @@ class ReferenceInvocationLifecycleTests(ReferenceRepositoryTestCase):
             references = detail_payload(detail)["reference_evidence"]
             denied_row, = [row for row in references if row["path"] == pilot_first.path and row["line_range"] == [7, 7]]
             recovered_row, = [row for row in references if row["ordinal"] == deliveries[-1][0]]
-            self.assertEqual((denied_row["label"], denied_row["evidence"]), ("도구 반환 · 거부됨", "unverified"))
+            self.assertEqual((denied_row["label"], denied_row["evidence"]), ("도구 반환: 거부됨", "unverified"))
             self.assertEqual((recovered_row["line_range"], recovered_row["evidence"]), ([8, 8], "model_delivery"))
 
             # Use the same 10 KiB per-return bound as Plot and exceed the

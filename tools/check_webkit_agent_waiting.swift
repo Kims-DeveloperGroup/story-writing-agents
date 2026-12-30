@@ -166,6 +166,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var authorProposalStatus = "pending"
     var workSelectionFixture: Bool { scenario == "outline-work-selection" }
     var inlineRetryFixture: Bool { ["outline-inline-retry-pointer", "outline-inline-retry-keyboard"].contains(scenario) }
+    var shortcutFixture: Bool { scenario.hasPrefix("shortcut-") }
+    var archiveFixture: Bool { scenario == "archive-hierarchy" }
+    var archiveReadArguments: [String: Any]?
+    var archivePreviewArguments: [String: Any]?
+    var shortcutSaveArguments: [String: Any]?
+    var shortcutOpenArguments: [String: Any]?
+    var shortcutAdviceArguments: [String: Any]?
     let inlineRetryID = String(repeating: "2", count: 32)
     let inlineRetryFailedRecord = String(repeating: "3", count: 32)
     let inlineRetryCompletedRecord = String(repeating: "4", count: 32)
@@ -405,7 +412,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.contentView = web
         web.autoresizingMask = [.width, .height]
         if scenario != "outline-work-selection" { window.orderFront(nil) }
-        if sectionFixture || inlineRetryFixture || (author != nil && scenario != "outline-work-selection") {
+        if sectionFixture || inlineRetryFixture || shortcutFixture || archiveFixture || (author != nil && scenario != "outline-work-selection") {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(web)
@@ -615,16 +622,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             guard let code = data["code"] as? UInt16, let characters = data["characters"] as? String else {
                 print("invalid native key input"); exit(2)
             }
-            let flags: NSEvent.ModifierFlags = data["shift"] as? Bool == true ? [.shift] : []
+            var flags: NSEvent.ModifierFlags = data["shift"] as? Bool == true ? [.shift] : []
+            if data["control"] as? Bool == true { flags.insert(.control) }
+            let ignoring = data["ignoring"] as? String ?? characters
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 guard let event = NSEvent.keyEvent(with:type, location:.zero, modifierFlags:flags,
                     timestamp:ProcessInfo.processInfo.systemUptime, windowNumber:window.windowNumber,
-                    context:nil, characters:characters, charactersIgnoringModifiers:characters,
+                    context:nil, characters:characters, charactersIgnoringModifiers:ignoring,
                     isARepeat:false, keyCode:code) else { exit(2) }
                 app.postEvent(event,atStart:false)
             }
             done()
-        case "inline-retry-pointer" where inlineRetryFixture:
+        case "inline-retry-pointer" where inlineRetryFixture || sectionFixture:
             guard window.isKeyWindow, let x = data["x"] as? Double, let y = data["y"] as? Double,
                   x.isFinite, y.isFinite, x > 0, y > 0, x < web.bounds.width, y < web.bounds.height else {
                 print("invalid fixture pointer"); exit(2)
@@ -640,6 +649,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "snapshot":
             guard let suffix = data["suffix"] as? String else { exit(2) }
             capture(to:output.deletingPathExtension().appendingPathExtension(suffix+".png"),completion:done)
+        case "archive-observe" where archiveFixture:
+            guard let encoded = try? JSONSerialization.data(withJSONObject: ["counts":keys, "read":archiveReadArguments as Any? ?? NSNull(), "preview":archivePreviewArguments as Any? ?? NSNull()]) else { exit(2) }
+            web.evaluateJavaScript("window.archiveFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
+                guard error == nil else { print(error as Any); exit(2) }
+            }
+        case "shortcut-observe" where shortcutFixture:
+            guard let encoded = try? JSONSerialization.data(withJSONObject: ["counts":keys, "open":shortcutOpenArguments as Any? ?? NSNull(), "save":shortcutSaveArguments as Any? ?? NSNull(), "advice":shortcutAdviceArguments as Any? ?? NSNull()]) else { exit(2) }
+            web.evaluateJavaScript("window.shortcutFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
+                guard error == nil else { print(error as Any); exit(2) }
+            }
         case "author-observe" where author != nil:
             guard let encoded = try? JSONSerialization.data(withJSONObject: authorObservation()) else { exit(2) }
             web.evaluateJavaScript("window.authorFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
@@ -733,7 +752,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture || author != nil || inlineRetryFixture { fixtureCommand(data) }
+            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture || archiveFixture { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
@@ -748,14 +767,52 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let args = request["data"] as? [String:Any] ?? [:]
         switch action {
         case "state":
-            reply["state"] = ["workspace": ["name": "The Harbour Ledger", "path": "/fixture", "kind": "writing"],
-                              "session": "harbour-draft", "theme": theme, "manuscripts": ["manuscript/chapter-01.md"]]
+            if archiveFixture {
+                reply["state"] = ["workspace":["name":"Synthetic archive", "path":"/archive-fixture", "kind":"archive", "returnPath":"/fixture-v3"],
+                                  "session":NSNull(), "sessions":[], "theme":theme, "manuscripts":[]]
+            } else {
+                reply["state"] = ["workspace": ["name": "The Harbour Ledger", "path": "/fixture", "kind": "writing"],
+                                  "session": "harbour-draft", "theme": theme, "manuscripts": scenario == "shortcut-hierarchy" ? ["manuscript/part-01/새,·/chapter.md"] : ["manuscript/chapter-01.md"]]
+            }
+        case "archive-list" where archiveFixture:
+            reply["result"] = ["schema_version":2, "read_only":true, "sessions":[["id":"session_a", "conversations":[
+                ["id":"conversation_unknown", "subject":"가운데·점", "status":"active", "event_count":1],
+                ["id":"conversation_completed", "subject":"다른 대화", "status":"active", "event_count":1]]]]]
+        case "archive-read" where archiveFixture:
+            archiveReadArguments = args
+            reply["result"] = ["events":[["event_id":"event_a", "sequence":1, "kind":"message", "sender":["kind":"user"],
+                "requires_inspection":false, "fields":[["key":"text", "text":"원문 · / › manuscript/part-01/새,·/chapter.md"]]]]]
+        case "archive-search" where archiveFixture:
+            reply["result"] = ["matches":[["session":"session_a", "conversation":"conversation_unknown", "sequence":1]]]
+        case "archive-copy-sources" where archiveFixture:
+            reply["result"] = ["paths":["manuscript/part-01/새,·/chapter.md"]]
+        case "archive-copy-sessions" where archiveFixture:
+            reply["result"] = ["path":"/fixture-v3", "name":"Synthetic destination", "sessions":[["name":"validation", "ready":true]]]
+        case "archive-copy-preview" where archiveFixture:
+            archivePreviewArguments = args
+            reply["result"] = ["source":args["source"] ?? "", "target":args["destination"] ?? "", "destination":args["destination"] ?? "", "session":args["session"] ?? "", "token":"synthetic-preview"]
+        case "archive-copy-cancel" where archiveFixture:
+            reply["result"] = ["status":"canceled"]
         case "editor-open":
+            if shortcutFixture { shortcutOpenArguments = args }
             reply["result"] = ["status": "completed", "document": ["path": args["path"] ?? "core_documents/global_outline.md", "mode": args["mode"] ?? "core_documents/global_outline.md", "text": outline, "sha256": String(repeating: "1", count: 64)]]
+        case "editor-save" where shortcutFixture:
+            if scenario == "shortcut-hierarchy" &&
+                (args["path"] as? String != "manuscript/part-01/새,·/chapter.md" || args["buffer"] as? String != legacyOutline) {
+                print("nested document save changed raw path or original buffer"); exit(2)
+            }
+            shortcutSaveArguments = args
+            reply["result"] = ["status":"completed", "document":["path":args["path"] ?? "", "mode":shortcutOpenArguments?["mode"] ?? args["path"] ?? "", "text":args["buffer"] ?? "", "sha256":String(repeating:"2", count:64)]]
+        case "advice-provider" where shortcutFixture:
+            guard let agent = args["agent"] as? String, !agent.isEmpty else {
+                print("invalid advice-provider agent"); exit(2)
+            }
+            reply["result"] = ["provider":"codex"]
         case "editor-advice-list":
             for index in requests.indices { refreshAdvice(index:index) }
             reply["result"] = ["requests": requests]
         case "editor-advice-start":
+            if shortcutFixture { shortcutAdviceArguments = args }
             let original = args["arguments"] as? [String:Any] ?? [:]
             let requestID = "advice-\(requests.count + 1)"
             let operation = args["action"] as? String ?? ""
@@ -774,7 +831,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             refreshAdvice(index:index)
             reply["result"] = requests[index]
         case "editor-references":
-            reply["result"] = ["paths": [], "specialists": [["id":"execution_specialist","label":"Execution Specialist"]]]
+            reply["result"] = ["paths": shortcutFixture ? ["manuscript/chapter-01.md"] : [], "specialists": [["id":"execution_specialist","label":"Execution Specialist"]]]
         case "editor-outline":
             if let action = args["operation"] as? String { keys["outline."+action, default:0] += 1 }
             switch args["operation"] as? String {
@@ -1083,6 +1140,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
         async function openHelp() {
             await until(() => visible(q('#editor-tools')) && q('#core-choices [aria-current="page"]'), 'editor ready');
+            if (scenario === 'outline-work-selection') {
+                assert(q('#editor-file').title === '파일 (Ctrl+X / F10)' &&
+                    q('#editor-documents').title === '문서 (Ctrl+G / F2)' &&
+                    q('#editor-tools').title === '도구 (Ctrl+R / F8)' &&
+                    q('#editor-documents').getAttribute('aria-keyshortcuts') === 'Control+G F2',
+                    'Shortcut tooltips or machine-readable shortcuts changed unexpectedly');
+            }
             click(q('#editor-tools'));
             const item = await until(() => [...q('#editor-dropdown').querySelectorAll('button')]
                 .find(button => button.textContent.trim() === '전체 개요 작성' && visible(button)), 'Korean Outline Help action');
@@ -1283,6 +1347,48 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         assert(innerWidth === expectedWidth && innerHeight === expectedHeight &&
             document.documentElement.dataset.theme === expectedTheme, 'Unexpected fixture viewport or theme');
         if (scenario === 'outline-structured-small') return await tinyLayout();
+        if (scenario === 'outline-structured-editor') {
+            const review = q('#outline-section-review'), toggle = q('#outline-section-toggle');
+            const content = q('#outline-section-content'), area = q('#outline-working-area');
+            const px = value => parseFloat(value) || 0;
+            async function collapsedGeometry(label) {
+                await frame(); await frame();
+                assert(visible(review) && visible(toggle) && content.hidden && toggle.getAttribute('aria-expanded') === 'false',
+                    `${label}: structured review is not collapsed`);
+                const style = getComputedStyle(area), reviewStyle = getComputedStyle(review), buttonStyle = getComputedStyle(toggle);
+                const children = [...area.children].filter(child => getComputedStyle(child).display !== 'none');
+                const reviewChildren = [...review.children].filter(child => getComputedStyle(child).display !== 'none');
+                assert(reviewChildren.length === 1 && reviewChildren[0] === toggle && children.includes(editor) && children.includes(review),
+                    `${label}: unexpected visible structured layout children`);
+                const fixed = children.filter(child => child !== editor && child !== review)
+                    .reduce((sum, child) => sum + child.getBoundingClientRect().height, 0);
+                const margins = children.reduce((sum, child) => {
+                    const css = getComputedStyle(child);
+                    return sum + px(css.marginTop) + px(css.marginBottom);
+                }, 0);
+                const insets = px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth);
+                const gaps = px(style.rowGap) * Math.max(0, children.length - 1);
+                const available = area.getBoundingClientRect().height - insets - fixed - margins - gaps;
+                const natural = toggle.getBoundingClientRect().height + px(buttonStyle.marginTop) + px(buttonStyle.marginBottom) +
+                    px(reviewStyle.paddingTop) + px(reviewStyle.paddingBottom) + px(reviewStyle.borderTopWidth) + px(reviewStyle.borderBottomWidth);
+                const actual = {available, natural, review: review.getBoundingClientRect().height,
+                    draft: editor.getBoundingClientRect().height, fixed, margins, insets, gaps};
+                geometry[label] = actual;
+                assert(available > 0 && Math.abs(actual.review - natural) <= 1 &&
+                    Math.abs(actual.draft - (available - actual.review)) <= 1,
+                    `${label}: structured collapsed geometry ${JSON.stringify(actual)}`);
+            }
+            await collapsedGeometry('structured-initial-collapsed');
+            const initialValue = field(goal).value;
+            click(toggle);
+            await until(() => toggle.getAttribute('aria-expanded') === 'true', 'structured review expanded');
+            click(toggle);
+            await until(() => toggle.getAttribute('aria-expanded') === 'false', 'structured review recollapsed');
+            await collapsedGeometry('structured-recollapsed');
+            assert(field(goal).value === initialValue && (await observe()).requests.length === 0,
+                'Structured review toggle changed or submitted authored content');
+            checks.push('AC-93 structured collapsed natural height and draft remainder');
+        }
         if (scenario === 'outline-work-selection') {
             await milestone('selection, first-turn failure, retry and return');
             await pane('todo');
@@ -1328,6 +1434,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await pane('todo');
             click(todo('fixture-active'));
             await until(() => active('fixture-active'), 'first click selects current work');
+            const activeHeading = q('#outline-focus').textContent;
+            assert(activeHeading.includes('현재 작업') && activeHeading.includes('첫 인물의 목표 정리') &&
+                !activeHeading.includes(' · '), 'Current work heading lost its task or retained the separator');
+            assert(q('#outline-todo-related').textContent ===
+                '관련: 주요 인물 › 인물 › 가 › 나 › 목표, 주요 인물 › 인물 › 다/~라 › 동기, 결말 › 도달점',
+                'Related work labels lost their spacing, order, or comma separators');
             await command('snapshot', {suffix:'accepted'});
             await command('author-settle');
             await until(composerReady, 'ready for a reply');
@@ -1487,7 +1599,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 completed.plot_requests.length === 3 && !visible(q('#outline-composer-pending')),
                 'A completed review without an automatic handoff started another task');
             const broaderPending = () => action('review-changed-items').title.split(', ').includes('주요 인물 › 인물');
-            assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표 · 검토 완료'),
+            assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표: 검토 완료'),
                 'The pending parent suppressed the child’s current completed result');
             await command('snapshot', {suffix:'child-current-parent-pending'});
             await pane('draft');
@@ -1496,7 +1608,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await pane('guide');
             await until(() => {
                 const card = q('[data-outline-item-review-id="fixture-review-1"]');
-                return visible(card) && card.textContent.includes('가 › 나 › 목표 · 이전 검토 결과') && visible(review) && broaderPending();
+                return visible(card) && card.textContent.includes('가 › 나 › 목표: 이전 검토 결과') && visible(review) && broaderPending();
             }, 'direct child edit makes its result historical while broader scope remains pending');
             await command('snapshot', {suffix:'child-stale-parent-pending'});
             click(action('review-changed-items'));
@@ -1511,8 +1623,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const earlierFinding = q('[data-outline-item-review-id="fixture-review-1"]');
             const groupFinding = q('[data-outline-item-review-id="fixture-review-2"]');
             assert(!refreshed.stale_review_scopes.includes(goal) &&
-                groupFinding.textContent.includes('주요 인물 › 인물 · 검토 완료') &&
-                earlierFinding.textContent.includes('가 › 나 › 목표 · 이전 검토 결과'),
+                groupFinding.textContent.includes('주요 인물 › 인물: 검토 완료') &&
+                earlierFinding.textContent.includes('가 › 나 › 목표: 이전 검토 결과'),
                 'Reviewing the parent again relabelled a finding from the earlier child version');
             earlierFinding.scrollIntoView({block: 'center'});
             await command('snapshot', {suffix:'child-historical-parent-reviewed'});
@@ -1609,6 +1721,28 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         click(relatedLink(motivation));
         await until(() => inScroll(row(motivation)) && row(motivation).hasAttribute('data-outline-related-focus'), 'related jump');
         assert(scope('work', goal) && relatedLink(motivation).getAttribute('aria-pressed') === 'true', 'Related jump replaced active work');
+        if (expectedWidth === 650) {
+            field(motivation).dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+            await pane('guide');
+            const current = q('#outline-focus .outline-work-compact');
+            const selected = q('#outline-selected-target .outline-work-compact');
+            assert(visible(current) && visible(selected) && current.textContent.includes('현재 작업:') &&
+                selected.textContent.includes('선택한 항목:'), 'Compact current and selected headings are missing');
+            const tokenColor = token => {
+                const probe = document.createElement('span');
+                probe.style.color = `var(${token})`;
+                document.body.append(probe);
+                const color = getComputedStyle(probe).color;
+                probe.remove();
+                return color;
+            };
+            assert(getComputedStyle(current).color === tokenColor('--accent') &&
+                getComputedStyle(selected).color === tokenColor('--muted') &&
+                getComputedStyle(current).color !== getComputedStyle(selected).color,
+                'Compact current and selected headings lost accent/muted distinction');
+            await pane('draft');
+            await until(() => inScroll(row(motivation)), 'return to related field');
+        }
         geometry.related = fieldBox(motivation);
         await command('snapshot', {suffix: 'related'});
         relatedLink(ending).focus();
@@ -1783,7 +1917,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await recordAction(added, 'rename');
         await checkRecordModal('rename');
         const renameCopy = recordDialog().textContent;
-        assert(['새 기록', '실제 이름은 이름 필드에 보존', '유효한 작업과 결정은 이어집니다', '이전 근거·승인·제안은 당시 이력']
+        assert(['새 기록', '실제 이름은 이름 필드에 보존', '유효한 작업과 결정은 이어집니다', '이전 근거, 승인 및 제안은 당시 이력']
             .every(fragment => renameCopy.includes(fragment)), 'Rename modal lacks record identity and history explanation');
         await recordForm('항해사', true);
         const renamed = group + '항해사';
@@ -1834,8 +1968,17 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         await command('author-settle');
         await until(() => !visible(q('#outline-evaluation-overlay')) && !field(goal).readOnly && !field(goal).disabled,
             'evaluation protection released');
+        const documents = q('#editor-documents'), tools = q('#editor-tools');
+        assert(q('#outline-help').contains(documents) && q('#outline-help').contains(tools) &&
+            documents.title === '문서 (Ctrl+G)' && tools.title === '도구 (Ctrl+R)' &&
+            documents.getAttribute('aria-keyshortcuts') === 'Control+G' && tools.getAttribute('aria-keyshortcuts') === 'Control+R',
+            'Outline Help did not retain its own shortcut keys with the shared menu bar');
         click(action('close'));
         await until(() => !q('#outline-help').open, 'ordinary close');
+        assert(q('#writing-editor').contains(documents) && q('#writing-editor').contains(tools) &&
+            documents.title === '문서 (Ctrl+G / F2)' && tools.title === '도구 (Ctrl+R / F8)' &&
+            documents.getAttribute('aria-keyshortcuts') === 'Control+G F2' && tools.getAttribute('aria-keyshortcuts') === 'Control+R F8',
+            'Returning to the editor did not restore the slash display and document shortcuts');
         await openHelp();
         await pane('draft');
         await until(() => visible(editor) && field(motivation)?.value === '재시도할 입력', 'working draft re-entry');
@@ -1844,7 +1987,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             'Re-entry kept a disclosure from the previous session');
         assert(final.buffer === clean && final.original === original.original && final.requests.length === inspected &&
             !final.counts['editor-save'] && !final.counts['outline.apply'] && !final.counts['outline.discard'], 'Temporary edits crossed file/Apply/discard boundary');
-        checks.push('SC-07/08 whole evaluation protection and close/reopen without file writes');
+        checks.push('SC-07/08 whole evaluation protection, menu shortcuts and close/reopen without file writes');
         return {checks, geometry, dimensions: [innerWidth, innerHeight], theme: expectedTheme, bridge: final};
         """# }
 
@@ -1878,7 +2021,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const action=name=>q('[data-outline-action="'+name+'"]');
             const tab=name=>q('[data-outline-view="'+name+'"]');
             const active=()=>document.activeElement;
-            const measures={}, checks=[], keyboardEvents=[];
+            const viewport={width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme};
+            assert(viewport.width===expectedWidth&&viewport.height===expectedHeight&&viewport.theme===expectedTheme,
+                'Unexpected section fixture viewport or theme: '+JSON.stringify(viewport));
+            const measures={viewport}, checks=[], keyboardEvents=[];
             for(const type of ['keydown','keyup']) document.addEventListener(type,event=>{
                 keyboardEvents.push({type,key:event.key,target:event.target.id||event.target.dataset.outlineSection||event.target.dataset.outlineGroupToggle||event.target.tagName});
             },true);
@@ -1910,15 +2056,78 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await nextFrame();
             };
             function intersection(a,b) { return Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)); }
+            async function checkNaturalHeight(label, expanded, preserveScroll=false) {
+                const focus=active(), value=draft.value, start=draft.selectionStart, end=draft.selectionEnd;
+                const listBefore=list.scrollTop, detailBefore=detail.scrollTop;
+                const samples=[];
+                let expected=null;
+                for(let i=0;i<4;i++) {
+                    await nextFrame();
+                    const raw=review.style.getPropertyValue('--outline-review-natural-height');
+                    samples.push({raw,height:review.getBoundingClientRect().height,
+                        listScroll:list.scrollTop,detailScroll:detail.scrollTop});
+                }
+                assert(active()===focus&&draft.value===value&&draft.selectionStart===start&&draft.selectionEnd===end,
+                    label+' natural height changed focus or draft selection');
+                if(preserveScroll) assert(Math.abs(list.scrollTop-listBefore)<=1&&Math.abs(detail.scrollTop-detailBefore)<=1,
+                    label+' natural height changed an intentional scroll');
+                if(!expanded) {
+                    assert(samples.every(sample=>sample.raw===''),label+' retained hidden natural height: '+JSON.stringify(samples));
+                } else {
+                    const childExtent=container=>{
+                        if(container.hidden) return 0;
+                        const children=Array.from(container.children).filter(child=>child.getClientRects().length);
+                        const bottom=Math.max(0,...children.map(child=>child.getBoundingClientRect().bottom+
+                            (parseFloat(getComputedStyle(child).marginBottom)||0)));
+                        return children.length ? bottom-container.getBoundingClientRect().top+container.scrollTop+
+                            (parseFloat(getComputedStyle(container).paddingBottom)||0) : 0;
+                    };
+                    const css=getComputedStyle(review);
+                    expected=Math.ceil(toggle.getBoundingClientRect().height+
+                        (parseFloat(css.paddingTop)||0)+(parseFloat(css.paddingBottom)||0)+(parseFloat(css.rowGap)||0)+
+                        Math.max(childExtent(list),childExtent(detail)));
+                    const heights=samples.map(sample=>parseFloat(sample.raw));
+                    assert(heights.every(height=>Number.isFinite(height)&&Math.abs(height-expected)<=1),
+                        label+' natural height mismatches content: '+JSON.stringify({expected,samples}));
+                    assert(Math.max(...heights)-Math.min(...heights)<=1&&
+                        Math.max(...samples.map(sample=>sample.height))-Math.min(...samples.map(sample=>sample.height))<=1,
+                        label+' natural height did not converge: '+JSON.stringify(samples));
+                }
+                (measures.naturalHeight ||= []).push({label,expanded,expected,samples});
+            }
             function bounds(name, enforceRatio=true) {
                 const area=q('#outline-working-area'), style=getComputedStyle(area), ar=area.getBoundingClientRect();
                 const rr=review.getBoundingClientRect(), dr=draft.getBoundingClientRect(), pr=pane.getBoundingClientRect();
-                const gap=visible(review)?parseFloat(style.rowGap)||0:0;
-                const available=ar.height-(parseFloat(style.paddingTop)||0)-(parseFloat(style.paddingBottom)||0)
-                    -(parseFloat(style.borderTopWidth)||0)-(parseFloat(style.borderBottomWidth)||0)-gap;
+                assert(style.display==='flex'&&style.flexDirection==='column'&&style.flexWrap==='nowrap',
+                    'Unexpected working-area layout');
+                const px=value=>parseFloat(value)||0;
+                const inset={paddingTop:px(style.paddingTop),paddingBottom:px(style.paddingBottom),
+                    borderTop:px(style.borderTopWidth),borderBottom:px(style.borderBottomWidth)};
+                const children=Array.from(area.children).filter(child=>getComputedStyle(child).display!=='none');
+                const parts=children.map(child=>{
+                    const css=getComputedStyle(child), rect=child.getBoundingClientRect();
+                    assert(child.id&&css.visibility==='visible'&&!['absolute','fixed'].includes(css.position),
+                        'Unexpected working-area child '+child.id);
+                    return {id:child.id,height:rect.height,marginTop:px(css.marginTop),marginBottom:px(css.marginBottom)};
+                });
+                const ids=parts.map(part=>part.id);
+                assert(ids.includes('outline-draft')&&ids.includes('outline-section-review')===visible(review),
+                    'Working-area draft/review missing or inconsistent');
+                assert(ids.every(id=>['outline-draft','outline-section-review','outline-markdown-tools','outline-markdown-notice'].includes(id)),
+                    'Unexpected visible working-area child: '+ids.join(', '));
+                if(scenario==='outline-sections-short') assert(ids.includes('outline-markdown-tools')&&ids.includes('outline-markdown-notice'),
+                    'Short legacy fixture missing fixed controls');
+                const fixed=parts.filter(part=>part.id!=='outline-draft'&&part.id!=='outline-section-review');
+                const fixedHeight=fixed.reduce((sum,part)=>sum+part.height,0);
+                const margins=parts.reduce((sum,part)=>sum+part.marginTop+part.marginBottom,0);
+                const gapSize=px(style.rowGap), gapCount=Math.max(0,parts.length-1), gaps=gapSize*gapCount;
+                const insetHeight=Object.values(inset).reduce((sum,value)=>sum+value,0);
+                const available=ar.height-insetHeight-fixedHeight-margins-gaps;
+                assert(available>0,'Non-positive working-area availability');
                 const shown=intersection(dr,pr);
                 const reviewHeight=visible(review)?rr.height:0;
-                measures[name]={width:innerWidth,height:innerHeight,available,review:reviewHeight,draft:dr.height,shown,
+                measures[name]={width:innerWidth,height:innerHeight,area:ar.height,inset,parts,fixedHeight,margins,gapSize,gapCount,gaps,
+                    available,review:reviewHeight,draft:dr.height,shown,
                     listScroll:list.scrollHeight, listClient:list.clientHeight,detailScroll:detail.scrollHeight,detailClient:detail.clientHeight,
                     paneScroll:pane.scrollHeight,paneClient:pane.clientHeight,selected:selected()?.dataset.outlineSection||null};
                 if(enforceRatio) {
@@ -1926,6 +2135,22 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     assert(shown>=2*available/3-1,'Visible draft below two thirds: '+JSON.stringify(measures[name]));
                     assert(pane.scrollHeight<=pane.clientHeight+1,'Draft requires outer scroll: '+JSON.stringify(measures[name]));
                 }
+            }
+            async function collapsedGeometry(label) {
+                await nextFrame();
+                assertCollapsed();
+                const content=q('#outline-section-content'), css=getComputedStyle(review), button=getComputedStyle(toggle);
+                const px=value=>parseFloat(value)||0;
+                const children=Array.from(review.children).filter(child=>getComputedStyle(child).display!=='none');
+                assert(content.hidden&&children.length===1&&children[0]===toggle,label+' collapsed children are unexpected');
+                const expected=toggle.getBoundingClientRect().height+px(button.marginTop)+px(button.marginBottom)+
+                    px(css.paddingTop)+px(css.paddingBottom)+px(css.borderTopWidth)+px(css.borderBottomWidth);
+                bounds(label);
+                const actual=measures[label];
+                actual.collapsedNatural=expected;
+                assert(Math.abs(actual.review-expected)<=1,label+' collapsed review is not natural height: '+JSON.stringify(actual));
+                assert(Math.abs(actual.draft-(actual.available-actual.review))<=1,
+                    label+' remaining space not returned to draft: '+JSON.stringify(actual));
             }
             const englishStatus=/(?:Required|Conditionally required|Optional|Unwritten|Evaluation needed|In progress|Required work held|Requirements met|Improvements possible|Complete|Record incomplete|Intentionally omitted|Held|Related [0-9])/i;
             function containsStatus(text,fragments,label) {
@@ -2002,6 +2227,45 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>innerWidth===width&&innerHeight===height);
                 await nextFrame();
             }
+            async function tinyReach(target,label) {
+                const before=pane.scrollTop;
+                let point=null;
+                for(const block of ['nearest','center']) {
+                    target.scrollIntoView({block,inline:'nearest'});
+                    await nextFrame();
+                    const rect=target.getBoundingClientRect(), container=pane.getBoundingClientRect();
+                    const left=Math.max(0,rect.left,container.left), right=Math.min(innerWidth,rect.right,container.right);
+                    const top=Math.max(0,rect.top,container.top), bottom=Math.min(innerHeight,rect.bottom,container.bottom);
+                    if(right<=left||bottom<=top) continue;
+                    for(const fy of [0.5,0.2,0.8]) for(const fx of [0.5,0.2,0.8]) {
+                        const x=left+(right-left)*fx, y=top+(bottom-top)*fy;
+                        if(target.contains(document.elementFromPoint(x,y))) { point={x,y}; break; }
+                    }
+                    if(point) break;
+                }
+                assert(point,label+' is not pointer reachable in the actual viewport');
+                const events=[];
+                for(const type of ['mousedown','mouseup']) target.addEventListener(type,event=>events.push({type,trusted:event.isTrusted}),{once:true});
+                await command({command:'inline-retry-pointer',...point});
+                await waitFor(()=>events.length===2);
+                assert(events.every(event=>event.trusted),label+' did not receive trusted native pointer events');
+                measures['tiny-'+label]={beforeScroll:before,afterScroll:pane.scrollTop,point,events};
+            }
+            async function checkTinyAccess(label) {
+                const value=draft.value, selection=[draft.selectionStart,draft.selectionEnd];
+                await tinyReach(toggle,label+'-toggle');
+                await waitFor(()=>!opened());
+                toggle.focus();
+                assert(active()===toggle,'Tiny status toggle cannot receive keyboard focus');
+                await key(49,' ');
+                await waitFor(opened);
+                await tinyReach(draft,label+'-draft');
+                assert(active()===draft,'Tiny draft cannot receive pointer focus');
+                await key(124,String.fromCharCode(0xF703));
+                assert(active()===draft&&draft.value===value,'Tiny draft did not retain keyboard focus and content');
+                draft.setSelectionRange(...selection);
+                checks.push(label+' tiny viewport pointer and keyboard access');
+            }
             function assertCollapsed() {
                 assert(visible(toggle)&&!opened()&&!visible(list)&&!visible(detail),'Status not collapsed');
                 assert(toggle.getAttribute('aria-controls')==='outline-section-content','Toggle controls relationship missing');
@@ -2054,6 +2318,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const sameDraft=before=>draft.value===before.value&&draft.selectionStart===before.start&&draft.selectionEnd===before.end;
                 await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
                 assertCollapsed();
+                await collapsedGeometry('grouped-initial-collapsed');
                 const initial=draft.value;
                 const total=roots.length+workChildren.length+characterChildren.length;
                 expectTotal(total);
@@ -2063,17 +2328,44 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 expectCollapsedCount('characters',3+2*fieldNames.length);
                 assert(disclosures().length===2&&['overall','ending','unknown/f:item'].every(id=>!group(id)),
                     'Standalone rows gained a fake disclosure');
+                await checkNaturalHeight('grouped initial',true);
                 await capture('groups-collapsed');
                 bounds('groups-collapsed');
-                checkHeader('필수 1건 · 개선 2건 · 보류 1건',['필수 내용 미충족']);
+                checkHeader('필수 1건, 개선 2건, 보류 1건',['필수 내용 미충족']);
                 list.scrollTop=0;
                 await nextFrame();
                 measures.ordinaryRows=rows().map(control=>measureRow(control,true));
-                const fullVisible=rows().filter(control=>intersection(control.getBoundingClientRect(),list.getBoundingClientRect())>=control.getBoundingClientRect().height-1);
-                const desired=innerWidth===1360?5:3;
-                assert(fullVisible.length>=desired,'Normal collapsed list shows only '+fullVisible.length+' full rows instead of '+desired);
-                await waitFor(()=>fullVisible.some(control=>control.dataset.storyShortcut));
-                assert(fullVisible.some(control=>getComputedStyle(control,'::after').content!=='none'),'No visible shortcut on ordinary rows');
+                const ordinary=rows(), listRect=list.getBoundingClientRect();
+                const rowRects=ordinary.map(control=>control.getBoundingClientRect());
+                assert(list.clientHeight>0&&rowRects.length>0,'Grouped list has no visible space or rows');
+                assert(listRect.top>=review.getBoundingClientRect().top-1&&listRect.bottom<=review.getBoundingClientRect().bottom+1,
+                    'Grouped list exceeds its review area');
+                assert(rowRects[0].top<=listRect.top+list.clientTop+1,'Grouped list has unused leading space');
+                for(let i=1;i<rowRects.length;i++) assert(Math.abs(rowRects[i].top-rowRects[i-1].bottom)<=1,
+                    'Grouped rows overlap or leave unused space');
+                const pitch=Math.max(...rowRects.map(rect=>rect.height),
+                    ...rowRects.slice(1).map((rect,i)=>rect.top-rowRects[i].top));
+                const fullVisible=ordinary.filter(control=>intersection(control.getBoundingClientRect(),listRect)>=control.getBoundingClientRect().height-1);
+                const target=innerWidth===1360?5:3, targetHeight=innerWidth===1360?151:97;
+                const desired=list.clientHeight>=targetHeight?target:Math.min(ordinary.length,Math.floor((list.clientHeight+1)/pitch));
+                const firstVisible=intersection(rowRects[0],listRect);
+                measures.ordinaryCapacity={clientHeight:list.clientHeight,scrollHeight:list.scrollHeight,
+                    rowHeights:rowRects.map(rect=>rect.height),pitch,targetHeight,target,desired,
+                    fullVisible:fullVisible.length,firstVisible};
+                assert(firstVisible>0&&fullVisible.length>=desired,
+                    'Grouped list does not fill available height: '+JSON.stringify(measures.ordinaryCapacity));
+                const visibleRows=ordinary.filter(control=>intersection(control.getBoundingClientRect(),listRect)>0);
+                await waitFor(()=>visibleRows.some(control=>control.dataset.storyShortcut));
+                assert(visibleRows.some(control=>getComputedStyle(control,'::after').content!=='none'),'No visible shortcut on ordinary rows');
+                list.scrollTop=list.scrollHeight;
+                await nextFrame();
+                const lastVisible=intersection(ordinary.at(-1).getBoundingClientRect(),list.getBoundingClientRect());
+                measures.ordinaryCapacity.lastVisible=lastVisible;
+                assert(lastVisible>=Math.min(ordinary.at(-1).getBoundingClientRect().height,list.clientHeight)-1,
+                    'Last grouped row is unreachable by list scrolling');
+                if(list.scrollTop>0) await checkNaturalHeight('grouped scrolled list',true,true);
+                list.scrollTop=0;
+                await nextFrame();
                 measures.ordinaryRows=rows().map(control=>measureRow(control,true));
                 measures.ordinaryFullRows=fullVisible.length;
                 // A root selection and its disclosure are separate actions.
@@ -2135,9 +2427,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     ['role',['조건부','필수 보류'],['조건부 필수','필수 작업 보류 중']],
                     ['goal',['필수','평가 필요'],['필수','평가 필요']],
                     ['motivation',['선택','작성 중'],['선택','작성 중']],
-                    ['relationship',['선택','개선 가능'],['선택','필수 충족 · 개선 가능']],
+                    ['relationship',['선택','개선 가능'],['선택','필수 충족, 개선 가능']],
                     ['identity',['선택','미작성'],['선택','미작성']],
-                    ['change',['선택','개선 가능','보류'],['선택','필수 충족 · 개선 가능','작성 보류']],
+                    ['change',['선택','개선 가능','보류'],['선택','필수 충족, 개선 가능','작성 보류']],
                     ['additional_traits',['선택','완료','의도적 생략'],['선택','완료','의도적 작성 생략']]
                 ];
                 for(const [field,compact,full] of variants) {
@@ -2226,13 +2518,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 // viewport changes; shrinking a focused row brings it into view.
                 await expand(false);
                 assert(!visible(detail),'Outer collapse left selected detail visible');
+                await checkNaturalHeight('grouped collapsed',false);
+                await collapsedGeometry('grouped-recollapsed');
                 await expand(true);
+                await checkNaturalHeight('grouped reopened',true);
                 assert(expanded('work')&&expanded('characters'),'Outer toggle reset group states');
                 if(visible(tab('context'))) tab('context').click(); else action('working-context').click();
                 await waitFor(()=>visible(q('#outline-context')));
                 assert(!visible(review),'Review leaked into context pane');
+                await checkNaturalHeight('grouped hidden context',false);
                 if(visible(tab('draft'))) tab('draft').click(); else await key(99,String.fromCharCode(0xF706));
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
+                await checkNaturalHeight('grouped returned from context',true);
                 assert(expanded('work')&&expanded('characters'),'Pane roundtrip reset group states');
                 if(visible(action('original'))) action('original').click();
                 else { action('more').click(); action('more-original').click(); }
@@ -2247,14 +2544,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const focusedBounds=row(longKey).getBoundingClientRect(), listBounds=list.getBoundingClientRect();
                 assert(active()===row(longKey)&&intersection(focusedBounds,listBounds)>=Math.min(focusedBounds.height,list.clientHeight)-1,
                     'Focused descendant lost visible focus after compact resize');
+                await checkNaturalHeight('grouped compact resize',true);
                 bounds('groups-resized');
                 await resize(420,300);
-                pane.scrollTop=pane.scrollHeight;
-                await nextFrame();
-                assert(intersection(draft.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny grouped editor unreachable');
-                pane.scrollTop=0;
-                await nextFrame();
-                assert(intersection(toggle.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny grouped review unreachable');
+                await checkTinyAccess('grouped');
                 await resize(...initialSize);
                 pane.scrollTop=0;
                 bounds('groups-restored-size');
@@ -2270,8 +2563,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     draft.value+='Fixture update '+stage+String.fromCharCode(10);
                     draft.setSelectionRange(caret,caret);
                     draft.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'Fixture update '+stage}));
-                    assert(q('#outline-writing-status').textContent==='평가 필요'&&q('#outline-counts').textContent.includes('이전 검토'),
-                        'Dirty draft header did not identify previous review in Korean');
+                    assert(q('#outline-writing-status').textContent==='평가 필요',
+                        'Dirty draft header lost evaluation-needed writing state');
+                    assert(q('#outline-evaluation-state').textContent==='전체 평가 갱신 필요',
+                        'Dirty draft header lost whole-review freshness');
+                    // The held grouped bridge keeps one required todo, two improvements,
+                    // and one deferred item at every topology stage.
+                    assert(q('#outline-counts').textContent==='필수 1건, 개선 2건, 보류 1건, 필수 내용 미충족',
+                        'Dirty draft header counts do not match the grouped fixture view at stage '+stage);
                 }
                 updateDraft(1,workCaret);
                 row('work/f:title_status').focus();
@@ -2279,17 +2578,23 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(expanded('characters')&&!visible(detail)&&!selected(),'Refresh retained disappeared selection/detail');
                 assert(list.contains(active())&&active().getClientRects().length>0,'Disappeared focused descendant stranded keyboard focus');
                 expectTotal(total-3-recordRows(first).length);
+                await checkNaturalHeight('grouped refreshed and reduced',true);
                 await toggleGroup('characters',false);
+                await checkNaturalHeight('grouped descendants collapsed',true);
                 expectCollapsedCount('characters',10);
                 await toggleGroup('characters',true);
                 // Retain the last field, switch selection to draft, and confirm
                 // refresh leaves the editor focus/offset and current group intact.
                 await clickInList(row(longKey));
                 const stableCaret=draft.selectionStart;
+                assert(list.scrollTop>0,'Grouped refresh did not start from a scrolled list');
+                measures.groupedRefreshScrollBefore=list.scrollTop;
                 updateDraft(2,stableCaret);
                 await waitFor(()=>!row('work')&&!!group('intent')&&!!row(first)&&!!row(third));
                 assert(active()===draft&&draft.selectionStart===stableCaret&&expanded('characters')&&!expanded('intent'),
                     'Refresh stole editor focus or opened new group');
+                assert(list.scrollTop>0,'Grouped refresh discarded the nonzero list scroll');
+                await checkNaturalHeight('grouped scrolled refresh',true,true);
                 expectCollapsedCount('intent',1);
                 expectLocal(third,'Blue /~',2);
                 row('intent').scrollIntoView({block:'nearest'});
@@ -2324,10 +2629,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 checks.push('public reasoning summary and grouped protection/settlement');
                 action('close').click();
                 await waitFor(()=>!q('#outline-help').open);
+                await checkNaturalHeight('grouped closed',false);
                 await openHelp();
                 await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value===stored);
                 assertCollapsed();
+                await checkNaturalHeight('grouped reentry collapsed',false);
+                await collapsedGeometry('grouped-reentry-collapsed');
                 await expand(true);
+                await checkNaturalHeight('grouped reentry expanded',true);
                 assert(disclosures().every(e=>e.getAttribute('aria-expanded')==='false'),'Re-entry retained expanded groups');
                 expectCollapsedCount('work',3);
                 expectCollapsedCount('characters',19+recordRows(third).length);
@@ -2347,17 +2656,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 q('[data-outline-recovery-choice=resume]').click();
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
                 assertCollapsed();
+                await collapsedGeometry('recovery-collapsed');
                 checks.push('recovery source and resume restore draft with collapsed review');
                 bounds('recovery-resumed');
                 return {scenario,measures,checks};
             }
             if(scenario==='outline-sections-unopened') {
                 await waitFor(()=>visible(q('#outline-draft-prompt'))&&!visible(draft)&&visible(action('preview')));
-                assert(q('#outline-writing-status').textContent==='평가 미완료 · 평가 필요','Incomplete evaluation header is not Korean');
+                assert(q('#outline-writing-status').textContent==='평가를 마치지 못했습니다. 다시 평가하세요.','Incomplete evaluation header is not Korean');
                 assertCollapsed();
                 action('preview').click();
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
                 assertCollapsed();
+                await collapsedGeometry('opened-collapsed');
                 checks.push('unopened draft prompt remains reachable');
                 bounds('opened');
                 return {scenario,measures,checks};
@@ -2367,9 +2678,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if(scenario==='outline-sections-empty') {
                 assert(!visible(review)&&!visible(toggle)&&rows().length===0&&list.querySelectorAll('[data-outline-group-toggle]').length===0,'Empty review uses working space');
                 bounds('empty');
+                assert(Math.abs(measures.empty.draft-measures.empty.available)<=1,
+                    'Empty review did not return available space to draft: '+JSON.stringify(measures.empty));
                 return {scenario,measures,checks:['empty section review removed']};
             }
             assertCollapsed();
+            await collapsedGeometry('initial-collapsed-geometry');
             bounds('collapsed');
             await capture('collapsed');
             const buffer=draft.value;
@@ -2381,18 +2695,59 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await key(49,' ');
             await waitFor(()=>!opened());
             assertCollapsed();
+            await checkNaturalHeight('section collapsed',false);
+            await collapsedGeometry('recollapsed-geometry');
             assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,'Keyboard collapse changed draft/selection');
-            await key(48,String.fromCharCode(9));
-            await waitFor(()=>active()===draft);
+            async function checkCollapsedTab(target, label) {
+                try {
+                    await key(48,String.fromCharCode(9));
+                    await waitFor(()=>active()===target);
+                    assert(!review.querySelector('#outline-section-content').contains(active()),label+' focused collapsed content');
+                    assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,label+' changed draft/selection');
+                } catch(error) {
+                    const focused=active();
+                    throw new Error(label+' focus: '+JSON.stringify({
+                        active:focused?.id||focused?.tagName||null,
+                        returnVisible:visible(q('#outline-structured-return')),
+                        returnDisabled:q('#outline-structured-return').disabled,
+                        events:keyboardEvents.slice(-4)
+                    })+'; '+error.message);
+                }
+            }
+            await checkCollapsedTab(q('#outline-structured-return'),'First Tab');
+            await checkCollapsedTab(draft,'Second Tab');
             checks.push('collapsed content skipped by native Tab');
             toggle.focus();
             await key(36,String.fromCharCode(13));
             await waitFor(opened);
+            await checkNaturalHeight('section expanded',true);
             bounds('expanded');
             assert(list.querySelectorAll('[data-outline-group-toggle]').length===0,'Flat status gained a fake group toggle');
             if(scenario==='outline-sections-short') {
-                assert(rows().length===2&&list.scrollHeight<=list.clientHeight+1,'Short status list forced to scroll');
-                checkHeader('필수 0건 · 개선 0건 · 보류 0건');
+                assert(rows().length===2&&list.clientHeight>0,'Short status list has no rows or visible space');
+                const shortListRect=list.getBoundingClientRect(), shortReviewRect=review.getBoundingClientRect();
+                assert(shortListRect.top>=shortReviewRect.top-1&&shortListRect.bottom<=shortReviewRect.bottom+1,
+                    'Short list exceeds its review area');
+                const shortOverflow=Math.max(0,list.scrollHeight-list.clientHeight);
+                const naturalReview=measures.expanded.review+shortOverflow;
+                const reviewLimit=measures.expanded.available/3;
+                measures.shortCapacity={clientHeight:list.clientHeight,scrollHeight:list.scrollHeight,
+                    overflow:shortOverflow,naturalReview,reviewLimit};
+                if(naturalReview<=reviewLimit+1) {
+                    assert(shortOverflow<=1,'Short status list forced to scroll despite available space');
+                } else {
+                    assert(shortOverflow>0,'Constrained short list lost its internal scroll');
+                    list.scrollTop=list.scrollHeight;
+                    await nextFrame();
+                    assert(intersection(rows().at(-1).getBoundingClientRect(),list.getBoundingClientRect())>=
+                        Math.min(rows().at(-1).getBoundingClientRect().height,list.clientHeight)-1,
+                        'Last short status row is unreachable by list scrolling');
+                    list.scrollTop=0;
+                    await nextFrame();
+                }
+                assert(intersection(rows()[0].getBoundingClientRect(),list.getBoundingClientRect())>0,
+                    'First short status row is not visible');
+                checkHeader('필수 0건, 개선 0건, 보류 0건');
                 assert(rows()[0].querySelector('span').textContent==='주제 및 기획 의도'&&
                     rows()[1].querySelector('span').textContent==='주요 인물','Legacy item names are not canonical Korean');
                 assert(rows()[0].getAttribute('aria-label').includes('주제 및 기획 의도')&&
@@ -2400,14 +2755,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 for(const [index,control] of rows().entries()) {
                     const need=index===0?'필수':'선택';
                     measureRow(control,true);
-                    checkRowStatus(control,[need,'개선 가능'],[need,'필수 충족 · 개선 가능']);
+                    checkRowStatus(control,[need,'개선 가능'],[need,'필수 충족, 개선 가능']);
                 }
                 const legacy=rows()[0];
                 legacy.click();
                 assert(visible(detail),'Legacy selection has no detailed status');
-                checkDetailStatus(['필수','필수 충족 · 개선 가능']);
+                checkDetailStatus(['필수','필수 충족, 개선 가능']);
+                await checkNaturalHeight('short selected detail',true);
                 await nextFrame();
-                assert(measures.expanded.review<measures.expanded.available/3-1,'Short list fails to return unused space');
+                if(naturalReview<reviewLimit-1) assert(measures.expanded.review<reviewLimit-1,
+                    'Short list fails to return unused space');
                 await capture('expanded');
                 return {scenario,measures,checks:[...checks,'short list natural sizing']};
             }
@@ -2449,6 +2806,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             detail.scrollTop=detail.scrollHeight;
             await nextFrame();
             assert(detail.scrollTop>0&&Math.abs(list.scrollTop-listTop)<=1,'Detail scrolling moved the list');
+            await checkNaturalHeight('many scrolled detail',true,true);
             const related=Array.from(detail.querySelectorAll('button')).find(b=>b.textContent.includes('Clarify the final choice'));
             assert(intersection(related.getBoundingClientRect(),detail.getBoundingClientRect())>0,'Last detail TODO inaccessible by scroll');
             assert(!detail.querySelector('[data-outline-optional-action]').disabled,'Allowed action disabled');
@@ -2464,8 +2822,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if(visible(tab('context'))) tab('context').click(); else action('working-context').click();
             await waitFor(()=>visible(q('#outline-context')));
             assert(!visible(review)&&!visible(draft),'Review leaked into working context');
+            await checkNaturalHeight('many hidden context',false);
             if(visible(tab('draft'))) tab('draft').click(); else await key(99,String.fromCharCode(0xF706));
             await waitFor(()=>visible(draft)&&!draft.readOnly);
+            await checkNaturalHeight('many returned from context',true);
             assert(opened()&&selected()?.dataset.outlineSection===lastKey,'Context excursion changed state');
             if(visible(action('original'))) action('original').click();
             else { action('more').click(); action('more-original').click(); }
@@ -2491,6 +2851,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await waitFor(()=>active()===rows().at(-1));
             list.scrollTop=list.scrollHeight;
             await nextFrame();
+            assert(list.scrollTop>0,'Many-row list did not scroll');
+            await checkNaturalHeight('many scrolled list',true,true);
             const focusedRowMeasure=()=>{
                 const row=active(), rowBounds=row.getBoundingClientRect(), listBounds=list.getBoundingClientRect();
                 return {key:row.dataset.outlineSection,scrollTop:list.scrollTop,scrollHeight:list.scrollHeight,
@@ -2502,6 +2864,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(opened()&&active()===selected()&&selected()?.dataset.outlineSection===lastKey,'Compact resize lost selected row focus');
             measures['focused-compact']=focusedRowMeasure();
             const compactFocus=measures['focused-compact'];
+            assert(list.scrollTop>0,'Compact resize discarded the many-row scroll position');
+            await checkNaturalHeight('many scrolled resize',true,true);
             assert(compactFocus.visibleHeight>=Math.min(compactFocus.rowHeight,compactFocus.listHeight)-1,
                 'Focused row clipped after wide-to-compact resize: '+JSON.stringify(compactFocus));
             await capture('resize-focus');
@@ -2515,15 +2879,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await resize(...alternate);
             assert(opened()&&selected()?.dataset.outlineSection===lastKey&&active()===draft&&draft.selectionStart===range[0]&&draft.selectionEnd===range[1],
                 'Resize lost expanded state, selection or keyboard focus');
+            await checkNaturalHeight('many resize with selection',true);
             bounds('resized');
             await resize(420,300);
             assert(visible(toggle)&&visible(draft)&&opened(),'Small viewport loses available controls');
-            pane.scrollTop=pane.scrollHeight;
-            await nextFrame();
-            assert(intersection(draft.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny viewport cannot scroll to editor');
-            pane.scrollTop=0;
-            await nextFrame();
-            assert(intersection(toggle.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny viewport cannot return to status toggle');
+            await checkTinyAccess('many');
             measures.tiny={width:innerWidth,height:innerHeight,paneScroll:pane.scrollHeight,paneClient:pane.clientHeight};
             await capture('tiny');
             await resize(...initialSize);
@@ -2544,7 +2904,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             draft.focus();
             await waitFor(()=>q('#outline-draft-status').textContent.includes('자동 보존')&&!draft.readOnly);
             assert(opened()&&active()===draft&&draft.value===buffer+'Added local text.'&&draft.selectionStart===end,'State refresh lost edit, focus, or expansion');
+            await checkNaturalHeight('many refreshed draft',true);
             await expand(false);
+            await checkNaturalHeight('many collapsed after refresh',false);
             await expand(true);
             assert(draft.value===buffer+'Added local text.'&&draft.selectionStart===end&&draft.selectionEnd===end+5,'Toggle mutated synchronized draft');
             checks.push('dirty target guard and refreshed draft selection preserved');
@@ -2571,13 +2933,231 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await openHelp();
             await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value.length>0);
             assertCollapsed();
+            await collapsedGeometry('reentry-collapsed-geometry');
             assert(draft.value===buffer+'Added local text.','Re-entry did not restore kept draft');
             checks.push('closed/reopened: default collapsed and persisted edit');
             bounds('reopened');
             return {scenario,measures,checks,keyboardEvents};
         }
+        if(scenario==='archive-hierarchy') {
+            const source='manuscript/part-01/새,·/chapter.md';
+            const destination='manuscript/part-02/새,·/target.md';
+            const rawText='원문 · / › manuscript/part-01/새,·/chapter.md';
+            let serial=0, observations={};
+            window.archiveFixtureAck=(id,value)=>{observations[id]=value;window.fixtureDone=id;};
+            async function observe() {
+                const id=++serial;
+                window.webkit.messageHandlers.fixture.postMessage({command:'archive-observe',serial:id});
+                await waitFor(()=>window.fixtureDone===id);
+                return observations[id];
+            }
+            const button=(root,label)=>[...root.querySelectorAll('button')].find(item=>item.textContent.trim()===label);
+            const cards=()=>[...q('.archive-conversation-list').querySelectorAll('.archive-conversation')];
+            await waitFor(()=>q('.archive-find')&&cards().length===2);
+            for(const query of ['session_a / conversation_unknown','session_a/conversation_unknown','session_a › conversation_unknown','']) {
+                q('.archive-find').click();
+                const input=await waitFor(()=>q('#archive-dialog').open&&q('#archive-dialog').dataset.view==='find'&&q('#archive-keyword'));
+                input.value=query;
+                button(q('.archive-dialog-actions'),'대화 찾기').click();
+                await waitFor(()=>!q('#archive-dialog').open);
+                assert(cards().length===(query?1:2),'Archive filter mismatch: '+query+' '+cards().length);
+                assert(cards()[0].textContent.includes('session_a › conversation_unknown: 이벤트 1개'),
+                    'Archive identity display changed after filter: '+query);
+            }
+            button(cards()[0],'대화 기록 열기').click();
+            await waitFor(()=>q('.archive-event-field'));
+            assert(q('.archive-description.path').textContent==='session_a › conversation_unknown: 가운데·점',
+                'Archive transcript identity display changed');
+            assert(q('.archive-event-field').textContent===rawText,'Archive original transcript changed');
+            let observed=await observe();
+            assert(observed.read?.session==='session_a'&&observed.read?.conversation==='conversation_unknown',
+                'Archive read changed raw identity');
+            q('.archive-range-control').click();
+            await waitFor(()=>q('#archive-dialog').open);
+            assert(q('#archive-dialog .selector').textContent.includes('session_a › conversation_unknown'),
+                'Archive range selector identity display changed');
+            q('#archive-dialog').dispatchEvent(new Event('cancel',{cancelable:true}));
+            await waitFor(()=>!q('#archive-dialog').open);
+            button(q('.archive-range-controls'),'대화로 돌아가기').click();
+            await waitFor(()=>q('.archive-filters'));
+            button(q('.archive-filters'),'기록 검색').click();
+            const searchInput=await waitFor(()=>q('#archive-dialog').open&&q('#archive-dialog').dataset.view==='find'&&q('#archive-keyword'));
+            searchInput.value='원문';
+            button(q('.archive-dialog-actions'),'기록 검색').click();
+            await waitFor(()=>q('.archive-match-count'));
+            assert(cards().length===1&&cards()[0].textContent.includes('session_a › conversation_unknown: 저장된 이벤트에서 일치'),
+                'Archive record search identity display changed');
+            q('.archive-copy').click();
+            await waitFor(()=>q('#archive-copy-source')&&q('#archive-copy-session')&&!q('#archive-copy-session').disabled);
+            assert(q('#archive-copy-source').textContent.includes('Part 01 › 새,· › Chapter'),
+                'Archive copy source hierarchy changed');
+            assert(q('#archive-copy-target').value===source,'Archive default destination path changed');
+            q('#archive-copy-source').click();
+            const sourceButton=await waitFor(()=>[...(q('.archive-picker-list')?.querySelectorAll('button')||[])].find(item=>item.title===source));
+            assert(sourceButton.textContent.includes('Part 01 › 새,· › Chapter'),'Archive source picker label changed');
+            sourceButton.click();
+            const target=await waitFor(()=>q('#archive-copy-target'));
+            target.value=destination;
+            target.dispatchEvent(new Event('input',{bubbles:true}));
+            button(q('.archive-dialog-actions'),'복사 검토').click();
+            await waitFor(()=>q('.archive-copy-paths'));
+            assert(q('.archive-copy-paths').textContent.includes('V2 원본: '+source)&&
+                q('.archive-copy-paths').textContent.includes('V3 대상: '+destination), 'Archive preview path changed');
+            observed=await observe();
+            assert(observed.preview?.source===source&&observed.preview?.destination===destination&&
+                observed.preview?.workspace==='/fixture-v3'&&observed.preview?.session==='validation',
+                'Archive copy preview bridge changed raw paths');
+            assert(!observed.counts['archive-copy-confirm'],'Archive fixture unexpectedly confirmed copy');
+            return {scenario,filters:4,rawText,preview:observed.preview,counts:observed.counts};
+        }
         await waitFor(()=>visible(q('#editor-tools'))&&q('#core-choices [aria-current="page"]'));
         await document.fonts.ready;
+        if (scenario.startsWith("shortcut-")) {
+            const metadata=[
+                ['#editor-documents','문서 (Ctrl+G / F2)','Control+G F2'],
+                ['#editor-tools','도구 (Ctrl+R / F8)','Control+R F8'],
+                ['#editor-file','파일 (Ctrl+X / F10)','Control+X F10'],
+                ['#editor-save',null,'Control+S F9']
+            ];
+            for(const [selector,title,keys] of metadata) {
+                const control=q(selector);
+                assert(control.getAttribute('aria-keyshortcuts')===keys,'Shortcut machine-readable value changed: '+selector);
+                if(title) assert(control.title===title,'Alternative shortcut display changed: '+selector);
+            }
+            if(scenario==='shortcut-display') {
+                q('#editor-tools').click();
+                const help=await waitFor(()=>[...q('#editor-dropdown').querySelectorAll('button')]
+                    .find(item=>item.textContent.includes('도움말')&&visible(item)));
+                help.click();
+                const pairs=await waitFor(()=>visible(q('#editor-dialog'))&&q('.editor-help-keys'));
+                const found=Object.fromEntries([...pairs.children].map(item=>[item.querySelector('dt')?.textContent,item.querySelector('dd')?.textContent]));
+                for(const [label,value] of [['문서','Ctrl+G / F2'],['도구','Ctrl+R / F8'],
+                    ['파일 메뉴','Ctrl+X / F10'],['저장','Ctrl+S / F9']])
+                    assert(found[label]===value,'Shortcut help changed: '+label+' '+found[label]);
+                return {scenario,help:found};
+            }
+            const cases={
+                'shortcut-control-g':{code:5,characters:String.fromCharCode(7),ignoring:'g',control:true,key:'g',domCode:'KeyG',menu:'#editor-documents'},
+                'shortcut-f2':{code:120,characters:String.fromCharCode(0xF705),key:'F2',domCode:'F2',menu:'#editor-documents'},
+                'shortcut-control-r':{code:15,characters:String.fromCharCode(18),ignoring:'r',control:true,key:'r',domCode:'KeyR',menu:'#editor-tools'},
+                'shortcut-f8':{code:100,characters:String.fromCharCode(0xF70B),key:'F8',domCode:'F8',menu:'#editor-tools'},
+                'shortcut-control-x':{code:7,characters:String.fromCharCode(24),ignoring:'x',control:true,key:'x',domCode:'KeyX',menu:'#editor-file'},
+                'shortcut-f10':{code:109,characters:String.fromCharCode(0xF70D),key:'F10',domCode:'F10',menu:'#editor-file'},
+                'shortcut-control-s':{code:1,characters:String.fromCharCode(19),ignoring:'s',control:true,key:'s',domCode:'KeyS',save:true},
+                'shortcut-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',save:true},
+                'shortcut-hierarchy':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',save:true,hierarchy:true},
+                'shortcut-form-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',form:true},
+                'shortcut-reference-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',reference:true}
+            };
+            const spec=cases[scenario];
+            assert(spec,'Unknown shortcut scenario');
+            const events=[];
+            for(const type of ['keydown','keyup']) document.addEventListener(type,event=>events.push({
+                type,key:event.key,code:event.code,control:event.ctrlKey,trusted:event.isTrusted,
+                target:event.target.id||event.target.tagName
+            }),true);
+            let serial=0, observations={};
+            window.shortcutFixtureAck=(id,value)=>{ observations[id]=value; window.fixtureDone=id; };
+            async function command(fields) {
+                const id=++serial;
+                window.webkit.messageHandlers.fixture.postMessage({...fields,serial:id});
+                await waitFor(()=>window.fixtureDone===id);
+                return observations[id];
+            }
+            const observe=()=>command({command:'shortcut-observe'});
+            async function waitForCount(name,count) {
+                for(let i=0;i<240;i++) {
+                    const state=await observe();
+                    if((state.counts[name]||0)===count) return state;
+                    await new Promise(resolve=>setTimeout(resolve,25));
+                }
+                throw new Error('Timed out waiting for bridge count '+name+': '+JSON.stringify(await observe()));
+            }
+            const rawPath='manuscript/part-01/새,·/chapter.md';
+            if(spec.hierarchy) {
+                q('#editor-documents').click();
+                const item=await waitFor(()=>[...q('#editor-dropdown').querySelectorAll('button')].find(button=>button.title===rawPath));
+                assert(q('#editor-dropdown').textContent.includes('원고 › 제1부 › 새,·'),
+                    'Nested document menu lost hierarchy');
+                item.click();
+                await waitFor(()=>q('#editor-location').textContent==='원고 › 제1부 › 새,·');
+                const active=await waitFor(()=>q('#manuscript-choices [aria-current="page"]'));
+                assert(active.title===rawPath,'Nested rail lost raw path');
+                const opened=await observe();
+                assert(opened.open?.path===rawPath&&opened.open?.mode==='manuscript',
+                    'Nested document bridge lost raw path or mode');
+                q('#editor-file').click();
+                const newItem=await waitFor(()=>[...q('#editor-dropdown').querySelectorAll('button')]
+                    .find(button=>button.textContent.includes('새 원고…')));
+                newItem.click();
+                const part=await waitFor(()=>q('.editor-new-file-inputs .selector'));
+                part.click();
+                const partChoice=await waitFor(()=>[...(q('.document-dialog-rows')?.querySelectorAll('button')||[])]
+                    .find(button=>button.textContent==='Part 01 › 새,·'));
+                partChoice.click();
+                await waitFor(()=>q('#editor-dialog').dataset.view==='new'&&q('#editor-dialog .path'));
+                assert(q('#editor-dialog .path').textContent==='manuscript/part-01/새,·/chapter-01.md',
+                    'New document raw path changed');
+                [...q('#editor-dialog-actions').querySelectorAll('button')].find(button=>button.textContent==='취소').click();
+                await waitFor(()=>!q('#editor-dialog').open);
+                const afterPart=await observe();
+                assert(!afterPart.counts['editor-new'],'Part selection unexpectedly created a document');
+            }
+            const editor=await waitFor(()=>[q('#manuscript-body'),q('#manuscript-plain-body')].find(visible));
+            editor.focus();
+            assert(document.activeElement===editor,'Document did not receive focus');
+            const before=await observe();
+            assert((before.counts['editor-save']||0)===0,'Fixture did not start without saves');
+            let expectedTarget=editor;
+            if(spec.form) {
+                q('#editor-ask').click();
+                const input=await waitFor(()=>q('#advice-panel-fields textarea'));
+                input.value='Fixture question'; input.dispatchEvent(new Event('input',{bubbles:true})); input.focus();
+                assert(document.activeElement===input,'Question form did not receive focus');
+                assert(q('#advice-panel-actions button.primary').getAttribute('aria-keyshortcuts')==='F9','Form F9 badge changed');
+                expectedTarget=input;
+            } else if(spec.reference) {
+                q('#editor-reference-picker').click();
+                const row=await waitFor(()=>q('#advice-panel-fields [role=checkbox]'));
+                row.click();
+                await waitFor(()=>row.getAttribute('aria-checked')==='true');
+                row.focus();
+                assert(document.activeElement===row,'Reference selector did not receive focus');
+                assert(q('#advice-panel-actions button.primary').getAttribute('aria-keyshortcuts')==='F9','Reference F9 badge changed');
+                expectedTarget=row;
+            }
+            const target=expectedTarget.id||expectedTarget.tagName;
+            assert(document.activeElement===expectedTarget,'Focus changed before shortcut');
+            await command({command:'key',code:spec.code,characters:spec.characters,ignoring:spec.ignoring||spec.characters,control:!!spec.control});
+            await waitFor(()=>events.some(event=>event.type==='keyup'));
+            const down=events.filter(event=>event.type==='keydown'), up=events.filter(event=>event.type==='keyup');
+            assert(down.length===1&&up.length===1&&down[0].trusted&&up[0].trusted&&
+                down[0].target===target&&down[0].key.toLowerCase()===spec.key.toLowerCase()&&
+                down[0].code===spec.domCode&&down[0].control===!!spec.control&&
+                up[0].code===spec.domCode&&up[0].control===!!spec.control,
+                'Unexpected native key dispatch: '+JSON.stringify(events));
+            if(spec.menu) {
+                await waitFor(()=>q(spec.menu).getAttribute('aria-expanded')==='true'&&visible(q('#editor-dropdown')));
+                for(const selector of ['#editor-documents','#editor-tools','#editor-file'])
+                    assert(q(selector).getAttribute('aria-expanded')===String(selector===spec.menu),'Wrong shortcut menu '+selector);
+            } else if(spec.save) {
+                await waitForCount('editor-save',1);
+            } else if(spec.form) {
+                await waitForCount('editor-advice-start',1);
+            } else {
+                await waitFor(()=>q('#editor-references').textContent.includes('1'));
+                assert(!visible(q('#advice-panel')),'Reference F9 did not return to editor');
+            }
+            await new Promise(resolve=>setTimeout(resolve,100));
+            const after=await observe();
+            assert((after.counts['editor-save']||0)===(spec.save?1:0),'Shortcut caused incorrect save count');
+            if(spec.save) assert(after.save?.path===(spec.hierarchy?rawPath:'core_documents/global_outline.md')&&
+                typeof after.save.buffer==='string','Save did not receive the active raw path and buffer');
+            if(spec.form) assert((after.counts['editor-advice-start']||0)===1&&after.advice?.action==='editor-ask'&&
+                after.advice.arguments?.question==='Fixture question','Form action not dispatched exactly once with its question');
+            return {scenario,events,focusBefore:target,focusAfter:document.activeElement?.id||document.activeElement?.tagName,
+                counts:after.counts,open:after.open,save:after.save,advice:after.advice};
+        }
         if (scenario.startsWith("outline")) {
             q('#editor-tools').click();
             const menu = await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('전체 개요 작성')));
@@ -2902,7 +3482,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             switch result {
             case .success(let value):
                 print("observations:", value)
-                if self.author != nil || self.inlineRetryFixture {
+                if self.author != nil || self.inlineRetryFixture || self.shortcutFixture || self.archiveFixture {
                     self.finishObservations(value)
                     return
                 }

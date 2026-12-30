@@ -214,7 +214,7 @@ class InlineAdvice:
         picker = _ReferencePicker(range_rows, read_only)
         marked = set(selected)
         if read_only:
-            note = "진행 중 · 보기만 가능"
+            note = "진행 중 (보기만 가능)"
         result = self._choices("참고 자료 선택", choices, initial, frozenset(), {}, marked, limit, note,
                                secondary, compact_labels, reference_picker=picker)
         return ReferenceChoice(result, picker.focus, frozenset(marked)) if result is not None else None
@@ -259,8 +259,8 @@ class InlineAdvice:
             if compact and title == "에이전트 메뉴" and h >= 10:
                 status, latest = self._more_context() if self._more_context else ("미확인", "")
                 provider = self._more_provider() if self._more_provider else "Codex"
-                panel.line(2, "제공자 · " + provider + " · " + status, role="muted")
-                panel.line(4, "최근 응답 · " + (latest or "응답 없음"), role="muted")
+                panel.line(2, "제공자: " + provider + " (" + status + ")", role="muted")
+                panel.line(4, "최근 응답: " + (latest or "응답 없음"), role="muted")
                 top = 5
             bottom = submit_y - 1 - int(range_actions) if marked is not None else back_y
             if history_warning:
@@ -506,7 +506,7 @@ class InlineAdvice:
             source = source_label or source[:1].upper() + source[1:]
             expanded = bounds.bottom or compact and bounds.height >= 10
             if expanded:
-                panel.line(2, "저장된 원본 · " + source, role="muted")
+                panel.line(2, "저장된 원본: " + source, role="muted")
                 panel.line(4, "선택한 줄 범위" if ranged else "전체 저장본", role="ink")
             else:
                 panel.line(top, "저장됨 " + source, col=col, role="muted")
@@ -553,9 +553,9 @@ class InlineAdvice:
                         error = "줄 범위를 숫자로 입력하세요."
                     panel.line(4 if expanded else field_y + 1, error, col=col, role="warning")
                 elif expanded and value.text and not valid:
-                    panel.line(4, f"유효 범위 · {limits}" if limits else "유효한 줄 범위를 입력하세요", role="warning")
+                    panel.line(4, f"유효 범위: {limits}" if limits else "유효한 줄 범위를 입력하세요", role="warning")
                 elif value.text and not valid:
-                    message = ("유효 범위 · " + limits) if compact else "저장된 줄에서 유효한 범위를 선택하세요."
+                    message = ("유효 범위: " + limits) if compact else "저장된 줄에서 유효한 범위를 선택하세요."
                     for i, line in enumerate(split_cells(message, bounds.width - col)[:max(0, refs_y - field_y - 1)]):
                         panel.line(field_y + 1 + i, line, col=col, role="disabled")
                 elif reference and expanded and limits:

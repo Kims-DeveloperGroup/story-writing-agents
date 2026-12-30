@@ -107,7 +107,7 @@ def help_lines(scope: CommandScope, args: list[str]) -> tuple[str, ...]:
         if not commands:
             raise ValueError("알 수 없는 명령입니다. 사용 가능한 명령을 보려면 /help를 입력하세요.")
     return tuple(
-        f"{' '.join(filter(None, (command.name, command.syntax)))}  ·  {command.description}"
+        f"{' '.join(filter(None, (command.name, command.syntax)))}  {command.description}"
         + (f" ({', '.join(command.aliases)})" if command.aliases else "")
         for command in commands
     )

@@ -140,7 +140,7 @@ class DesktopCodexAuth:
             ProviderAuthState.UNAVAILABLE: "사용 불가",
             ProviderAuthState.INDETERMINATE: "상태 알 수 없음",
         }
-        return {"status": state, "lines": [f"Codex 인증 · {labels[self._status]}"], "pending": None}
+        return {"status": state, "lines": [f"Codex 인증: {labels[self._status]}"], "pending": None}
 
 
 def _auth_worker(
@@ -347,7 +347,7 @@ class DesktopAntigravityAuth:
             "authenticated": "인증됨", "unauthenticated": "로그인 필요", "unavailable": "사용 불가",
             "indeterminate": "상태 알 수 없음", "failed": "로그인 실패", "cancelled": "로그인 취소됨",
         }
-        return {"status": self._status, "lines": [f"AGY 인증 · {labels[self._status]}"],
+        return {"status": self._status, "lines": [f"AGY 인증: {labels[self._status]}"],
                 "pending": None, "attempt": self._finished_token}
 
 

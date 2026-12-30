@@ -54,7 +54,7 @@ class SelectedCommitView:
                 buttons, hits = _buttons(actions, width - 1, shortcuts=shortcuts)
                 wide = width >= 80 and rows >= 24
                 title = ("저장된 파일 선택", "", "─" * (width - 1),
-                         "커밋 메시지 · 파일 선택 후 입력", "",
+                         "커밋 메시지: 파일 선택 후 입력", "",
                          _state_column("  저장된 변경", "상태")) if wide else ("저장된 파일 선택",)
                 available = 12 if wide else rows - len(title) - 2 - len(buttons)
                 visible, path_hits = _file_rows(
@@ -68,7 +68,7 @@ class SelectedCommitView:
                     frame = ("저장된 파일 선택", "정확한 경로를 보려면 창을 넓혀 주세요.", "Esc 취소")
                 else:
                     count = f"{len(selected)}개 그룹 선택됨"
-                    shortcuts = "↑↓ 이동 · Space 선택 · Enter 계속 · Esc 취소"
+                    shortcuts = "↑↓ 이동, Space 선택, Enter 계속, Esc 취소"
                     if wide:
                         frame = (*title, *visible, *([""] * (available - len(visible))), count,
                                  *buttons, "", "", "─" * (width - 1), shortcuts)
@@ -171,8 +171,8 @@ class SelectedCommitView:
                     *content[offset:end],
                     f"줄 {offset + 1}–{end} / {len(content)}",
                     *buttons,
-                    "Tab 초점 · Enter 실행",
-                    f"{shortcut.upper()} {choice} · Esc 취소" if complete else "PgDn 다음 · Esc 취소",
+                    "Tab 초점, Enter 실행",
+                    f"{shortcut.upper()} {choice}, Esc 취소" if complete else "PgDn 다음, Esc 취소",
                 ) if supported else (title, "전체 내용을 읽으려면 창을 넓혀 주세요.", "Esc 취소")
                 button_start = 2 + end - offset
                 self._present(

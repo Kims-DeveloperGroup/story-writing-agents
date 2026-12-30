@@ -462,7 +462,7 @@ class _Writer:
         self.output = output
         self.epoch = 0
         self.active = False
-        self.content = ProgressContent(time.monotonic(), _FRAMES, " · Working")
+        self.content = ProgressContent(time.monotonic(), _FRAMES, ": Working")
         self.geometry = (80, 24)
         self.full_screen = False
         self.rows = self.cursor_row = self.cursor_column = 0
@@ -493,7 +493,7 @@ class _Writer:
             raise ValueError("invalid progress screen lease")
         self.full_screen = full_screen
         self.epoch = value["epoch"]
-        self.content = ProgressContent(value["origin"], _FRAMES, " · Working")
+        self.content = ProgressContent(value["origin"], _FRAMES, ": Working")
         self.geometry = (value["columns"], value["height"])
         self.rows = max(0, min(self.geometry[1], value["owned_rows"]))
         self.cursor_row = max(0, min(max(0, self.rows - 1), value["cursor_row"]))
@@ -587,7 +587,7 @@ class _Writer:
         self.uncertain = self.uncertain or bool(self.pending and self.offset)
         self.pending, self.offset, self.commit = b"", 0, None
         self.snapshot = None
-        self.content = ProgressContent(time.monotonic(), _FRAMES, " · Working")
+        self.content = ProgressContent(time.monotonic(), _FRAMES, ": Working")
         return {"op": "released", "epoch": self.epoch, "uncertain": self.uncertain,
                 "rows": self.rows, "cursor_row": self.cursor_row,
                 "cursor_column": self.cursor_column, "columns": self.geometry[0], "height": self.geometry[1]}

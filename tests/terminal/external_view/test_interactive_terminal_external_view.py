@@ -172,7 +172,7 @@ class ExternalViewContractTests(unittest.TestCase):
             WritingCommandRequestSnapshot("operation", "running", AdviceAuthenticationSnapshot("antigravity", status))
             for status in ("required", "signing_in", "authenticated")
         ]
-        terminal_labels = ("Google 로그인이 필요합니다.", "브라우저에서 로그인하세요.", "로그인 완료 · 원래 요청 확인 중")
+        terminal_labels = ("Google 로그인이 필요합니다.", "브라우저에서 로그인하세요.", "로그인 완료, 원래 요청 확인 중")
         for size in ((38, 12), (100, 30)):
             host = mock.Mock()
             host.terminal_size.return_value = size

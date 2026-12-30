@@ -104,6 +104,11 @@ accessory activation, an un-ordered window and an explicit unsupported native
 picker response. The launch isolates HOME, XDG config and executable lookup. Use `RUN eval 'EXPRESSION'` to inspect rendered state
 or operate an observed, visible, enabled element using its DOM handler. Wait for
 the resulting state; take a snapshot with `RUN eval 'OBSERVATION' --capture`.
+For a specified CSS viewport, launch with `RUN launch --viewport WIDTHxHEIGHT`
+(for example `--viewport 650x740`). Omit the option for the existing default.
+Every response reports the measured CSS viewport and requested size; the helper
+rejects mismatches and unsafe host state before running a DOM command. Record
+the measured viewport with each capture, independently of PNG pixel dimensions.
 The response identifies the actual WKWebView PNG and native host state
 (`active`, `key`, `visible` must all be false). Copy the PNG outside the run.
 Treat `unsupportedNativeAction` or unexpected host state as blocked. Never

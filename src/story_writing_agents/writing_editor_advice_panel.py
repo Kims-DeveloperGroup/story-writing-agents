@@ -495,9 +495,12 @@ def ready_advice(
             for offset, line in enumerate(warnings[:2]):
                 panel.line(more + 1 + offset, line, role="warning")
         else:
-            panel.line(more + 1, "최근 응답 · " + (latest or "응답 없음"), role="muted")
+            panel.line(more + 1, "최근 응답: " + (latest or "응답 없음"), role="muted")
         if len(warnings) <= 1:
-            panel.line(more + 2, " · ".join(filter(None, ("제공자", provider, provider_status))), role="muted")
+            provider_label = "제공자: " + provider
+            if provider_status:
+                provider_label += " (" + provider_status + ")"
+            panel.line(more + 2, provider_label, role="muted")
         if h >= 10:
             panel.button(h - (2 if bordered and can_review else 1), "뒤로", "advice", "Esc")
         return panel
@@ -544,12 +547,12 @@ def ready_advice(
             panel.line(first + offset, line, col=1, role="warning")
         remaining = first + min(count, len(warnings))
         if latest and remaining < h - 3:
-            panel.line(remaining, "최신 · " + latest, col=1)
+            panel.line(remaining, "최신: " + latest, col=1)
     elif latest:
         # On a short rail the attribution doubles as the section heading, leaving
         # at least one row for the answer above the provider divider.
         author_row = history_row + 1 if history_row + 2 < h - 3 else history_row
-        label = "최신 · " + latest_specialist if latest_specialist else "최신"
+        label = "최신: " + latest_specialist if latest_specialist else "최신"
         panel.line(author_row, label + " " * max(0, w - 1 - cell_width(label)), col=1, role="accent-strong")
         first = author_row + 1
         for offset, line in enumerate(split_cells(latest, w - 1, wrap_words=True)[:max(0, h - 3 - first)]):
@@ -599,9 +602,9 @@ def _ready_bottom(
         for row, line in enumerate(warnings, 3):
             panel.line(row, line, col=history, role="warning")
         if latest and 3 + len(warnings) < 6:
-            panel.line(3 + len(warnings), "최신 · " + latest, col=history, role="muted")
+            panel.line(3 + len(warnings), "최신: " + latest, col=history, role="muted")
     elif latest:
-        label = "최신 · " + latest_specialist if latest_specialist else "최신"
+        label = "최신: " + latest_specialist if latest_specialist else "최신"
         panel.line(3, label, col=history, role="accent")
         for row, line in enumerate(split_cells(latest, width - history, wrap_words=True)[:2], 4):
             panel.line(row, line, col=history, role="muted")
@@ -631,11 +634,11 @@ def request_lines(requests: tuple[AdviceRequestSnapshot, ...], width: int) -> li
         status = "전송됨" if request.accepted else {
             "awaiting_decision": "결정 대기 중", "waiting": "대기 중", "sending": "전송 중",
         }.get(request.state, "미확인")
-        body = arguments.question if isinstance(arguments, AskSpecialist) else f"저장본 검토 · {arguments.target.path}"
+        body = arguments.question if isinstance(arguments, AskSpecialist) else f"저장본 검토: {arguments.target.path}"
         if not isinstance(arguments, AskSpecialist) and arguments.target.line_range is not None:
             bounds = arguments.target.line_range
-            body += f" · 줄 {bounds.start}–{bounds.end}"
-        lines.extend((line, "muted") for line in split_cells(f"나 · {status}", width, wrap_words=True))
+            body += f" (줄 {bounds.start}–{bounds.end})"
+        lines.extend((line, "muted") for line in split_cells(f"나: {status}", width, wrap_words=True))
         lines.extend((line, "ink") for line in split_cells(body, width, wrap_words=True))
         if request.authentication is not None and request.authentication.status == "authenticated":
             lines.extend((line, "muted") for line in split_cells("Google 로그인을 완료했습니다.", width))
@@ -759,12 +762,12 @@ def waiting_advice(
                      enabled=scroll > 0)
     if active:
         step = None if reduced_motion else int(monotonic() * 5)
-        spinner = "·" if step is None else "|/-\\"[step % 4]
+        spinner = "" if step is None else "|/-\\"[step % 4]
         minutes, seconds = divmod(latest.elapsed_seconds, 60)
         # Fit the state and elapsed time even in the 25-cell side dock.
         panel.line(bottom, active_label, col=col, role="accent-strong")
         if footer - bottom >= 2:
-            panel.line(bottom + 1, f"{spinner} {minutes}:{seconds:02d} · {operation}", col=col, role="accent")
+            panel.line(bottom + 1, f"{spinner} {operation} (경과 {minutes}:{seconds:02d})", col=col, role="accent")
         if footer - bottom >= 3:
             panel.line(bottom + 2, progress_label(latest.activity) or (
                 "추론 확인됨" if latest.reasoning_observed else "답변까지 입력 잠김"

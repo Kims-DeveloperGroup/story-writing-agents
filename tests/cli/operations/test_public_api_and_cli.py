@@ -616,9 +616,7 @@ class PublicApiTests(unittest.TestCase):
             }
         ):
             with self.subTest(error=name):
-                self.assertTrue(
-                    issubclass(getattr(story_writing_agents, name), base_error)
-                )
+                self.assertTrue(issubclass(getattr(story_writing_agents, name), base_error))
         from story_writing_agents.consensus import AuthoringIntent
         from story_writing_agents.specialist_routing import AuthoringIntent as intent_owner
         self.assertIs(AuthoringIntent, intent_owner)
@@ -1508,9 +1506,7 @@ class CliTests(unittest.TestCase):
             ):
                 self.assertEqual(legacy_main(["init", str(target)]), 2)
             shell.assert_not_called()
-            self.assertEqual(
-                stderr.getvalue(), "WorkspaceFormatError: initialization failed\n"
-            )
+            self.assertEqual(stderr.getvalue(), 'WorkspaceFormatError: initialization failed\n')
             self.assertNotIn("debug_logs/runtime.jsonl", stderr.getvalue())
             initialize.assert_called_once_with(str(target))
             self.assertFalse(target.exists())
@@ -1592,9 +1588,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(exit_code, 2)
             self.assertTrue(substituted)
             self.assertEqual(stdout.getvalue(), "")
-            self.assertTrue(
-                stderr.getvalue().startswith(("NotADirectoryError: ", "OSError: "))
-            )
+            self.assertTrue(stderr.getvalue().startswith(('NotADirectoryError: ', 'OSError: ')))
             self.assertNotIn('"workspace"', stdout.getvalue())
             self.assertNotIn("debug_logs/runtime.jsonl", stderr.getvalue())
             self.assertTrue(root.is_symlink())
@@ -3387,7 +3381,7 @@ class CliTests(unittest.TestCase):
                     menu._show_agent_values(CHARACTER_CUSTODIAN, field)
                     return {choice.identity: (choice.label, choice.enabled) for choice in terminal.choose.call_args.args[1]}
 
-                self.assertEqual(terminal_choices("model")["value:other-A"], ("other-A · 지원 여부 미확인", False))
+                self.assertEqual(terminal_choices("model")["value:other-A"], ("other-A (지원 여부 미확인)", False))
                 revision = read_agy()
                 request(lobby, recheck=True)
                 self.assertIsNot(await_snapshot(read_agy), revision)
@@ -3395,8 +3389,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(denied["agents"], initial["agents"])
                 self.assertEqual(denied["catalogsByAgent"][CHARACTER_CUSTODIAN]["availability"], "unavailable")
                 denied_choices = terminal_choices("model")
-                self.assertEqual(denied_choices["value:other-A"], ("other-A · 저장값", False))
-                self.assertEqual(denied_choices["unavailable"], ("현재 사용 불가 · 기본값 선택", False))
+                self.assertEqual(denied_choices["value:other-A"], ("other-A (저장값)", False))
+                self.assertEqual(denied_choices["unavailable"], ("현재 사용 불가 (기본값 선택)", False))
                 self.assertEqual(denied_choices["default"], ("기본값", True))
                 self.assertEqual(denied_choices["value:new-A"], ("New AGY", True))
                 qualified_denial = read_agy()
@@ -3412,7 +3406,7 @@ class CliTests(unittest.TestCase):
                 )
                 with mock.patch.object(lobby._catalog, "antigravity_snapshot", return_value=qualified_effort):
                     effort_choices = terminal_choices("effort")
-                    self.assertEqual(effort_choices["value:max"], ("max · 저장값", False))
+                    self.assertEqual(effort_choices["value:max"], ("max (저장값)", False))
                     self.assertEqual(effort_choices["default"], ("기본값", True))
                 generation.return_value = None
                 request(lobby, recheck=True)
@@ -4410,8 +4404,7 @@ class CliTests(unittest.TestCase):
                 before_selection = preference.read_bytes()
                 before_inode = preference.stat().st_ino
                 choose(lobby, "model", "fixture-story")
-                self.assertEqual(choose(lobby, "model", "fixture-unlisted", ok=False),
-                                 "Codex 모델 목록에서 모델을 선택하세요.")
+                self.assertEqual(choose(lobby, 'model', 'fixture-unlisted', ok=False), 'Codex 모델 목록에서 모델을 선택하세요.')
                 self.assertEqual(request(lobby), failed)
                 self.assertEqual(preference.read_bytes(), before_selection)
                 self.assertEqual(preference.stat().st_ino, before_inode)
@@ -4451,8 +4444,7 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(partial.agent_choices(root), expected)
                     preference.write_bytes(b"invalid JSON")
                     restored = AdviceSettings(None).for_workspace(root)
-                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds),
-                                     (defaults["agents"], 60))
+                    self.assertEqual((restored.agent_choices(root), restored.timeout_seconds), (defaults['agents'], 60))
                 finally:
                     preference.write_bytes(cleared)
                 self.assertEqual(discover.call_args_list, [mock.call("codex")] * 2)
@@ -5481,8 +5473,7 @@ class CliTests(unittest.TestCase):
         legacy_metadata = {row["label"]: row["value"] for row in legacy_detail["execution_metadata"]}
         older, = request("editor-conversation-read", conversation_id=conversation)["turns"]
         unknown = dict.fromkeys(("model", "effort", "elapsed", "input_tokens", "output_tokens"), "미확인")
-        self.assertEqual((older["response_text"], older["response_metadata"]),
-                         ("Earlier answer", unknown))
+        self.assertEqual((older['response_text'], older['response_metadata']), ('Earlier answer', unknown))
         self.assertEqual([section for section in legacy_detail["transcript"] if "response_metadata" in section],
                          [{"label": "표시된 응답", "text": "Earlier answer", "response_metadata": unknown}])
         for label in ("요청한 제공자(Story)", "요청한 모델", "요청한 추론 수준", "응답 제한 시간", "로컬 소요 시간(호출)", "마지막으로 보고된 스레드 모델"):
@@ -5709,20 +5700,24 @@ class CliTests(unittest.TestCase):
             self.assertEqual(remembered["entry"]["display_title"], entry["display_title"])
             self.assertIn(pending["request_id"], {item["request_id"] for item in remembered["related_entries"]})
             self.assertEqual([item["label"] for item in remembered["reference_evidence"]], [
-                "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 확인 · 전달 확인",
-                "도구 반환 확인 · 전달 미확인", "자료 전달 확인", "인용한 자료",
+                "선택한 참고 자료", "호스트 읽기 스냅샷", "도구 반환 확인: 전달 확인",
+                "도구 반환 확인: 전달 미확인", "자료 전달 확인", "인용한 자료",
             ])
             self.assertEqual([item["evidence"] for item in remembered["reference_evidence"]], [
                 "unverified", "unverified", "model_delivery", "unverified", "model_delivery", "model_delivery",
             ])
             self._assert_history_read_evidence_scope(session.read_history(entry["record_id"]), selected)
-            from story_writing_agents.writing_history_terminal import HistoryBrowser
+            from story_writing_agents.writing_history_terminal import HistoryBrowser, _reference_stage
             history_view = mock.Mock()
             history_view.choose.return_value = None
             HistoryBrowser._references(history_view, None, remembered)
             compact = history_view.choose.call_args.kwargs["compact_labels"]
-            self.assertTrue(compact["2"].startswith("도구 반환 · 확인 · "))
-            self.assertTrue(compact["3"].startswith("도구 반환 · 미확인 · "))
+            self.assertTrue(compact["2"].startswith("전달 확인: 도구 반환: "))
+            self.assertTrue(compact["3"].startswith("전달 미확인: 도구 반환: "))
+            self.assertEqual(_reference_stage("도구 반환 확인 · 전달 확인"), "전달 확인: 도구 반환")
+            self.assertEqual(_reference_stage("도구 반환 확인 · 전달 미확인"), "전달 미확인: 도구 반환")
+            self.assertEqual(_reference_stage("일치한 자료 프레임: 전달 확인"), "전달 확인: 자료 일치")
+            self.assertEqual(_reference_stage("일치한 자료 프레임: 전달 미확인"), "전달 미확인: 자료 일치")
             events = remembered["events"]
             metadata = {row["label"]: row["value"] for row in remembered["execution_metadata"]}
             self.assertEqual(metadata["요청한 제공자(Story)"], "codex")
@@ -7112,8 +7107,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual(active["evaluated_sha256"], active["draft_sha256"])
             detail = active["evaluation"]["overall_observation"]
             self.assertTrue(detail.startswith("Continue writing.\n\n"))
-            self.assertRegex(detail, r"필드별 역할[^\n]*\n[^\n]+\n근거 · .+“.+”")
-            self.assertRegex(detail, r"핵심 연결[^\n]*\n[^\n]+\n근거 · .+“.+”")
+            self.assertRegex(detail, r"필드별 역할[^\n]*\n[^\n]+\n근거: .+“.+”")
+            self.assertRegex(detail, r"핵심 연결[^\n]*\n[^\n]+\n근거: .+“.+”")
             self.assertFalse(active["evaluation_needs_refresh"])
             self.assertEqual(active["required_remaining"], 1)
             todo, = active["todos"]

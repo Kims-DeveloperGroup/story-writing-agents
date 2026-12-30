@@ -1814,7 +1814,7 @@ class RawTerminalDriver:
                 raise TypeError("frame_renderer must return a string")
             if degraded:
                 first, separator, rest = rendered.partition("\n")
-                rendered = first + " · animation unavailable" + separator + rest
+                rendered = first + " (animation unavailable)" + separator + rest
             if sanitize_terminal_text(rendered) != rendered or any(
                 character in rendered for character in ("\r", "\x1b")
             ):

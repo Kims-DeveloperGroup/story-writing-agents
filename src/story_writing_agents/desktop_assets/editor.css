@@ -1091,6 +1091,10 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-guide-header { display: grid; gap: 8px; max-height: 36%; overflow: auto; }
 .outline-work-heading { display: grid; gap: 5px; color: var(--muted); font-size: 13px; line-height: 19px; }
 .outline-work-heading #outline-focus { color: var(--ink); }
+.outline-work-heading :is(#outline-focus, #outline-selected-target) { overflow-wrap: anywhere; }
+.outline-work-heading :is(.outline-work-label, .outline-work-title, .outline-work-scope, .outline-work-compact) { display: block; }
+.outline-work-heading .outline-work-label, .outline-work-heading .outline-work-scope { color: var(--muted); font-weight: 400; }
+.outline-work-heading .outline-work-title { color: var(--ink); font-weight: 600; }
 #outline-help #outline-focus[data-active-work] { font-weight: 600; line-height: 20px; color: var(--accent); }
 .outline-work-heading #outline-work-paused { color: var(--warning); }
 .outline-work-heading button { justify-self: start; }
@@ -1209,7 +1213,19 @@ pre.advice-copy { margin: 0; min-width: 0; }
   max-height: max(100px, 33dvh);
 }
 #outline-working-area:has(> :is(#outline-draft, #outline-structured-editor):not([hidden])):has(> #outline-draft-prompt[hidden]) > #outline-section-review {
-  max-height: calc((100% - 12px) / 3);
+  /* Split only the space left after visible tools, notices and flex gaps. */
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: var(--outline-review-natural-height, none);
+}
+#outline-working-area:has(> :is(#outline-draft, #outline-structured-editor):not([hidden])):has(> #outline-draft-prompt[hidden]) > #outline-section-review:has(> #outline-section-content[hidden]) {
+  flex: 0 0 auto;
+}
+#outline-working-area:has(> #outline-section-review:not([hidden])) > :is(#outline-draft, #outline-structured-editor):not([hidden]) {
+  /* The review has 8px vertical padding, so give the draft twice that basis. */
+  box-sizing: border-box;
+  flex: 2 1 16px;
 }
 #outline-section-toggle {
   align-self: start;
@@ -1841,7 +1857,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
 }
 #outline-edit-review .outline-actions button[data-story-shortcut]::after { margin-inline-start: 5px; }
 .outline-actions:empty, .outline-actions:not(:has(button:not([hidden]))) { display: none; }
-#outline-help button:not(.editor-toolbar button) { min-height: 40px; }
+#outline-help button:not(:where(.editor-toolbar button)) { min-height: 40px; }
 .outline-composer-context {
   display: grid;
   gap: 8px;

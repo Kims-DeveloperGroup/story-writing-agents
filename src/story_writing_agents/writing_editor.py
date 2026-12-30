@@ -673,7 +673,7 @@ class WritingEditor:
                     self._editing_source = view.page("Markdown 원본", self._state.text, confirm="원본 편집")
             case EditorAction.PREVIEW:
                 text = "\n".join(line.text for line in project_markdown(self._state.text))
-                view.page(f"Markdown 미리보기 · {self._state.document.path}", text)
+                view.page(f"Markdown 미리보기: {self._state.document.path}", text)
             case EditorAction.OUTLINE_HELP:
                 self._open_outline_help(view)
             case EditorAction.EDIT:
@@ -838,7 +838,7 @@ class WritingEditor:
                 self._notice(str(error))
                 return
         else:
-            if not view.page("원고를 삭제할까요?", f"원고 · {path}", confirm="원고 삭제"):
+            if not view.page("원고를 삭제할까요?", f"원고: {path}", confirm="원고 삭제"):
                 return
             command = DeleteManuscript(path, revision, True)
 
@@ -850,7 +850,7 @@ class WritingEditor:
             self._receive(event, reply)
             if reply.status is self._api.ReplyStatus.COMPLETED and isinstance(command, DeleteManuscript):
                 warning = self._result_history_warning
-                view.page("원고 삭제됨", f"원고 · {command.path}",
+                view.page("원고 삭제됨", f"원고: {command.path}",
                           **({"history_warning": warning} if warning else {}))
                 self._dispatch(view, self._api.ChangeMode(AuthoringTarget.GLOBAL_OUTLINE.value))
 
@@ -996,7 +996,7 @@ class WritingEditor:
                     warning = warning_text(outcome.history_warnings)
                     message = "\n".join(filter(None, (
                         command_message(result.message, result.status), *(_warning_text(item) for item in result.warnings),
-                        f"총괄 · {result.advisory_text}" if result.advisory_text else None,
+                        f"총괄: {result.advisory_text}" if result.advisory_text else None,
                     )))
                     metadata = None
                     if outcome.advice is not None and outcome.advice.purpose is AdvicePurpose.WORKFLOW_ADVICE:
@@ -1112,14 +1112,14 @@ class WritingEditor:
             if not sources:
                 view.page(title, "기록된 자료 없음.")
                 continue
-            selected = view.choose(title, ((str(i), source.label) for i, source in enumerate(sources)))
+            selected = view.choose(title, ((str(i), _source_scope_label(source)) for i, source in enumerate(sources)))
             if selected is None:
                 continue
             source = sources[int(selected)]
             state = self._source_evidence_for(advice, source)
             detail = (
-                f"{source.label}\n저장본 · {source.revision or '사용할 수 없음'}"
-                f"\n근거 · {SOURCE_EVIDENCE_LABELS[state]}"
+                f"{_source_scope_label(source)}\n저장본: {source.revision or '사용할 수 없음'}"
+                f"\n근거: {SOURCE_EVIDENCE_LABELS[state]}"
             )
             open_file = view.page(title, detail, confirm=None if read_only else "파일 열기")
             if not read_only and open_file:
@@ -1371,8 +1371,8 @@ class WritingEditor:
             )
         if saved is not None and saved.line_range is not None and saved.line_range.end > line_count:
             detail = (
-                f"이전 {_short_revision(original.get('expected_sha256'))} · {_review_range(saved.line_range)}\n"
-                f"현재 {_short_revision(revision.sha256)} · 저장된 줄 {line_count}\n"
+                f"이전 {_short_revision(original.get('expected_sha256'))} ({_review_range(saved.line_range)})\n"
+                f"현재 {_short_revision(revision.sha256)} (저장된 줄 {line_count})\n"
                 "이전 줄 범위가 현재 저장본을 벗어났습니다. 범위를 다시 선택하세요."
             )
             if not view.page("검토 범위 다시 선택", detail, confirm="범위 다시 선택"):
@@ -1425,7 +1425,7 @@ class WritingEditor:
 
         def summary(label: str, sha: object, bounds: ArtifactLineRange | None) -> str:
             scope = f"{bounds.start}–{bounds.end}" if bounds else "전체 파일"
-            return f"{label} {_short_revision(sha)} · {scope}"
+            return f"{label} {_short_revision(sha)} ({scope})"
 
         comparison = prior.request if prior is not None else retry
         before = None
@@ -1726,7 +1726,7 @@ class WritingEditor:
         else:
             native, result = None, outcome
         status = self._api.ReplyStatus(result.status.value)
-        lead_explanation = f"총괄 · {result.advisory_text}" if result.advisory_text else None
+        lead_explanation = f"총괄: {result.advisory_text}" if result.advisory_text else None
         message = "\n".join(filter(None, (
             command_message(result.message, result.status), *(_warning_text(warning) for warning in result.warnings), lead_explanation,
         ))) or None
@@ -1740,7 +1740,7 @@ class WritingEditor:
             self._pending = (result.pending_id, arguments)
             return self._api.EditorReply(status, message, pending_id=result.pending_id, advice=advice)
         if result.status is not CommandStatus.COMPLETED:
-            footer = _with_warning("응답 사용 불가 · F7", history_warning) if advice is not None else message
+            footer = _with_warning("응답 사용 불가 (F7)", history_warning) if advice is not None else message
             return self._api.EditorReply(status, footer, advice=advice)
         if result.request_id is None:
             return self._missing_projection()
@@ -1772,12 +1772,12 @@ class WritingEditor:
             if advice is None:
                 return self._api.EditorReply(
                     self._api.ReplyStatus.FAILED,
-                    _with_warning("응답 사용 불가 · F7", history_warning),
+                    _with_warning("응답 사용 불가 (F7)", history_warning),
                     advice=self._api.Advice(
                         "이 요청에 대한 에이전트 응답이 없습니다.", kind="에이전트 사용 불가"
                     ),
                 )
-            return self._api.EditorReply(status, _with_warning("응답 있음 · F7", history_warning), advice=advice)
+            return self._api.EditorReply(status, _with_warning("응답 있음 (F7)", history_warning), advice=advice)
         advice = self._workspace.advice_for(result.request_id)
         if not isinstance(advice, self._api.Advice):
             return self._missing_projection()
@@ -1848,7 +1848,7 @@ class WritingEditor:
             return None
         kind = "검토" if expected is AdvicePurpose.SPECIALIST_REVIEW else "에이전트"
         if advice.previous_revision:
-            kind += " · 이전 저장본"
+            kind += " (이전 저장본)"
         reads = tuple(self._receipt_scope(receipt) for receipt in advice.read_sources)
         cited = tuple(self._receipt_scope(receipt) for receipt in advice.cited_sources)
         answer = self._api.Advice(advice.response_text, specialist, reads, cited, kind)
@@ -1910,7 +1910,13 @@ def _reference_label(source: SourceScope) -> str:
     name = next((label for mode, label in _MODE_LABELS.items() if mode.value == source.path), source.path)
     if source.start_line is None:
         return name
-    return f"{name} · {source.start_line}–{source.end_line}"
+    return f"{name} ({source.start_line}–{source.end_line}행)"
+
+
+def _source_scope_label(source: SourceScope) -> str:
+    if source.start_line is None:
+        return f"{source.path} (전체 파일)"
+    return f"{source.path} ({source.start_line}–{source.end_line}행)"
 
 
 def _review_range(lines: ArtifactLineRange | None) -> str:
@@ -1941,11 +1947,11 @@ def _warning_text(warning: WritingWarning) -> str:
         parts.append(warning_heading(warning.heading))
     if warning.related_path:
         parts.append(warning.related_path)
-    return " · ".join(parts)
+    return "\n".join(parts)
 
 
 def _advice_text(advice: Advice) -> str:
-    title = advice.kind if advice.specialist is None else f"{advice.kind} · {advice.specialist}"
+    title = advice.kind if advice.specialist is None else f"{advice.kind}: {advice.specialist}"
     return "\n".join([title, advice.text, *_advice_evidence_lines(advice.reads, advice.citations)])
 
 
@@ -1957,6 +1963,6 @@ def _advice_evidence_lines(
         if sources:
             lines.append(label)
             for source in sources:
-                revision = f" · rev {source.revision}" if source.revision is not None else ""
-                lines.append(f"{source.label}{revision}")
+                revision = f" (버전 {source.revision})" if source.revision is not None else ""
+                lines.append(f"{_source_scope_label(source)}{revision}")
     return lines
