@@ -1215,7 +1215,10 @@ pre.advice-copy { margin: 0; min-width: 0; }
   box-sizing: border-box;
   flex: 1 1 0;
   min-height: 0;
-  max-height: max-content;
+  max-height: var(--outline-review-natural-height, none);
+}
+#outline-working-area > #outline-section-review:has(> #outline-section-content[hidden]) {
+  flex: 0 0 auto;
 }
 #outline-working-area:has(> #outline-section-review:not([hidden])) > :is(#outline-draft, #outline-structured-editor):not([hidden]) {
   /* The review has 8px vertical padding, so give the draft twice that basis. */
@@ -1231,8 +1234,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
 #outline-section-content {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  /* Preserve the list's natural height before flex constrains its scroll area. */
-  grid-template-rows: minmax(0, max-content);
+  grid-template-rows: minmax(0, 1fr);
   gap: 8px;
   min-height: 0;
 }

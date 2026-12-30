@@ -1919,6 +1919,47 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
   }
 
+  let reviewMeasureFrame = 0;
+  function clearReviewMeasure() {
+    cancelAnimationFrame(reviewMeasureFrame);
+    reviewMeasureFrame = 0;
+    sectionReview.style.removeProperty("--outline-review-natural-height");
+  }
+  function scheduleReviewMeasure() {
+    if (reviewMeasureFrame) return;
+    reviewMeasureFrame = requestAnimationFrame(() => {
+      reviewMeasureFrame = 0;
+      if (!current || !dialog.open || sectionReview.hidden || sectionContent.hidden ||
+          !sectionReview.getClientRects().length || !sectionContent.clientWidth) {
+        clearReviewMeasure();
+        return;
+      }
+      // Measure children rather than scrollHeight: scrollHeight is at least the
+      // current viewport height and would retain stale space after collapsing.
+      const naturalHeight = container => {
+        if (container.hidden) return 0;
+        const top = container.getBoundingClientRect().top;
+        let bottom = 0;
+        for (const child of container.children) {
+          if (!child.getClientRects().length) continue;
+          const margin = parseFloat(getComputedStyle(child).marginBottom) || 0;
+          bottom = Math.max(bottom, child.getBoundingClientRect().bottom - top + container.scrollTop + margin);
+        }
+        const style = getComputedStyle(container);
+        return bottom + (parseFloat(style.paddingBottom) || 0);
+      };
+      const style = getComputedStyle(sectionReview);
+      const height = Math.ceil(sectionToggle.getBoundingClientRect().height +
+        (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) +
+        (parseFloat(style.rowGap) || 0) + Math.max(naturalHeight(sectionList), naturalHeight(sectionDetail)));
+      if (height > 0) {
+        const value = height + "px";
+        if (sectionReview.style.getPropertyValue("--outline-review-natural-height") !== value)
+          sectionReview.style.setProperty("--outline-review-natural-height", value);
+      }
+    });
+  }
+
   function render(s) {
     trackDialogueScroll(s, guideGeometry());
     const view = s.view;
@@ -2287,6 +2328,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     else draft.removeAttribute("aria-describedby");
     renderTodos(s);
     renderSections(s, fresh);
+    scheduleReviewMeasure();
     renderContext(s);
     syncDialogueScroll(s);
     if (wasProtected !== protectedTarget) {
@@ -3089,6 +3131,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function close(s, restore) {
+    clearReviewMeasure();
     closeReferencePicker(s, false);
     current = undefined;
     dialogueJump.hidden = true;
@@ -3106,6 +3149,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function suspend(s) {
     if (!dialog.open) return;
+    clearReviewMeasure();
     dialog.close();
     s.restore?.();
     updateControls?.();
@@ -3287,6 +3331,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     // caused by a new viewport size must not replace the previous geometry.
     if (!sectionViewportChanged()) rememberSectionViewport();
   }, { passive: true });
+  const observeReviewSize = new ResizeObserver(scheduleReviewMeasure);
+  for (const item of [workingArea, sectionToggle, sectionList, sectionDetail]) observeReviewSize.observe(item);
+  document.fonts.ready.then(scheduleReviewMeasure);
   new ResizeObserver(() => {
     const row = focusedSectionRow();
     if (sectionViewportChanged() && sectionViewport?.row === row && sectionViewport.visible) {

@@ -156,6 +156,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var authorProposalStatus = "pending"
     var workSelectionFixture: Bool { scenario == "outline-work-selection" }
     var inlineRetryFixture: Bool { ["outline-inline-retry-pointer", "outline-inline-retry-keyboard"].contains(scenario) }
+    var shortcutFixture: Bool { scenario.hasPrefix("shortcut-") }
+    var shortcutSaveArguments: [String: Any]?
+    var shortcutAdviceArguments: [String: Any]?
     let inlineRetryID = String(repeating: "2", count: 32)
     let inlineRetryFailedRecord = String(repeating: "3", count: 32)
     let inlineRetryCompletedRecord = String(repeating: "4", count: 32)
@@ -395,7 +398,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.contentView = web
         web.autoresizingMask = [.width, .height]
         if scenario != "outline-work-selection" { window.orderFront(nil) }
-        if sectionFixture || inlineRetryFixture || (author != nil && scenario != "outline-work-selection") {
+        if sectionFixture || inlineRetryFixture || shortcutFixture || (author != nil && scenario != "outline-work-selection") {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(web)
@@ -605,11 +608,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             guard let code = data["code"] as? UInt16, let characters = data["characters"] as? String else {
                 print("invalid native key input"); exit(2)
             }
-            let flags: NSEvent.ModifierFlags = data["shift"] as? Bool == true ? [.shift] : []
+            var flags: NSEvent.ModifierFlags = data["shift"] as? Bool == true ? [.shift] : []
+            if data["control"] as? Bool == true { flags.insert(.control) }
+            let ignoring = data["ignoring"] as? String ?? characters
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 guard let event = NSEvent.keyEvent(with:type, location:.zero, modifierFlags:flags,
                     timestamp:ProcessInfo.processInfo.systemUptime, windowNumber:window.windowNumber,
-                    context:nil, characters:characters, charactersIgnoringModifiers:characters,
+                    context:nil, characters:characters, charactersIgnoringModifiers:ignoring,
                     isARepeat:false, keyCode:code) else { exit(2) }
                 app.postEvent(event,atStart:false)
             }
@@ -630,6 +635,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "snapshot":
             guard let suffix = data["suffix"] as? String else { exit(2) }
             capture(to:output.deletingPathExtension().appendingPathExtension(suffix+".png"),completion:done)
+        case "shortcut-observe" where shortcutFixture:
+            guard let encoded = try? JSONSerialization.data(withJSONObject: ["counts":keys, "save":shortcutSaveArguments as Any? ?? NSNull(), "advice":shortcutAdviceArguments as Any? ?? NSNull()]) else { exit(2) }
+            web.evaluateJavaScript("window.shortcutFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
+                guard error == nil else { print(error as Any); exit(2) }
+            }
         case "author-observe" where author != nil:
             guard let encoded = try? JSONSerialization.data(withJSONObject: authorObservation()) else { exit(2) }
             web.evaluateJavaScript("window.authorFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
@@ -723,7 +733,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture || author != nil || inlineRetryFixture { fixtureCommand(data) }
+            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
@@ -742,10 +752,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                               "session": "harbour-draft", "theme": theme, "manuscripts": ["manuscript/chapter-01.md"]]
         case "editor-open":
             reply["result"] = ["status": "completed", "document": ["path": args["path"] ?? "core_documents/global_outline.md", "mode": args["mode"] ?? "core_documents/global_outline.md", "text": outline, "sha256": String(repeating: "1", count: 64)]]
+        case "editor-save" where shortcutFixture:
+            shortcutSaveArguments = args
+            reply["result"] = ["status":"completed", "document":["path":args["path"] ?? "", "mode":args["path"] ?? "", "text":args["buffer"] ?? "", "sha256":String(repeating:"2", count:64)]]
         case "editor-advice-list":
             for index in requests.indices { refreshAdvice(index:index) }
             reply["result"] = ["requests": requests]
         case "editor-advice-start":
+            if shortcutFixture { shortcutAdviceArguments = args }
             let original = args["arguments"] as? [String:Any] ?? [:]
             let requestID = "advice-\(requests.count + 1)"
             let operation = args["action"] as? String ?? ""
@@ -764,7 +778,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             refreshAdvice(index:index)
             reply["result"] = requests[index]
         case "editor-references":
-            reply["result"] = ["paths": [], "specialists": [["id":"execution_specialist","label":"Execution Specialist"]]]
+            reply["result"] = ["paths": shortcutFixture ? ["manuscript/chapter-01.md"] : [], "specialists": [["id":"execution_specialist","label":"Execution Specialist"]]]
         case "editor-outline":
             if let action = args["operation"] as? String { keys["outline."+action, default:0] += 1 }
             switch args["operation"] as? String {
@@ -1897,6 +1911,45 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await nextFrame();
             };
             function intersection(a,b) { return Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)); }
+            async function checkNaturalHeight(label, expanded, preserveScroll=false) {
+                const focus=active(), value=draft.value, start=draft.selectionStart, end=draft.selectionEnd;
+                const listBefore=list.scrollTop, detailBefore=detail.scrollTop;
+                const samples=[];
+                let expected=null;
+                for(let i=0;i<4;i++) {
+                    await nextFrame();
+                    const raw=review.style.getPropertyValue('--outline-review-natural-height');
+                    samples.push({raw,height:review.getBoundingClientRect().height,
+                        listScroll:list.scrollTop,detailScroll:detail.scrollTop});
+                }
+                assert(active()===focus&&draft.value===value&&draft.selectionStart===start&&draft.selectionEnd===end,
+                    label+' natural height changed focus or draft selection');
+                if(preserveScroll) assert(Math.abs(list.scrollTop-listBefore)<=1&&Math.abs(detail.scrollTop-detailBefore)<=1,
+                    label+' natural height changed an intentional scroll');
+                if(!expanded) {
+                    assert(samples.every(sample=>sample.raw===''),label+' retained hidden natural height: '+JSON.stringify(samples));
+                } else {
+                    const childExtent=container=>{
+                        if(container.hidden) return 0;
+                        const children=Array.from(container.children).filter(child=>child.getClientRects().length);
+                        const bottom=Math.max(0,...children.map(child=>child.getBoundingClientRect().bottom+
+                            (parseFloat(getComputedStyle(child).marginBottom)||0)));
+                        return children.length ? bottom-container.getBoundingClientRect().top+container.scrollTop+
+                            (parseFloat(getComputedStyle(container).paddingBottom)||0) : 0;
+                    };
+                    const css=getComputedStyle(review);
+                    expected=Math.ceil(toggle.getBoundingClientRect().height+
+                        (parseFloat(css.paddingTop)||0)+(parseFloat(css.paddingBottom)||0)+(parseFloat(css.rowGap)||0)+
+                        Math.max(childExtent(list),childExtent(detail)));
+                    const heights=samples.map(sample=>parseFloat(sample.raw));
+                    assert(heights.every(height=>Number.isFinite(height)&&Math.abs(height-expected)<=1),
+                        label+' natural height mismatches content: '+JSON.stringify({expected,samples}));
+                    assert(Math.max(...heights)-Math.min(...heights)<=1&&
+                        Math.max(...samples.map(sample=>sample.height))-Math.min(...samples.map(sample=>sample.height))<=1,
+                        label+' natural height did not converge: '+JSON.stringify(samples));
+                }
+                (measures.naturalHeight ||= []).push({label,expanded,expected,samples});
+            }
             function bounds(name, enforceRatio=true) {
                 const area=q('#outline-working-area'), style=getComputedStyle(area), ar=area.getBoundingClientRect();
                 const rr=review.getBoundingClientRect(), dr=draft.getBoundingClientRect(), pr=pane.getBoundingClientRect();
@@ -2074,6 +2127,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 expectCollapsedCount('characters',3+2*fieldNames.length);
                 assert(disclosures().length===2&&['overall','ending','unknown/f:item'].every(id=>!group(id)),
                     'Standalone rows gained a fake disclosure');
+                await checkNaturalHeight('grouped initial',true);
                 await capture('groups-collapsed');
                 bounds('groups-collapsed');
                 checkHeader('필수 1건, 개선 2건, 보류 1건',['필수 내용 미충족']);
@@ -2108,6 +2162,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 measures.ordinaryCapacity.lastVisible=lastVisible;
                 assert(lastVisible>=Math.min(ordinary.at(-1).getBoundingClientRect().height,list.clientHeight)-1,
                     'Last grouped row is unreachable by list scrolling');
+                if(list.scrollTop>0) await checkNaturalHeight('grouped scrolled list',true,true);
                 list.scrollTop=0;
                 await nextFrame();
                 measures.ordinaryRows=rows().map(control=>measureRow(control,true));
@@ -2262,13 +2317,17 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 // viewport changes; shrinking a focused row brings it into view.
                 await expand(false);
                 assert(!visible(detail),'Outer collapse left selected detail visible');
+                await checkNaturalHeight('grouped collapsed',false);
                 await expand(true);
+                await checkNaturalHeight('grouped reopened',true);
                 assert(expanded('work')&&expanded('characters'),'Outer toggle reset group states');
                 if(visible(tab('context'))) tab('context').click(); else action('working-context').click();
                 await waitFor(()=>visible(q('#outline-context')));
                 assert(!visible(review),'Review leaked into context pane');
+                await checkNaturalHeight('grouped hidden context',false);
                 if(visible(tab('draft'))) tab('draft').click(); else await key(99,String.fromCharCode(0xF706));
                 await waitFor(()=>visible(draft)&&!draft.readOnly);
+                await checkNaturalHeight('grouped returned from context',true);
                 assert(expanded('work')&&expanded('characters'),'Pane roundtrip reset group states');
                 if(visible(action('original'))) action('original').click();
                 else { action('more').click(); action('more-original').click(); }
@@ -2283,6 +2342,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const focusedBounds=row(longKey).getBoundingClientRect(), listBounds=list.getBoundingClientRect();
                 assert(active()===row(longKey)&&intersection(focusedBounds,listBounds)>=Math.min(focusedBounds.height,list.clientHeight)-1,
                     'Focused descendant lost visible focus after compact resize');
+                await checkNaturalHeight('grouped compact resize',true);
                 bounds('groups-resized');
                 await resize(420,300);
                 pane.scrollTop=pane.scrollHeight;
@@ -2315,17 +2375,23 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(expanded('characters')&&!visible(detail)&&!selected(),'Refresh retained disappeared selection/detail');
                 assert(list.contains(active())&&active().getClientRects().length>0,'Disappeared focused descendant stranded keyboard focus');
                 expectTotal(total-3-recordRows(first).length);
+                await checkNaturalHeight('grouped refreshed and reduced',true);
                 await toggleGroup('characters',false);
+                await checkNaturalHeight('grouped descendants collapsed',true);
                 expectCollapsedCount('characters',10);
                 await toggleGroup('characters',true);
                 // Retain the last field, switch selection to draft, and confirm
                 // refresh leaves the editor focus/offset and current group intact.
                 await clickInList(row(longKey));
                 const stableCaret=draft.selectionStart;
+                assert(list.scrollTop>0,'Grouped refresh did not start from a scrolled list');
+                measures.groupedRefreshScrollBefore=list.scrollTop;
                 updateDraft(2,stableCaret);
                 await waitFor(()=>!row('work')&&!!group('intent')&&!!row(first)&&!!row(third));
                 assert(active()===draft&&draft.selectionStart===stableCaret&&expanded('characters')&&!expanded('intent'),
                     'Refresh stole editor focus or opened new group');
+                assert(list.scrollTop>0,'Grouped refresh discarded the nonzero list scroll');
+                await checkNaturalHeight('grouped scrolled refresh',true,true);
                 expectCollapsedCount('intent',1);
                 expectLocal(third,'Blue /~',2);
                 row('intent').scrollIntoView({block:'nearest'});
@@ -2360,10 +2426,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 checks.push('public reasoning summary and grouped protection/settlement');
                 action('close').click();
                 await waitFor(()=>!q('#outline-help').open);
+                await checkNaturalHeight('grouped closed',false);
                 await openHelp();
                 await waitFor(()=>visible(draft)&&!draft.readOnly&&draft.value===stored);
                 assertCollapsed();
+                await checkNaturalHeight('grouped reentry collapsed',false);
                 await expand(true);
+                await checkNaturalHeight('grouped reentry expanded',true);
                 assert(disclosures().every(e=>e.getAttribute('aria-expanded')==='false'),'Re-entry retained expanded groups');
                 expectCollapsedCount('work',3);
                 expectCollapsedCount('characters',19+recordRows(third).length);
@@ -2417,6 +2486,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await key(49,' ');
             await waitFor(()=>!opened());
             assertCollapsed();
+            await checkNaturalHeight('section collapsed',false);
             assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,'Keyboard collapse changed draft/selection');
             async function checkCollapsedTab(target, label) {
                 try {
@@ -2440,6 +2510,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             toggle.focus();
             await key(36,String.fromCharCode(13));
             await waitFor(opened);
+            await checkNaturalHeight('section expanded',true);
             bounds('expanded');
             assert(list.querySelectorAll('[data-outline-group-toggle]').length===0,'Flat status gained a fake group toggle');
             if(scenario==='outline-sections-short') {
@@ -2480,6 +2551,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 legacy.click();
                 assert(visible(detail),'Legacy selection has no detailed status');
                 checkDetailStatus(['필수','필수 충족, 개선 가능']);
+                await checkNaturalHeight('short selected detail',true);
                 await nextFrame();
                 if(naturalReview<reviewLimit-1) assert(measures.expanded.review<reviewLimit-1,
                     'Short list fails to return unused space');
@@ -2524,6 +2596,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             detail.scrollTop=detail.scrollHeight;
             await nextFrame();
             assert(detail.scrollTop>0&&Math.abs(list.scrollTop-listTop)<=1,'Detail scrolling moved the list');
+            await checkNaturalHeight('many scrolled detail',true,true);
             const related=Array.from(detail.querySelectorAll('button')).find(b=>b.textContent.includes('Clarify the final choice'));
             assert(intersection(related.getBoundingClientRect(),detail.getBoundingClientRect())>0,'Last detail TODO inaccessible by scroll');
             assert(!detail.querySelector('[data-outline-optional-action]').disabled,'Allowed action disabled');
@@ -2539,8 +2612,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             if(visible(tab('context'))) tab('context').click(); else action('working-context').click();
             await waitFor(()=>visible(q('#outline-context')));
             assert(!visible(review)&&!visible(draft),'Review leaked into working context');
+            await checkNaturalHeight('many hidden context',false);
             if(visible(tab('draft'))) tab('draft').click(); else await key(99,String.fromCharCode(0xF706));
             await waitFor(()=>visible(draft)&&!draft.readOnly);
+            await checkNaturalHeight('many returned from context',true);
             assert(opened()&&selected()?.dataset.outlineSection===lastKey,'Context excursion changed state');
             if(visible(action('original'))) action('original').click();
             else { action('more').click(); action('more-original').click(); }
@@ -2566,6 +2641,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await waitFor(()=>active()===rows().at(-1));
             list.scrollTop=list.scrollHeight;
             await nextFrame();
+            assert(list.scrollTop>0,'Many-row list did not scroll');
+            await checkNaturalHeight('many scrolled list',true,true);
             const focusedRowMeasure=()=>{
                 const row=active(), rowBounds=row.getBoundingClientRect(), listBounds=list.getBoundingClientRect();
                 return {key:row.dataset.outlineSection,scrollTop:list.scrollTop,scrollHeight:list.scrollHeight,
@@ -2577,6 +2654,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             assert(opened()&&active()===selected()&&selected()?.dataset.outlineSection===lastKey,'Compact resize lost selected row focus');
             measures['focused-compact']=focusedRowMeasure();
             const compactFocus=measures['focused-compact'];
+            assert(list.scrollTop>0,'Compact resize discarded the many-row scroll position');
+            await checkNaturalHeight('many scrolled resize',true,true);
             assert(compactFocus.visibleHeight>=Math.min(compactFocus.rowHeight,compactFocus.listHeight)-1,
                 'Focused row clipped after wide-to-compact resize: '+JSON.stringify(compactFocus));
             await capture('resize-focus');
@@ -2590,6 +2669,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await resize(...alternate);
             assert(opened()&&selected()?.dataset.outlineSection===lastKey&&active()===draft&&draft.selectionStart===range[0]&&draft.selectionEnd===range[1],
                 'Resize lost expanded state, selection or keyboard focus');
+            await checkNaturalHeight('many resize with selection',true);
             bounds('resized');
             await resize(420,300);
             assert(visible(toggle)&&visible(draft)&&opened(),'Small viewport loses available controls');
@@ -2619,7 +2699,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             draft.focus();
             await waitFor(()=>q('#outline-draft-status').textContent.includes('자동 보존')&&!draft.readOnly);
             assert(opened()&&active()===draft&&draft.value===buffer+'Added local text.'&&draft.selectionStart===end,'State refresh lost edit, focus, or expansion');
+            await checkNaturalHeight('many refreshed draft',true);
             await expand(false);
+            await checkNaturalHeight('many collapsed after refresh',false);
             await expand(true);
             assert(draft.value===buffer+'Added local text.'&&draft.selectionStart===end&&draft.selectionEnd===end+5,'Toggle mutated synchronized draft');
             checks.push('dirty target guard and refreshed draft selection preserved');
@@ -2653,6 +2735,121 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
         await waitFor(()=>visible(q('#editor-tools'))&&q('#core-choices [aria-current="page"]'));
         await document.fonts.ready;
+        if (scenario.startsWith("shortcut-")) {
+            const metadata=[
+                ['#editor-documents','문서 (Ctrl+G / F2)','Control+G F2'],
+                ['#editor-tools','도구 (Ctrl+R / F8)','Control+R F8'],
+                ['#editor-file','파일 (Ctrl+X / F10)','Control+X F10'],
+                ['#editor-save',null,'Control+S F9']
+            ];
+            for(const [selector,title,keys] of metadata) {
+                const control=q(selector);
+                assert(control.getAttribute('aria-keyshortcuts')===keys,'Shortcut machine-readable value changed: '+selector);
+                if(title) assert(control.title===title,'Alternative shortcut display changed: '+selector);
+            }
+            if(scenario==='shortcut-display') {
+                q('#editor-tools').click();
+                const help=await waitFor(()=>[...q('#editor-dropdown').querySelectorAll('button')]
+                    .find(item=>item.textContent.includes('도움말')&&visible(item)));
+                help.click();
+                const pairs=await waitFor(()=>visible(q('#editor-dialog'))&&q('.editor-help-keys'));
+                const found=Object.fromEntries([...pairs.children].map(item=>[item.querySelector('dt')?.textContent,item.querySelector('dd')?.textContent]));
+                for(const [label,value] of [['문서','Ctrl+G / F2'],['도구','Ctrl+R / F8'],
+                    ['파일 메뉴','Ctrl+X / F10'],['저장','Ctrl+S / F9']])
+                    assert(found[label]===value,'Shortcut help changed: '+label+' '+found[label]);
+                return {scenario,help:found};
+            }
+            const cases={
+                'shortcut-control-g':{code:5,characters:String.fromCharCode(7),ignoring:'g',control:true,key:'g',domCode:'KeyG',menu:'#editor-documents'},
+                'shortcut-f2':{code:120,characters:String.fromCharCode(0xF705),key:'F2',domCode:'F2',menu:'#editor-documents'},
+                'shortcut-control-r':{code:15,characters:String.fromCharCode(18),ignoring:'r',control:true,key:'r',domCode:'KeyR',menu:'#editor-tools'},
+                'shortcut-f8':{code:100,characters:String.fromCharCode(0xF70B),key:'F8',domCode:'F8',menu:'#editor-tools'},
+                'shortcut-control-x':{code:7,characters:String.fromCharCode(24),ignoring:'x',control:true,key:'x',domCode:'KeyX',menu:'#editor-file'},
+                'shortcut-f10':{code:109,characters:String.fromCharCode(0xF70D),key:'F10',domCode:'F10',menu:'#editor-file'},
+                'shortcut-control-s':{code:1,characters:String.fromCharCode(19),ignoring:'s',control:true,key:'s',domCode:'KeyS',save:true},
+                'shortcut-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',save:true},
+                'shortcut-form-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',form:true},
+                'shortcut-reference-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',reference:true}
+            };
+            const spec=cases[scenario];
+            assert(spec,'Unknown shortcut scenario');
+            const events=[];
+            for(const type of ['keydown','keyup']) document.addEventListener(type,event=>events.push({
+                type,key:event.key,code:event.code,control:event.ctrlKey,trusted:event.isTrusted,
+                target:event.target.id||event.target.tagName
+            }),true);
+            let serial=0, observations={};
+            window.shortcutFixtureAck=(id,value)=>{ observations[id]=value; window.fixtureDone=id; };
+            async function command(fields) {
+                const id=++serial;
+                window.webkit.messageHandlers.fixture.postMessage({...fields,serial:id});
+                await waitFor(()=>window.fixtureDone===id);
+                return observations[id];
+            }
+            const observe=()=>command({command:'shortcut-observe'});
+            async function waitForCount(name,count) {
+                for(let i=0;i<240;i++) {
+                    const state=await observe();
+                    if((state.counts[name]||0)===count) return state;
+                    await new Promise(resolve=>setTimeout(resolve,25));
+                }
+                throw new Error('Timed out waiting for bridge count '+name+': '+JSON.stringify(await observe()));
+            }
+            const editor=await waitFor(()=>[q('#manuscript-body'),q('#manuscript-plain-body')].find(visible));
+            editor.focus();
+            assert(document.activeElement===editor,'Document did not receive focus');
+            const before=await observe();
+            assert((before.counts['editor-save']||0)===0,'Fixture did not start without saves');
+            let expectedTarget=editor;
+            if(spec.form) {
+                q('#editor-ask').click();
+                const input=await waitFor(()=>q('#advice-panel-fields textarea'));
+                input.value='Fixture question'; input.dispatchEvent(new Event('input',{bubbles:true})); input.focus();
+                assert(document.activeElement===input,'Question form did not receive focus');
+                assert(q('#advice-panel-actions button.primary').getAttribute('aria-keyshortcuts')==='F9','Form F9 badge changed');
+                expectedTarget=input;
+            } else if(spec.reference) {
+                q('#editor-reference-picker').click();
+                const row=await waitFor(()=>q('#advice-panel-fields [role=checkbox]'));
+                row.click();
+                await waitFor(()=>row.getAttribute('aria-checked')==='true');
+                row.focus();
+                assert(document.activeElement===row,'Reference selector did not receive focus');
+                assert(q('#advice-panel-actions button.primary').getAttribute('aria-keyshortcuts')==='F9','Reference F9 badge changed');
+                expectedTarget=row;
+            }
+            const target=expectedTarget.id||expectedTarget.tagName;
+            assert(document.activeElement===expectedTarget,'Focus changed before shortcut');
+            await command({command:'key',code:spec.code,characters:spec.characters,ignoring:spec.ignoring||spec.characters,control:!!spec.control});
+            await waitFor(()=>events.some(event=>event.type==='keyup'));
+            const down=events.filter(event=>event.type==='keydown'), up=events.filter(event=>event.type==='keyup');
+            assert(down.length===1&&up.length===1&&down[0].trusted&&up[0].trusted&&
+                down[0].target===target&&down[0].key.toLowerCase()===spec.key.toLowerCase()&&
+                down[0].code===spec.domCode&&down[0].control===!!spec.control&&
+                up[0].code===spec.domCode&&up[0].control===!!spec.control,
+                'Unexpected native key dispatch: '+JSON.stringify(events));
+            if(spec.menu) {
+                await waitFor(()=>q(spec.menu).getAttribute('aria-expanded')==='true'&&visible(q('#editor-dropdown')));
+                for(const selector of ['#editor-documents','#editor-tools','#editor-file'])
+                    assert(q(selector).getAttribute('aria-expanded')===String(selector===spec.menu),'Wrong shortcut menu '+selector);
+            } else if(spec.save) {
+                await waitForCount('editor-save',1);
+            } else if(spec.form) {
+                await waitForCount('editor-advice-start',1);
+            } else {
+                await waitFor(()=>q('#editor-references').textContent.includes('1'));
+                assert(!visible(q('#advice-panel')),'Reference F9 did not return to editor');
+            }
+            await new Promise(resolve=>setTimeout(resolve,100));
+            const after=await observe();
+            assert((after.counts['editor-save']||0)===(spec.save?1:0),'Shortcut caused incorrect save count');
+            if(spec.save) assert(after.save?.path==='core_documents/global_outline.md'&&typeof after.save.buffer==='string',
+                'Save did not receive the active document and buffer');
+            if(spec.form) assert((after.counts['editor-advice-start']||0)===1&&after.advice?.action==='editor-ask'&&
+                after.advice.arguments?.question==='Fixture question','Form action not dispatched exactly once with its question');
+            return {scenario,events,focusBefore:target,focusAfter:document.activeElement?.id||document.activeElement?.tagName,
+                counts:after.counts,save:after.save,advice:after.advice};
+        }
         if (scenario.startsWith("outline")) {
             q('#editor-tools').click();
             const menu = await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('전체 개요 작성')));
@@ -2977,7 +3174,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             switch result {
             case .success(let value):
                 print("observations:", value)
-                if self.author != nil || self.inlineRetryFixture {
+                if self.author != nil || self.inlineRetryFixture || self.shortcutFixture {
                     self.finishObservations(value)
                     return
                 }
