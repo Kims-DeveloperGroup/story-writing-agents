@@ -578,7 +578,7 @@ class OutlineHelp:
         plan = plan_item_review(
             review, self._structure, retry.review_mode, applied=applied,
             todo_id=None if feedback is None else feedback.todo_id,
-            retry_applied=feedback is not None and feedback.state == "failed",
+            retry_applied=feedback is not None and feedback.state == "failed", retry_relationship=True,
         )
         if (not (plan.scopes or plan.relationship_required)
                 or not set(plan.scopes).issubset(retry.review_scopes)
@@ -629,9 +629,8 @@ class OutlineHelp:
 
     def _project_retry(self, retry: OutlineRetry) -> dict[str, object]:
         state = {"pending": "interrupted", "retired": "failed"}.get(retry.state, retry.state)
-        show_text = (
-            retry.answer_id is None or retry.origin_id is None
-            and not any(ref.answer_id == retry.answer_id for ref in self._history_refs)
+        show_text = retry.origin_id is None and (
+            retry.answer_id is None or not any(ref.answer_id == retry.answer_id for ref in self._history_refs)
         )
         return {"id": retry.id, "record_id": retry.record_id, "request_id": retry.request_id,
                 "origin_id": retry.origin_id, "operation": retry.operation,
@@ -733,7 +732,7 @@ class OutlineHelp:
             self._auto_applied_work = replace(applied, state_revision=self._state_revision + 1)
         self._state_revision += 1
         if completion is not None:
-            self._refresh_auto_evaluation(completion)
+            self._auto_completion = replace(completion, state_revision=self._state_revision)
 
     def _begin_retry(self, operation: str, *, references_observed: bool = False, **arguments) -> str | None:
         if not self._request_retries:
@@ -781,7 +780,7 @@ class OutlineHelp:
 
     def _finish_retry(self, retry_id: str | None, error: BaseException | None, *, incomplete: bool = False) -> None:
         retry = self._retries.get(retry_id)
-        if retry is None or self._closed or retry.state in ("cancelled", "retired"):
+        if retry is None or self._closed or retry.state not in ("pending", "failed"):
             return
         if self._live_retry == retry_id:
             self._live_retry = None
@@ -802,7 +801,14 @@ class OutlineHelp:
         if retry.record_id is not None:
             del self._retries[retry.id]
         else:
-            self._retries[retry.id] = replace(retry, state="cancelled" if cancelled else "retired")
+            state = "interrupted" if retry.state == "pending" else "retired"
+            self._retries[retry.id] = replace(retry, state="cancelled" if cancelled else state)
+
+    def _retire_first_guide_retries(self, revision: int, work_key: str, *, active_id: str | None) -> None:
+        for retry in tuple(self._retries.values()):
+            if (retry.id != active_id and retry.revision == revision and retry.work_key == work_key
+                    and retry.operation in ("start-todo", "auto-guide") and retry.state in ("pending", "failed")):
+                self._retire_retry(retry)
 
     def cancel_pending_retry(self) -> None:
         """Fence the attached client's explicitly interrupted provider stage."""
@@ -1425,10 +1431,12 @@ class OutlineHelp:
                             ]
                         result.displayed = self._guidance
                         result.displayed_work_key = accepted_work
-                        if (not reevaluate and self._auto_guide_retry == (revision, entered_work[5:])
-                                and entered_work.startswith("todo:") and self._guidance is not None
-                                and self._guidance.response_metadata is not None):
-                            self._auto_guide_retry = None
+                        if (not reevaluate and entered_work.startswith("todo:") and accepted_work == entered_work
+                                and self._guidance is not None and self._guidance.response_metadata is not None):
+                            if self._auto_guide_retry == (revision, entered_work[5:]):
+                                self._auto_guide_retry = None
+                            if not held and not request.payload["continuity"]["unavailable_overflow"]:
+                                self._retire_first_guide_retries(revision, entered_work, active_id=retry_id)
                     else:
                         self._record_routing_facts(reply, answer)
                         if held:
@@ -1873,9 +1881,11 @@ class OutlineHelp:
                             del self._pending_feedback[feedback.proposal_id]
                             self._state_revision += 1
                             return self.view()
+                    source = _retry_source.get()
                     plan = plan_item_review(
                         previous, self._structure, mode, applied=applied, todo_id=None if feedback is None else feedback.todo_id,
                         retry_applied=feedback is not None and feedback.state == "failed",
+                        retry_relationship=source is not None and source[0] is self,
                     )
                     if not plan.scopes and not plan.relationship_required:
                         if feedback is None or applied and not applied_review_complete(
@@ -1975,7 +1985,9 @@ class OutlineHelp:
                         self._activate_proposal()
                         self._state_revision += 1
                         captured = self._state_revision
-                        if completion_work is not None and item_review_covers_work(accepted_review, completion_work):
+                        if completion_work is not None and item_review_covers_work(
+                            accepted_review, completion_work, retained_relationship=plan.retained_relationship,
+                        ):
                             self._record_auto_completion(completion_work)
                             handoff = self._current_auto_completion()
                             if auto_applied is not None and handoff is not None and handoff.todo_id == completion_work.id:
@@ -2038,7 +2050,10 @@ class OutlineHelp:
                 raise
             finally:
                 with self._guard:
+                    previous_revision = self._state_revision
                     self._finish_retry(retry_id, exception())
+                    if captured == previous_revision:
+                        captured = self._state_revision
                     if auto_applied is not None and self._auto_applied_work is not None and (
                         self._auto_applied_work.proposal_id == auto_applied.proposal_id and
                         not self._closed and self._revision == revision and self._state_revision == captured

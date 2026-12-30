@@ -4525,6 +4525,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             incomplete = await settled_review()
             self.assertEqual(incomplete["settled_request"]["request_id"], initial_review["request_id"])
             self.assertEqual(incomplete["outline"]["current_todo_id"], todo.id)
+            self.assertEqual(incomplete["outline"]["item_review"]["results"][-1]["relationship"]["coverage"], "insufficient")
             self.assertEqual(len(calls) - calls_before_open, 1)
 
             responses.extend((completed_relation, next_guide))

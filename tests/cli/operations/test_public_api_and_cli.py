@@ -6231,6 +6231,7 @@ class CliTests(unittest.TestCase):
 
             plot_session = mock.Mock()
             plot_session.capture_plot_responses.return_value = contextlib.nullcontext()
+            plot_session.capture_retry_job.return_value = contextlib.nullcontext()
             external_started = Event()
 
             async def late_browser():

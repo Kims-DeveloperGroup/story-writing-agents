@@ -693,7 +693,7 @@ def _retry(value: object) -> OutlineRetry:
     ))
     return OutlineRetry(
         _id(entry["id"]), operation, _number(entry["revision"]), _work_key(entry["work_key"]),
-        _digest(entry["reference_basis"]), _choice(entry["state"], ("pending", "failed", "retired", "cancelled")),
+        _digest(entry["reference_basis"]), _choice(entry["state"], ("pending", "failed", "retired", "interrupted", "cancelled")),
         None if entry["record_id"] is None else _id(entry["record_id"]),
         None if entry["text"] is None else _text(entry["text"], limit=MAX_OUTLINE_RETRY_TEXT),
         None if entry["error"] is None else _text(entry["error"], limit=MAX_OUTLINE_RETRY_TEXT),
