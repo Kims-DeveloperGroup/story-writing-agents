@@ -1211,7 +1211,16 @@ pre.advice-copy { margin: 0; min-width: 0; }
   max-height: max(100px, 33dvh);
 }
 #outline-working-area:has(> :is(#outline-draft, #outline-structured-editor):not([hidden])):has(> #outline-draft-prompt[hidden]) > #outline-section-review {
-  max-height: calc((100% - 12px) / 3);
+  /* Split only the space left after visible tools, notices and flex gaps. */
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: max-content;
+}
+#outline-working-area:has(> #outline-section-review:not([hidden])) > :is(#outline-draft, #outline-structured-editor):not([hidden]) {
+  /* The review has 8px vertical padding, so give the draft twice that basis. */
+  box-sizing: border-box;
+  flex: 2 1 16px;
 }
 #outline-section-toggle {
   align-self: start;

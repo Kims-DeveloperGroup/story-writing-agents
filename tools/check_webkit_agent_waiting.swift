@@ -1862,7 +1862,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const action=name=>q('[data-outline-action="'+name+'"]');
             const tab=name=>q('[data-outline-view="'+name+'"]');
             const active=()=>document.activeElement;
-            const measures={}, checks=[], keyboardEvents=[];
+            const viewport={width:innerWidth,height:innerHeight,theme:document.documentElement.dataset.theme};
+            assert(viewport.width===expectedWidth&&viewport.height===expectedHeight&&viewport.theme===expectedTheme,
+                'Unexpected section fixture viewport or theme: '+JSON.stringify(viewport));
+            const measures={viewport}, checks=[], keyboardEvents=[];
             for(const type of ['keydown','keyup']) document.addEventListener(type,event=>{
                 keyboardEvents.push({type,key:event.key,target:event.target.id||event.target.dataset.outlineSection||event.target.dataset.outlineGroupToggle||event.target.tagName});
             },true);
