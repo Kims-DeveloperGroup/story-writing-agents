@@ -2366,8 +2366,24 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await waitFor(()=>!opened());
             assertCollapsed();
             assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,'Keyboard collapse changed draft/selection');
-            await key(48,String.fromCharCode(9));
-            await waitFor(()=>active()===draft);
+            async function checkCollapsedTab(target, label) {
+                try {
+                    await key(48,String.fromCharCode(9));
+                    await waitFor(()=>active()===target);
+                    assert(!review.querySelector('#outline-section-content').contains(active()),label+' focused collapsed content');
+                    assert(draft.value===buffer&&draft.selectionStart===2&&draft.selectionEnd===8,label+' changed draft/selection');
+                } catch(error) {
+                    const focused=active();
+                    throw new Error(label+' focus: '+JSON.stringify({
+                        active:focused?.id||focused?.tagName||null,
+                        returnVisible:visible(q('#outline-structured-return')),
+                        returnDisabled:q('#outline-structured-return').disabled,
+                        events:keyboardEvents.slice(-4)
+                    })+'; '+error.message);
+                }
+            }
+            await checkCollapsedTab(q('#outline-structured-return'),'First Tab');
+            await checkCollapsedTab(draft,'Second Tab');
             checks.push('collapsed content skipped by native Tab');
             toggle.focus();
             await key(36,String.fromCharCode(13));
