@@ -1571,6 +1571,28 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         click(relatedLink(motivation));
         await until(() => inScroll(row(motivation)) && row(motivation).hasAttribute('data-outline-related-focus'), 'related jump');
         assert(scope('work', goal) && relatedLink(motivation).getAttribute('aria-pressed') === 'true', 'Related jump replaced active work');
+        if (expectedWidth === 650) {
+            field(motivation).dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+            await pane('guide');
+            const current = q('#outline-focus .outline-work-compact');
+            const selected = q('#outline-selected-target .outline-work-compact');
+            assert(visible(current) && visible(selected) && current.textContent.includes('현재 작업:') &&
+                selected.textContent.includes('선택한 항목:'), 'Compact current and selected headings are missing');
+            const tokenColor = token => {
+                const probe = document.createElement('span');
+                probe.style.color = `var(${token})`;
+                document.body.append(probe);
+                const color = getComputedStyle(probe).color;
+                probe.remove();
+                return color;
+            };
+            assert(getComputedStyle(current).color === tokenColor('--accent') &&
+                getComputedStyle(selected).color === tokenColor('--muted') &&
+                getComputedStyle(current).color !== getComputedStyle(selected).color,
+                'Compact current and selected headings lost accent/muted distinction');
+            await pane('draft');
+            await until(() => inScroll(row(motivation)), 'return to related field');
+        }
         geometry.related = fieldBox(motivation);
         await command('snapshot', {suffix: 'related'});
         relatedLink(ending).focus();
