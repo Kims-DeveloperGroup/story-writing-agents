@@ -18,6 +18,14 @@ _STATUS_LABELS = {
     OutlineWritingStatus.COMPLETE: "완료",
 }
 
+_TODO_STATUS_LABELS = {
+    OutlineTodoStatus.OPEN: "미완료",
+    OutlineTodoStatus.COMPLETED: "완료됨",
+    OutlineTodoStatus.DEFERRED: "보류",
+    OutlineTodoStatus.EXCLUDED: "제외",
+    OutlineTodoStatus.WITHDRAWN: "철회",
+}
+
 
 _DISPLAY_SCOPE_LABELS = {
     "experience/r:observation:": ("경험·관찰", "경험 또는 관찰"),
@@ -151,16 +159,8 @@ def ordered_todos(view: OutlineView) -> tuple[OutlineTodo, ...]:
 
 
 def _group_summary(todos: list[OutlineTodo], statuses: dict[str, OutlineTodoStatus]) -> str:
-    remaining = [todo for todo in todos if statuses[todo.id] in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED)]
-    required = sum(todo.importance == "required" for todo in remaining)
-    improvement = len(remaining) - required
-    held = sum(statuses[todo.id] is OutlineTodoStatus.DEFERRED for todo in remaining)
-    counts = " ".join(f"{label}{value}" for label, value in (("R", required), ("I", improvement)) if value)
-    if not remaining:
-        return "남은 항목 없음"
-    if held == len(remaining):
-        return counts + "개 보류"
-    return counts + (f" H{held}" if held else "")
+    remaining = sum(statuses[todo.id] in (OutlineTodoStatus.OPEN, OutlineTodoStatus.DEFERRED) for todo in todos)
+    return f"{remaining}건 남음"
 
 
 def _evidence_lines(view: OutlineView, evidence: OutlineTodoEvidence, width: int) -> list[OutlineLine]:
@@ -173,7 +173,8 @@ def _evidence_lines(view: OutlineView, evidence: OutlineTodoEvidence, width: int
 
 
 def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None, focused: bool,
-                scroll: dict[str, int], reveal: bool, mutable: bool, pending: bool) -> None:
+                scroll: dict[str, int], reveal: bool, mutable: bool, pending: bool,
+                current_work_visible: bool) -> None:
     view = frame.view
     frame.heading(pane, "항목과 할 일", focused=focused)
     lines: list[OutlineLine] = []
@@ -182,20 +183,31 @@ def paint_todos(frame: OutlineFrame, pane: OutlinePane, *, identity: str | None,
     previous_scope = None
     for todo in (todo for group in groups.values() for todo in group):
         if todo.scope != previous_scope:
+            if lines and (lines[-1].text or lines[-1].actions):
+                lines.append(OutlineLine())
             label = f"{section_name(todo.scope, view)}: {_group_summary(groups[todo.scope], statuses)}"
-            lines += wrapped(label, pane.width, ink="muted")
+            lines += wrapped(label, pane.width, ink="ink")
             previous_scope = todo.scope
         status = statuses[todo.id]
         selected = todo.id == identity
-        marker = ">" if selected else " "
-        importance = "R" if todo.importance == "required" else "I"
-        current = (" (현재 작업)" if todo.id == view.current_todo_id else "") + (
-            " (추천)" if todo.id == view.recommended_todo_id else ""
+        target = f"todo:{todo.id}"
+        for index, line in enumerate(wrapped(todo.task, pane.width - 2)):
+            prefix = "> " if selected and index == 0 else "  "
+            lines.append(OutlineLine(prefix + line.text, target, "accent" if selected else "ink"))
+        importance = "[필수]" if todo.importance == "required" else "(개선)"
+        active = not current_work_visible and not view.work_paused and todo.id == view.current_todo_id
+        markers = ("  현재 작업" if active else "") + ("  추천" if todo.id == view.recommended_todo_id else "")
+        status_text = _TODO_STATUS_LABELS[status]
+        tone = "warning" if status is OutlineTodoStatus.DEFERRED else (
+            "success" if status is OutlineTodoStatus.COMPLETED else "muted"
         )
-        label = f"{marker} {importance} {todo.task}"
-        lines += wrapped(label, pane.width, target=f"todo:{todo.id}", ink="accent" if selected else "ink")
-        status_text = "보류됨" if status is OutlineTodoStatus.DEFERRED else ui_status_label(status.value)
-        lines += wrapped(f"  {status_text}{current}", pane.width, target=f"todo:{todo.id}", ink="muted")
+        details = f"  {importance}  {status_text}"
+        combined = wrapped(details + markers, pane.width, target=target, ink=tone)
+        if markers and len(combined) > 1:
+            lines.append(OutlineLine(details, target, tone))
+            lines += wrapped(markers, pane.width, target=target, ink="accent" if active else "muted")
+        else:
+            lines.extend(combined)
         if selected:
             work_type = "창작 결정" if todo.work_type == "decision" else "작성"
             lines += wrapped(f"중요도: {ui_status_label(todo.importance)}, {work_type}\n사유: {todo.reason}", pane.width)

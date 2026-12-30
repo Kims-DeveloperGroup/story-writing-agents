@@ -770,9 +770,13 @@ cover the new rule until it is deployed on the default branch.
 
 The `Acceptance gate` status is required on `main`. The default-branch workflow
 reads current GitHub records and posts a result on the PR head. PR validation events
-and Issue edits, closures, or reopens refresh applicable statuses. When necessary,
-Root can dispatch `acceptance-gate.yml` with `pr_number`. Before a manual squash merge,
-Root rereads current records with:
+and Issue edits, closures, or reopens refresh applicable statuses. Issue events target
+PRs that own the changed Issue and completing PRs for its direct parent. Draft PRs
+enter status evaluation when ready for review. A repeated evaluation adds no new
+status when the current inputs and judgment match the latest status from GitHub
+Actions. Changed inputs or evidence are checked before a new result is published.
+Root can dispatch `acceptance-gate.yml` with `pr_number` when necessary. Before a
+manual squash merge, Root rereads current records with:
 
 ```bash
 node .github/scripts/acceptance-github.mjs pr OWNER/REPO PR_NUMBER

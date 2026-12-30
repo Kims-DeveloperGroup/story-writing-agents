@@ -231,8 +231,6 @@ function cliFixture(t, { issue, pr }, options = {}) {
   const temp = mkdtempSync(join(tmpdir(), 'story-acceptance-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const log = join(temp, 'calls');
-  writeFileSync(join(temp, 'data.json'), JSON.stringify({ issue, pr, log, ...options }));
-  if (options.commentEvent) writeFileSync(join(temp, 'event.json'), JSON.stringify(options.commentEvent));
   writeFileSync(join(temp, 'gh'), '#!' + process.execPath + '\n' + String.raw`
 const fs = require('node:fs');
 const args = process.argv.slice(3);
@@ -246,15 +244,19 @@ let reply;
 if (target === 'graphql' && data.query.includes('mergeCommit')) reply = {
   data: { repository: { pullRequest: { mergeCommit: { oid: 'd'.repeat(40) } } } }
 };
+else if (target === 'graphql' && data.query.includes('parent{')) reply = {
+  data: { repository: { issue: { parent: f.parent ?? null } } }
+};
 else if (target === 'graphql') reply = { data: { repository: {
   issue: { linkedBranches: { nodes: [] } },
   pullRequest: { closingIssuesReferences: { nodes: [{ number: 49, repository: { nameWithOwner: 'owner/repo' } }] } }
 } } };
-else if (target.endsWith('/sub_issues?per_page=100')) reply = [[]];
+else if (Object.hasOwn(f.responses || {}, target)) reply = f.responses[target];
+else if (target.endsWith('/sub_issues?per_page=100')) reply = [f.children || []];
 else if (target.endsWith('/pulls/50/commits?per_page=100')) reply = [[{ commit: { message: 'Deliver #49' } }]];
 else if (target.endsWith('/pulls/50/files?per_page=100')) reply = [f.files || []];
 else if (target.endsWith('/git/ref/heads/main')) reply = { object: { sha: f.pr.base.sha } };
-else if (target.endsWith('/pulls?state=open&base=main&per_page=100')) reply = [[f.pr]];
+else if (target.endsWith('/pulls?state=open&base=main&per_page=100')) reply = [f.openPulls || [f.pr]];
 else if (target.endsWith('/pulls/50')) reply = f.pr;
 else if (target.endsWith('/issues/comments/70')) reply = f.staleReview && previous.includes(target)
   ? { ...f.review, body: 'Old design review' } : f.review ?? null;
@@ -262,19 +264,41 @@ else if (target.endsWith('/compare/' + 'd'.repeat(40) + '...main?per_page=1')) r
 else if (target.endsWith('/issues/49') && method === 'GET') reply = f.stale && previous.includes(target)
   ? { ...f.issue, body: f.issue.body.replace('- [x]', '- [ ]') } : f.issue;
 else if (target.endsWith('/issues/49') && method === 'PATCH') reply = { state: data.state };
-else if (target.includes('/statuses/') || target.endsWith('/issues/49/comments')) reply = {};
+else if (target.endsWith('/statuses?per_page=100&page=1')) {
+  const commit = target.split('/')[4];
+  const writes = previous.trim().split('\n').filter(Boolean).map(JSON.parse)
+    .filter(call => call.method === 'POST' && call.target.endsWith('/statuses/' + commit));
+  reply = writes.reverse().map(({ data }) => ({
+    ...data, creator: { login: 'github-actions[bot]', type: 'Bot' },
+  })).concat(f.statuses || []);
+  if (f.statusCreator && reply[0]) reply[0].creator = f.statusCreator;
+}
+else if (target.includes('/statuses/')) {
+  if (f.rejectPending && data.state === 'pending') throw new Error('Status record limit reached');
+  reply = {};
+}
+else if (target.endsWith('/issues/49/comments')) reply = {};
 else throw new Error('Unexpected call: ' + target);
 process.stdout.write(JSON.stringify(reply));
 `, { mode: 0o700 });
-  return (mode, number) => {
+  return (mode, number, overrides = {}) => {
+    const fixture = { issue, pr, log, ...options, ...overrides };
+    writeFileSync(join(temp, 'data.json'), JSON.stringify(fixture));
+    const action = fixture.event || fixture.commentEvent;
+    if (action) writeFileSync(join(temp, 'event.json'), JSON.stringify(action));
+    let offset = 0;
+    try { offset = readFileSync(log, 'utf8').length; } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
     const script = fileURLToPath(new URL('./acceptance-github.mjs', import.meta.url));
     const run = spawnSync(process.execPath, [script, mode, repository, String(number)], {
       encoding: 'utf8', env: { ...process.env, PATH: temp + ':' + process.env.PATH,
-        GATE_FIXTURE: join(temp, 'data.json'),
-        ...(options.commentEvent ? { GITHUB_EVENT_NAME: 'issue_comment', GITHUB_EVENT_PATH: join(temp, 'event.json') } : {}),
+        GATE_FIXTURE: join(temp, 'data.json'), GITHUB_RUN_ID: '9001',
+        ...(action ? { GITHUB_EVENT_NAME: fixture.eventName || 'issue_comment', GITHUB_EVENT_PATH: join(temp, 'event.json') } : {}),
       },
     });
-    return { run, calls: readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
+    const calls = readFileSync(log, 'utf8').slice(offset).trim().split('\n').filter(Boolean).map(JSON.parse);
+    return { run, calls };
   };
 }
 
@@ -326,6 +350,74 @@ test('publisher invalidates the same head when the Issue body changes mid-check'
     ['pending', 'failure']);
 });
 
+function statusWrites(calls) {
+  return calls.filter(call => call.method === 'POST' && call.target.endsWith('/statuses/' + head));
+}
+
+test('issue events select the owning and completing parent PRs, leaving unrelated PRs and drafts alone', t => {
+  const model = records();
+  const unrelated = { ...model.pr, number: 51, body: model.pr.body.replace('Refs #49', 'Refs #90'),
+    head: { ...model.pr.head, sha: 'd'.repeat(40) } };
+  const draft = { ...model.pr, number: 52, draft: true,
+    head: { ...model.pr.head, sha: 'e'.repeat(40) } };
+  const verify = cliFixture(t, model, { eventName: 'issues', openPulls: [model.pr, unrelated, draft] });
+  const initial = verify('dispatch', 50, { event: { issue: { number: 49 } } });
+  assert.equal(initial.run.status, 0, initial.run.stderr);
+  assert.deepEqual(statusWrites(initial.calls).map(call => call.data.state), ['pending', 'success']);
+  const parent = { number: 49, repository: { nameWithOwner: repository } };
+  const child = { number: 48, state: 'open', body: '## Acceptance criteria\n- [ ] **C1** Pending' };
+  const childEvent = verify('dispatch', 50, { event: { issue: { number: 48 } }, parent, children: [child] });
+  assert.equal(childEvent.run.status, 0, childEvent.run.stderr);
+  assert.deepEqual(statusWrites(childEvent.calls).map(call => call.data.state), ['pending', 'failure']);
+  const differentIssue = verify('dispatch', 50, { event: { issue: { number: 99 } } });
+  assert.equal(differentIssue.run.status, 0, differentIssue.run.stderr);
+  assert.ok(!differentIssue.calls.some(call => /\/pulls\/\d+$/.test(call.target)));
+  const partial = { ...model.pr, body: model.pr.body.replace('Delivery: complete', 'Delivery: partial') };
+  const partialParent = verify('dispatch', 50, { event: { issue: { number: 48 } }, parent, openPulls: [partial] });
+  assert.equal(partialParent.run.status, 0, partialParent.run.stderr);
+  assert.ok(!partialParent.calls.some(call => /\/pulls\/\d+$/.test(call.target)));
+});
+
+test('a draft stays quiet while validation after ready-for-review publishes current evidence', t => {
+  const model = records();
+  const event = { workflow_run: { event: 'pull_request', head_sha: head, pull_requests: [{ number: 50 }] } };
+  const verify = cliFixture(t, model, { eventName: 'workflow_run', event });
+  const draft = verify('dispatch', 50, { pr: { ...model.pr, draft: true } });
+  assert.equal(draft.run.status, 0, draft.run.stderr);
+  assert.deepEqual(statusWrites(draft.calls), []);
+  const ready = verify('dispatch', 50);
+  assert.equal(ready.run.status, 0, ready.run.stderr);
+  assert.deepEqual(statusWrites(ready.calls).map(call => call.data.state), ['pending', 'success']);
+});
+
+test('the same records and result do not append statuses, but changed evidence or an unrelated creator does', t => {
+  const model = records();
+  const verify = cliFixture(t, model);
+  const first = verify('publish', 50);
+  assert.equal(first.run.status, 0, first.run.stderr);
+  assert.match(statusWrites(first.calls).at(-1).data.target_url, /#acceptance-(?:[0-9a-f]{64}-){2}[0-9a-f]{64}$/);
+  const repeated = verify('publish', 50);
+  assert.equal(repeated.run.status, 0, repeated.run.stderr);
+  assert.deepEqual(statusWrites(repeated.calls), []);
+  assert.ok(repeated.calls.some(call => call.target.endsWith('/pulls/50/commits?per_page=100')));
+  const amendedIssue = { ...model.issue, body: model.issue.body.replace('**A2** Save', '**A2** Save safely') };
+  const amended = verify('publish', 50, { issue: amendedIssue });
+  assert.equal(amended.run.status, 0, amended.run.stderr);
+  assert.deepEqual(statusWrites(amended.calls).map(call => call.data.state), ['pending', 'success']);
+  const foreign = verify('publish', 50, {
+    issue: amendedIssue, statusCreator: { login: 'other-app[bot]', type: 'Bot' },
+  });
+  assert.equal(foreign.run.status, 0, foreign.run.stderr);
+  assert.deepEqual(statusWrites(foreign.calls).map(call => call.data.state), ['pending', 'success']);
+  const revoked = { ...amendedIssue, body: amendedIssue.body.replace('- [x] **A2**', '- [ ] **A2**') };
+  const fail = verify('publish', 50, { issue: revoked });
+  assert.equal(fail.run.status, 0, fail.run.stderr);
+  assert.deepEqual(statusWrites(fail.calls).map(call => call.data.state), ['pending', 'failure']);
+  const stillFail = verify('publish', 50, { issue: revoked });
+  assert.equal(stillFail.run.status, 0, stillFail.run.stderr);
+  assert.deepEqual(statusWrites(stillFail.calls), []);
+});
+
 test('current PR and publisher both require visual evidence for desktop changes', t => {
   const model = records();
   model.pr.changed_files = 1;
@@ -341,6 +433,65 @@ test('current PR and publisher both require visual evidence for desktop changes'
   assert.equal(published.run.status, 0, published.run.stderr);
   assert.deepEqual(published.calls.filter(call => call.target.endsWith('/statuses/' + head))
     .map(call => call.data.state), ['pending', 'failure']);
+});
+
+test('a requested visual rerun refreshes the same-head status and a duplicate event does not write again', t => {
+  const model = records();
+  const { pr } = model;
+  const root = 'repos/owner/repo';
+  const checkout = 'c'.repeat(40);
+  pr.changed_files = 1;
+  pr.mergeable = true;
+  pr.merge_commit_sha = checkout;
+  pr.base.repo = { id: 42 };
+  pr.head.repo.id = 42;
+  const contract = readFileSync(new URL('../../docs/design/visual-contracts.json', import.meta.url)).toString('base64');
+  const run = {
+    id: 601, workflow_id: 600, path: '.github/workflows/visual-validation.yml',
+    display_title: 'WebKit visual validation · PR 50', event: 'pull_request',
+    status: 'queued', conclusion: null, run_attempt: 1,
+    head_sha: head, head_branch: pr.head.ref, repository: { id: 42 }, head_repository: { id: 42 },
+    pull_requests: [{ number: 50 }],
+  };
+  const listed = (key, rows) => [{ total_count: rows.length, [key]: rows }];
+  const responsesFor = current => ({
+    [root + '/git/ref/pull/50/merge']: { object: { sha: checkout } },
+    [root + '/git/commits/' + checkout]: {
+      sha: checkout, tree: { sha: 'd'.repeat(40) }, parents: [{ sha: pr.base.sha }, { sha: head }],
+    },
+    [root + '/contents/docs/design/visual-contracts.json?ref=' + checkout]: {
+      type: 'file', encoding: 'base64', content: contract,
+    },
+    [root + '/actions/workflows/visual-validation.yml']: { id: 600, state: 'active', path: run.path },
+    [root + '/actions/workflows/600/runs?event=pull_request&head_sha=' + head + '&per_page=100']:
+      listed('workflow_runs', [current]),
+    [root + '/actions/workflows/600/runs?event=workflow_dispatch&head_sha=' + pr.base.sha + '&per_page=100']:
+      listed('workflow_runs', []),
+    [root + '/actions/runs/601']: current,
+  });
+  const verify = cliFixture(t, model, {
+    files: [{ filename: 'src/story_writing_agents/desktop_assets/editor.css' }], eventName: 'workflow_run',
+  });
+  const dispatch = current => verify('dispatch', 50, {
+    event: { action: 'requested', workflow_run: current }, responses: responsesFor(current),
+  });
+  const first = dispatch(run);
+  assert.equal(first.run.status, 0, first.run.stderr);
+  assert.deepEqual(statusWrites(first.calls).map(call => call.data.state), ['pending', 'failure']);
+  const repeated = dispatch(run);
+  assert.equal(repeated.run.status, 0, repeated.run.stderr);
+  assert.deepEqual(statusWrites(repeated.calls), []);
+  const rerun = dispatch({ ...run, run_attempt: 2 });
+  assert.equal(rerun.run.status, 0, rerun.run.stderr);
+  assert.deepEqual(statusWrites(rerun.calls).map(call => call.data.state), ['pending', 'failure']);
+  assert.notEqual(statusWrites(first.calls).at(-1).data.target_url, statusWrites(rerun.calls).at(-1).data.target_url);
+  const atLimit = verify('dispatch', 50, {
+    event: { action: 'requested', workflow_run: { ...run, run_attempt: 3 } },
+    responses: responsesFor({ ...run, run_attempt: 3 }), rejectPending: true,
+  });
+  assert.notEqual(atLimit.run.status, 0);
+  assert.match(atLimit.run.stderr, /Status record limit reached/);
+  assert.deepEqual(statusWrites(atLimit.calls).map(call => call.data.state), ['pending']);
 });
 
 test('closure audit reopens a completed Issue with a missing criterion and explains the decision', t => {
