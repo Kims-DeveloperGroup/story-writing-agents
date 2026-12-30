@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { checkCompletion, checkPullRequest, childProblems, completionReference, delivery, designBindingCommentId, managedIssue } from './acceptance-gate.mjs';
-import { checkVisualEvidence, readVisualArtifact, visualRunPR } from './visual-acceptance.mjs';
+import { checkVisualEvidence, localVisualCommentId, readVisualArtifact, visualRunPR } from './visual-acceptance.mjs';
 
 const [mode, repository, argument] = process.argv.slice(2);
 const context = 'Acceptance gate';
@@ -248,7 +248,8 @@ function dispatch() {
         !positive.test(String(number)) || !positive.test(commentId)) return;
     const pr = getPull(number);
     if (pr.state === 'open' && pr.base.ref === 'main' &&
-        designBindingCommentId(pr, issueFor(pr)) === commentId) publish(number);
+        (localVisualCommentId(pr, root) === commentId ||
+          designBindingCommentId(pr, issueFor(pr)) === commentId)) publish(number);
     return;
   }
   const run = event.workflow_run;
