@@ -196,6 +196,16 @@ jobs:
             ' > "$report/receipt.json"
           jq -c '{criterion,base,head,checkout,pointer:.pointer.retry_arguments,keyboard:.keyboard.retry_arguments}' \
             "$report/receipt.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify work evidence disclosure and restoration
+        working-directory: candidate
+        env:
+          CHECKOUT: ${{ needs.plan.outputs.checkout }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CHECKOUT"
+          report="$RUNNER_TEMP/webkit-retry-input"
+          swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+            "$report/work-selection.png" outline-work-selection light 650 740
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

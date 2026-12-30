@@ -368,6 +368,63 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     });
   }
 
+  function todoEvidenceEntries(evidence) {
+    const quotes = Array.isArray(evidence) ? evidence : evidence ? [{ section: null, quote: evidence }] : [];
+    const occurrences = new Map();
+    return quotes.map(({ section, quote }) => {
+      const identity = JSON.stringify([section, quote]);
+      const occurrence = (occurrences.get(identity) || 0) + 1;
+      occurrences.set(identity, occurrence);
+      return { section, quote, key: JSON.stringify([identity, occurrence]) };
+    });
+  }
+
+  function reconcileTodoEvidence(s, todos) {
+    const byId = new Map(todos.map(todo => [todo.id, todo]));
+    for (const [id, expanded] of s.expandedTodoEvidence) {
+      const keys = new Set(todoEvidenceEntries(byId.get(id)?.evidence).map(entry => entry.key));
+      for (const key of expanded) {
+        if (!keys.has(key)) expanded.delete(key);
+      }
+      if (!expanded.size) s.expandedTodoEvidence.delete(id);
+    }
+  }
+
+  function renderTodoEvidence(s, todo) {
+    const entries = todoEvidenceEntries(todo.evidence);
+    const sources = entries.map(entry => entry.section ? sectionName(s, entry.section) : "근거 원문");
+    const evidenceKey = JSON.stringify([todo.id, entries.map(entry => entry.key), sources]);
+    if (s.todoEvidenceKey === evidenceKey) return;
+    s.todoEvidenceKey = evidenceKey;
+    element("outline-todo-evidence").hidden = !entries.length;
+
+    const rows = entries.map((entry, index) => {
+      const row = node("div", null, "outline-todo-evidence-entry");
+      const quote = node("p", entry.quote, "outline-todo-evidence-quote");
+      quote.id = "outline-todo-evidence-quote-" + index;
+      const action = node("span", null, "outline-todo-evidence-action");
+      const control = button("", () => {
+        const expanded = s.expandedTodoEvidence.get(todo.id) || new Set();
+        if (expanded.has(entry.key)) expanded.delete(entry.key);
+        else expanded.add(entry.key);
+        if (expanded.size) s.expandedTodoEvidence.set(todo.id, expanded);
+        else s.expandedTodoEvidence.delete(todo.id);
+        show(expanded.has(entry.key));
+      }, "quiet outline-todo-evidence-toggle");
+      function show(open) {
+        quote.hidden = !open;
+        control.setAttribute("aria-expanded", String(open));
+        action.textContent = open ? "접기" : "펼치기";
+      }
+      control.append(node("span", sources[index], "outline-todo-evidence-source"), action);
+      control.setAttribute("aria-controls", quote.id);
+      show(s.expandedTodoEvidence.get(todo.id)?.has(entry.key) ?? false);
+      row.append(control, quote);
+      return row;
+    });
+    element("outline-todo-evidence-entries").replaceChildren(...rows);
+  }
+
   function renderTodos(s) {
     const visible = visibleTodos(s);
     const selected = visible.find(todo => todo.id === s.selectedTodoId);
@@ -439,17 +496,21 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["show-resolved"].textContent = s.showResolved ? "해결된 항목 숨기기" : "해결된 항목 표시";
     controls["show-resolved"].setAttribute("aria-pressed", String(s.showResolved));
     controls["show-resolved"].disabled = !s.view;
-    if (!selected) return;
+    if (!selected) {
+      s.todoEvidenceKey = undefined;
+      return;
+    }
     if (s.detailTodoId !== selected.id) {
       s.detailTodoId = selected.id;
       element("outline-todo-detail-scroll").scrollTop = 0;
     }
     put("outline-todo-selected-title", selected.task);
-    put("outline-todo-selected-meta", [sectionName(s, selected.scope),
-      selected.importance === "required" ? "필수" : "개선", todoLabels[selected.status],
-      selected.work_type === "decision" ? "작가 결정 필요" : "작성 작업"].join(" · "));
-    put("outline-todo-reason", "이유: " + selected.reason);
-    put("outline-todo-evidence", evidenceText(s, selected.evidence));
+    put("outline-todo-reason", selected.reason);
+    renderTodoEvidence(s, selected);
+    put("outline-todo-selected-scope", sectionName(s, selected.scope));
+    put("outline-todo-selected-importance", selected.importance === "required" ? "필수" : "개선");
+    put("outline-todo-selected-status", todoLabels[selected.status]);
+    put("outline-todo-selected-work-type", selected.work_type === "decision" ? "작가 결정 필요" : "작성 작업");
     put("outline-todo-related", selected.related_sections?.length ?
       "관련:" + selected.related_sections.map(key => sectionName(s, key)).join(", ") : "");
     const reconsider = selected.reopen_suggestion;
@@ -2379,7 +2440,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.reasonOpen = false;
       decisionReason.value = "";
     }
-    s.todoSignature = JSON.stringify(view.todos);
+    const todoSignature = JSON.stringify(view.todos);
+    if (s.todoSignature !== todoSignature && s.expandedTodoEvidence.size) reconcileTodoEvidence(s, view.todos);
+    s.todoSignature = todoSignature;
     s.sectionSignature = JSON.stringify([view.structured, view.section_states]);
     s.labelSignature = JSON.stringify(view.scope_labels);
     s.contextSignature = JSON.stringify(view.working_context);
@@ -3134,7 +3197,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], liveResponses: new Map(),
       supersededHistoryIds: new Set(),
       dialogueScroll: dialogueScrollState(),
-      ideaHistoryOpen: new Set(), failedTodoStarts: new Set(), expandedReviewItems: new Set(),
+      ideaHistoryOpen: new Set(), failedTodoStarts: new Set(), expandedReviewItems: new Set(), expandedTodoEvidence: new Map(),
       editorNodes: new Map(), fieldEdits: new Map()
     };
     reply.value = draft.value = original.value = decisionReason.value = "";
