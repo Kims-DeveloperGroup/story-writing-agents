@@ -2249,8 +2249,27 @@ view.page("Fixture response", ("Fixture body", ResponseMetadata("gpt-5.4", "high
         def mouse_click(column, row):
             return _mouse_report(0, column, row) + _mouse_report(0, column, row, "m")
 
+        def wait_for_warning(after):
+            process.wait_for_text("이 경고 검토", after=after, readiness=lambda: any(
+                _cell_text(label) in "\n".join(rows())
+                for label in ("[한 번 무시] <1>", "[다음] <PgDn>")))
+            for _ in range(10):
+                screen = "\n".join(rows())
+                if _cell_text("[한 번 무시] <1>") in screen:
+                    return
+                self.assertIn(_cell_text("[다음] <PgDn>"), screen)
+                mark = process.output_mark()
+                process.send_bytes(b"\x1b[6~")
+                process.wait_for_text("", after=mark, readiness=lambda: (
+                    "\n".join(rows()) != screen and any(
+                        _cell_text(label) in "\n".join(rows())
+                        for label in ("[한 번 무시] <1>", "[다음] <PgDn>"))))
+            self.fail("Warning did not reach its confirmation page")
+
         def open_manuscript(event, text):
-            select(event, "[한 번 무시] <1>")
+            mark = process.output_mark()
+            process.send_bytes(event)
+            wait_for_warning(mark)
             select(b"1", text)
 
         def ask_feedback(report, marker):
@@ -2294,7 +2313,7 @@ view.page("Fixture response", ("Fixture body", ResponseMetadata("gpt-5.4", "high
             process, gate, "document", "문서 여는 중", lambda: process.send_bytes(mouse_click(24, group + 2)), rows,
             backdrop="Story / v3-writing",
         )
-        _wait("[한 번 무시] <1>", after=mark)
+        wait_for_warning(mark)
         self.assertNotIn(_cell_text("문서 여는 중"), "\n".join(rows()))
         select(b"1", "SECOND-COPY")
         select(b"\x18", "원고 삭제")
