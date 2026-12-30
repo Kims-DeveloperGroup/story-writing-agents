@@ -235,7 +235,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     header.append(heading, readOnly, utilities);
 
     const summary = transcript ? element(
-      "p", `${transcript.session} / ${transcript.id}: ${transcript.subject}`, "archive-description path"
+      "p", `${transcript.session} › ${transcript.id}: ${transcript.subject}`, "archive-description path"
     ) : element(
       "p", "세션, 대화 또는 검색어로 v2 원본 기록을 찾아보세요.", "archive-description"
     );
@@ -275,7 +275,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
         const subject = conversation(hit.session, hit.conversation)?.subject || hit.conversation;
         list.append(conversationCard(
           `${subject} (이벤트 #${hit.sequence})`,
-          `${hit.session} / ${hit.conversation}: 저장된 이벤트에서 일치`,
+          `${hit.session} › ${hit.conversation}: 저장된 이벤트에서 일치`,
           "검색 결과 읽기",
           () => readTranscript(hit.session, hit.conversation, "from", hit.sequence)
         ));
@@ -287,7 +287,9 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
         const archived = item.status === "archived";
         if (archived && !includeArchived) continue;
         const identity = `${activeSession} / ${item.id}`;
+        const displayIdentity = `${activeSession} › ${item.id}`;
         if (needle && !`${identity} ${item.subject} ${item.status}`.toLowerCase().includes(needle)
+          && !displayIdentity.toLowerCase().includes(needle)
           && !`${activeSession}/${item.id}`.toLowerCase().includes(needle)) continue;
         const duplicate = sessions.some(session => session.id !== activeSession
           && session.conversations.some(other => other.id === item.id));
@@ -296,7 +298,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
           ? "다른 세션에 중복 ID 있음" : `이벤트 ${count}개`;
         list.append(conversationCard(
           item.subject || item.id,
-          `${identity}: ${detail}`,
+          `${displayIdentity}: ${detail}`,
           "대화 기록 열기",
           () => readTranscript(activeSession, item.id)
         ));
@@ -464,7 +466,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
 
   function showRange() {
     const { session, id, count, start } = transcript;
-    const chooseConversation = selector(`${session} / ${id}`, backToConversations);
+    const chooseConversation = selector(`${session} › ${id}`, backToConversations);
     const last = field("개수", count, { id: "archive-count", type: "number" });
     const from = field("시작 순번", start, { id: "archive-start", type: "number" });
     const columns = element("div", undefined, "archive-range-fields");
@@ -550,7 +552,7 @@ function createStoryArchive({ request, button, report, chooseWorkspace, openWork
     return path.replace(/^manuscript\//, "").replace(/\.md$/, "").split("/").map(segment => {
       const text = segment.replaceAll("_", " ").replaceAll("-", " ");
       return text.charAt(0).toUpperCase() + text.slice(1);
-    }).join(" / ");
+    }).join(" › ");
   }
 
   async function beginCopy() {

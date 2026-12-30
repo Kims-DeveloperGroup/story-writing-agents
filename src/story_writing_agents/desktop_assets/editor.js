@@ -916,7 +916,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
       while (token.exec(text)) words++;
     }
     element("editor-location").textContent = root.dataset.layout === "focus" ? "집중 모드: " + (path.startsWith("manuscript/") ? "원고" : "핵심 문서") : path.startsWith("manuscript/") ?
-      ["원고", ...path.split("/").slice(1, -1).map(formatPartName)].join("  /  ") :
+      ["원고", ...path.split("/").slice(1, -1).map(formatPartName)].join(" › ") :
       path ? "핵심 문서" : "집필 세션";
     element("editor-summary").textContent = active ? words + "단어, UTF-8, Markdown" : "";
   }
@@ -1287,7 +1287,7 @@ function createStoryEditor({ request, button, report, pauseSession, returnToLobb
     }
     const options = ["핵심 문서", ...coreDocuments.map(([label, path]) => choice(label, path, path))];
     for (const [part, paths] of manuscriptGroups()) {
-      const group = part ? "원고 › " + part.split("/").map(formatPartName).join(" / ") : "원고";
+      const group = part ? "원고 › " + part.split("/").map(formatPartName).join(" › ") : "원고";
       options.push(null, group, ...paths.map(path => choice(formatDocumentName(path), "manuscript", path)));
     }
     options.push(null, ["세션 전환…", flows.sessions]);

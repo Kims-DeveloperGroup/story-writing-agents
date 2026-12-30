@@ -313,7 +313,7 @@ jobs:
           report="$RUNNER_TEMP/native-shortcuts"
           mkdir -p "$report"
           failed=0
-          for scenario in shortcut-display shortcut-control-g shortcut-f2 shortcut-control-r shortcut-f8 shortcut-control-x shortcut-f10 shortcut-control-s shortcut-f9 shortcut-form-f9 shortcut-reference-f9; do
+          for scenario in shortcut-display shortcut-control-g shortcut-f2 shortcut-control-r shortcut-f8 shortcut-control-x shortcut-f10 shortcut-control-s shortcut-f9 shortcut-hierarchy archive-hierarchy shortcut-form-f9 shortcut-reference-f9; do
             if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
               "$report/$scenario.png" "$scenario" light 1360 860 &&
               test -s "$report/$scenario.png" &&

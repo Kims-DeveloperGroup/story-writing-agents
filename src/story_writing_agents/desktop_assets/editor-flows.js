@@ -128,7 +128,7 @@ function createEditorFlows({
     const parts = path.split("/").slice(1).map(part => part.replace(/\.md$/i, "").split(/[-_]/).map(word =>
       word ? word[0].toUpperCase() + word.slice(1) : ""
     ).join(" "));
-    return parts.join(" / ");
+    return parts.join(" › ");
   }
 
   function currentDocument(origin) {

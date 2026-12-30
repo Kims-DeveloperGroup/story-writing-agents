@@ -157,7 +157,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var workSelectionFixture: Bool { scenario == "outline-work-selection" }
     var inlineRetryFixture: Bool { ["outline-inline-retry-pointer", "outline-inline-retry-keyboard"].contains(scenario) }
     var shortcutFixture: Bool { scenario.hasPrefix("shortcut-") }
+    var archiveFixture: Bool { scenario == "archive-hierarchy" }
+    var archiveReadArguments: [String: Any]?
+    var archivePreviewArguments: [String: Any]?
     var shortcutSaveArguments: [String: Any]?
+    var shortcutOpenArguments: [String: Any]?
     var shortcutAdviceArguments: [String: Any]?
     let inlineRetryID = String(repeating: "2", count: 32)
     let inlineRetryFailedRecord = String(repeating: "3", count: 32)
@@ -398,7 +402,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.contentView = web
         web.autoresizingMask = [.width, .height]
         if scenario != "outline-work-selection" { window.orderFront(nil) }
-        if sectionFixture || inlineRetryFixture || shortcutFixture || (author != nil && scenario != "outline-work-selection") {
+        if sectionFixture || inlineRetryFixture || shortcutFixture || archiveFixture || (author != nil && scenario != "outline-work-selection") {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(web)
@@ -619,7 +623,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 app.postEvent(event,atStart:false)
             }
             done()
-        case "inline-retry-pointer" where inlineRetryFixture:
+        case "inline-retry-pointer" where inlineRetryFixture || sectionFixture:
             guard window.isKeyWindow, let x = data["x"] as? Double, let y = data["y"] as? Double,
                   x.isFinite, y.isFinite, x > 0, y > 0, x < web.bounds.width, y < web.bounds.height else {
                 print("invalid fixture pointer"); exit(2)
@@ -635,8 +639,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "snapshot":
             guard let suffix = data["suffix"] as? String else { exit(2) }
             capture(to:output.deletingPathExtension().appendingPathExtension(suffix+".png"),completion:done)
+        case "archive-observe" where archiveFixture:
+            guard let encoded = try? JSONSerialization.data(withJSONObject: ["counts":keys, "read":archiveReadArguments as Any? ?? NSNull(), "preview":archivePreviewArguments as Any? ?? NSNull()]) else { exit(2) }
+            web.evaluateJavaScript("window.archiveFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
+                guard error == nil else { print(error as Any); exit(2) }
+            }
         case "shortcut-observe" where shortcutFixture:
-            guard let encoded = try? JSONSerialization.data(withJSONObject: ["counts":keys, "save":shortcutSaveArguments as Any? ?? NSNull(), "advice":shortcutAdviceArguments as Any? ?? NSNull()]) else { exit(2) }
+            guard let encoded = try? JSONSerialization.data(withJSONObject: ["counts":keys, "open":shortcutOpenArguments as Any? ?? NSNull(), "save":shortcutSaveArguments as Any? ?? NSNull(), "advice":shortcutAdviceArguments as Any? ?? NSNull()]) else { exit(2) }
             web.evaluateJavaScript("window.shortcutFixtureAck(\(serial), " + String(decoding: encoded, as: UTF8.self) + ")") { _, error in
                 guard error == nil else { print(error as Any); exit(2) }
             }
@@ -733,7 +742,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture { fixtureCommand(data) }
+            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture || archiveFixture { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
@@ -748,13 +757,42 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let args = request["data"] as? [String:Any] ?? [:]
         switch action {
         case "state":
-            reply["state"] = ["workspace": ["name": "The Harbour Ledger", "path": "/fixture", "kind": "writing"],
-                              "session": "harbour-draft", "theme": theme, "manuscripts": ["manuscript/chapter-01.md"]]
+            if archiveFixture {
+                reply["state"] = ["workspace":["name":"Synthetic archive", "path":"/archive-fixture", "kind":"archive", "returnPath":"/fixture-v3"],
+                                  "session":NSNull(), "sessions":[], "theme":theme, "manuscripts":[]]
+            } else {
+                reply["state"] = ["workspace": ["name": "The Harbour Ledger", "path": "/fixture", "kind": "writing"],
+                                  "session": "harbour-draft", "theme": theme, "manuscripts": scenario == "shortcut-hierarchy" ? ["manuscript/part-01/새,·/chapter.md"] : ["manuscript/chapter-01.md"]]
+            }
+        case "archive-list" where archiveFixture:
+            reply["result"] = ["schema_version":2, "read_only":true, "sessions":[["id":"session_a", "conversations":[
+                ["id":"conversation_unknown", "subject":"가운데·점", "status":"active", "event_count":1],
+                ["id":"conversation_completed", "subject":"다른 대화", "status":"active", "event_count":1]]]]]
+        case "archive-read" where archiveFixture:
+            archiveReadArguments = args
+            reply["result"] = ["events":[["event_id":"event_a", "sequence":1, "kind":"message", "sender":["kind":"user"],
+                "requires_inspection":false, "fields":[["key":"text", "text":"원문 · / › manuscript/part-01/새,·/chapter.md"]]]]]
+        case "archive-search" where archiveFixture:
+            reply["result"] = ["matches":[["session":"session_a", "conversation":"conversation_unknown", "sequence":1]]]
+        case "archive-copy-sources" where archiveFixture:
+            reply["result"] = ["paths":["manuscript/part-01/새,·/chapter.md"]]
+        case "archive-copy-sessions" where archiveFixture:
+            reply["result"] = ["path":"/fixture-v3", "name":"Synthetic destination", "sessions":[["name":"validation", "ready":true]]]
+        case "archive-copy-preview" where archiveFixture:
+            archivePreviewArguments = args
+            reply["result"] = ["source":args["source"] ?? "", "target":args["destination"] ?? "", "destination":args["destination"] ?? "", "session":args["session"] ?? "", "token":"synthetic-preview"]
+        case "archive-copy-cancel" where archiveFixture:
+            reply["result"] = ["status":"canceled"]
         case "editor-open":
+            if shortcutFixture { shortcutOpenArguments = args }
             reply["result"] = ["status": "completed", "document": ["path": args["path"] ?? "core_documents/global_outline.md", "mode": args["mode"] ?? "core_documents/global_outline.md", "text": outline, "sha256": String(repeating: "1", count: 64)]]
         case "editor-save" where shortcutFixture:
+            if scenario == "shortcut-hierarchy" &&
+                (args["path"] as? String != "manuscript/part-01/새,·/chapter.md" || args["buffer"] as? String != legacyOutline) {
+                print("nested document save changed raw path or original buffer"); exit(2)
+            }
             shortcutSaveArguments = args
-            reply["result"] = ["status":"completed", "document":["path":args["path"] ?? "", "mode":args["path"] ?? "", "text":args["buffer"] ?? "", "sha256":String(repeating:"2", count:64)]]
+            reply["result"] = ["status":"completed", "document":["path":args["path"] ?? "", "mode":shortcutOpenArguments?["mode"] ?? args["path"] ?? "", "text":args["buffer"] ?? "", "sha256":String(repeating:"2", count:64)]]
         case "editor-advice-list":
             for index in requests.indices { refreshAdvice(index:index) }
             reply["result"] = ["requests": requests]
@@ -2066,6 +2104,45 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>innerWidth===width&&innerHeight===height);
                 await nextFrame();
             }
+            async function tinyReach(target,label) {
+                const before=pane.scrollTop;
+                let point=null;
+                for(const block of ['nearest','center']) {
+                    target.scrollIntoView({block,inline:'nearest'});
+                    await nextFrame();
+                    const rect=target.getBoundingClientRect(), container=pane.getBoundingClientRect();
+                    const left=Math.max(0,rect.left,container.left), right=Math.min(innerWidth,rect.right,container.right);
+                    const top=Math.max(0,rect.top,container.top), bottom=Math.min(innerHeight,rect.bottom,container.bottom);
+                    if(right<=left||bottom<=top) continue;
+                    for(const fy of [0.5,0.2,0.8]) for(const fx of [0.5,0.2,0.8]) {
+                        const x=left+(right-left)*fx, y=top+(bottom-top)*fy;
+                        if(target.contains(document.elementFromPoint(x,y))) { point={x,y}; break; }
+                    }
+                    if(point) break;
+                }
+                assert(point,label+' is not pointer reachable in the actual viewport');
+                const events=[];
+                for(const type of ['mousedown','mouseup']) target.addEventListener(type,event=>events.push({type,trusted:event.isTrusted}),{once:true});
+                await command({command:'inline-retry-pointer',...point});
+                await waitFor(()=>events.length===2);
+                assert(events.every(event=>event.trusted),label+' did not receive trusted native pointer events');
+                measures['tiny-'+label]={beforeScroll:before,afterScroll:pane.scrollTop,point,events};
+            }
+            async function checkTinyAccess(label) {
+                const value=draft.value, selection=[draft.selectionStart,draft.selectionEnd];
+                await tinyReach(toggle,label+'-toggle');
+                await waitFor(()=>!opened());
+                toggle.focus();
+                assert(active()===toggle,'Tiny status toggle cannot receive keyboard focus');
+                await key(49,' ');
+                await waitFor(opened);
+                await tinyReach(draft,label+'-draft');
+                assert(active()===draft,'Tiny draft cannot receive pointer focus');
+                await key(124,String.fromCharCode(0xF703));
+                assert(active()===draft&&draft.value===value,'Tiny draft did not retain keyboard focus and content');
+                draft.setSelectionRange(...selection);
+                checks.push(label+' tiny viewport pointer and keyboard access');
+            }
             function assertCollapsed() {
                 assert(visible(toggle)&&!opened()&&!visible(list)&&!visible(detail),'Status not collapsed');
                 assert(toggle.getAttribute('aria-controls')==='outline-section-content','Toggle controls relationship missing');
@@ -2345,12 +2422,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await checkNaturalHeight('grouped compact resize',true);
                 bounds('groups-resized');
                 await resize(420,300);
-                pane.scrollTop=pane.scrollHeight;
-                await nextFrame();
-                assert(intersection(draft.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny grouped editor unreachable');
-                pane.scrollTop=0;
-                await nextFrame();
-                assert(intersection(toggle.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny grouped review unreachable');
+                await checkTinyAccess('grouped');
                 await resize(...initialSize);
                 pane.scrollTop=0;
                 bounds('groups-restored-size');
@@ -2673,12 +2745,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             bounds('resized');
             await resize(420,300);
             assert(visible(toggle)&&visible(draft)&&opened(),'Small viewport loses available controls');
-            pane.scrollTop=pane.scrollHeight;
-            await nextFrame();
-            assert(intersection(draft.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny viewport cannot scroll to editor');
-            pane.scrollTop=0;
-            await nextFrame();
-            assert(intersection(toggle.getBoundingClientRect(),pane.getBoundingClientRect())>0,'Tiny viewport cannot return to status toggle');
+            await checkTinyAccess('many');
             measures.tiny={width:innerWidth,height:innerHeight,paneScroll:pane.scrollHeight,paneClient:pane.clientHeight};
             await capture('tiny');
             await resize(...initialSize);
@@ -2733,6 +2800,77 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             bounds('reopened');
             return {scenario,measures,checks,keyboardEvents};
         }
+        if(scenario==='archive-hierarchy') {
+            const source='manuscript/part-01/새,·/chapter.md';
+            const destination='manuscript/part-02/새,·/target.md';
+            const rawText='원문 · / › manuscript/part-01/새,·/chapter.md';
+            let serial=0, observations={};
+            window.archiveFixtureAck=(id,value)=>{observations[id]=value;window.fixtureDone=id;};
+            async function observe() {
+                const id=++serial;
+                window.webkit.messageHandlers.fixture.postMessage({command:'archive-observe',serial:id});
+                await waitFor(()=>window.fixtureDone===id);
+                return observations[id];
+            }
+            const button=(root,label)=>[...root.querySelectorAll('button')].find(item=>item.textContent.trim()===label);
+            const cards=()=>[...q('.archive-conversation-list').querySelectorAll('.archive-conversation')];
+            await waitFor(()=>q('.archive-find')&&cards().length===2);
+            for(const query of ['session_a / conversation_unknown','session_a/conversation_unknown','session_a › conversation_unknown','']) {
+                q('.archive-find').click();
+                const input=await waitFor(()=>q('#archive-keyword'));
+                input.value=query;
+                button(q('#archive-dialog-actions'),'대화 찾기').click();
+                await waitFor(()=>!q('#archive-dialog').open);
+                assert(cards().length===(query?1:2),'Archive filter mismatch: '+query+' '+cards().length);
+                assert(cards()[0].textContent.includes('session_a › conversation_unknown: 이벤트 1개'),
+                    'Archive identity display changed after filter: '+query);
+            }
+            button(cards()[0],'대화 기록 열기').click();
+            await waitFor(()=>q('.archive-event-field'));
+            assert(q('.archive-description.path').textContent==='session_a › conversation_unknown: 가운데·점',
+                'Archive transcript identity display changed');
+            assert(q('.archive-event-field').textContent===rawText,'Archive original transcript changed');
+            let observed=await observe();
+            assert(observed.read?.session==='session_a'&&observed.read?.conversation==='conversation_unknown',
+                'Archive read changed raw identity');
+            q('.archive-range-control').click();
+            await waitFor(()=>q('#archive-dialog').open);
+            assert(q('#archive-dialog .selector').textContent.includes('session_a › conversation_unknown'),
+                'Archive range selector identity display changed');
+            q('#archive-dialog').dispatchEvent(new Event('cancel',{cancelable:true}));
+            await waitFor(()=>!q('#archive-dialog').open);
+            button(q('.archive-range-controls'),'대화로 돌아가기').click();
+            await waitFor(()=>q('.archive-filters'));
+            button(q('.archive-filters'),'기록 검색').click();
+            const searchInput=await waitFor(()=>q('#archive-keyword'));
+            searchInput.value='원문';
+            button(q('#archive-dialog-actions'),'기록 검색').click();
+            await waitFor(()=>q('.archive-match-count'));
+            assert(cards().length===1&&cards()[0].textContent.includes('session_a › conversation_unknown: 저장된 이벤트에서 일치'),
+                'Archive record search identity display changed');
+            q('.archive-copy').click();
+            await waitFor(()=>q('#archive-copy-source')&&q('#archive-copy-session')&&!q('#archive-copy-session').disabled);
+            assert(q('#archive-copy-source').textContent.includes('Part 01 › 새,· › Chapter'),
+                'Archive copy source hierarchy changed');
+            assert(q('#archive-copy-target').value===source,'Archive default destination path changed');
+            q('#archive-copy-source').click();
+            const sourceButton=await waitFor(()=>[...(q('.archive-picker-list')?.querySelectorAll('button')||[])].find(item=>item.title===source));
+            assert(sourceButton.textContent.includes('Part 01 › 새,· › Chapter'),'Archive source picker label changed');
+            sourceButton.click();
+            const target=await waitFor(()=>q('#archive-copy-target'));
+            target.value=destination;
+            target.dispatchEvent(new Event('input',{bubbles:true}));
+            button(q('#archive-dialog-actions'),'복사 검토').click();
+            await waitFor(()=>q('.archive-copy-paths'));
+            assert(q('.archive-copy-paths').textContent.includes('V2 원본: '+source)&&
+                q('.archive-copy-paths').textContent.includes('V3 대상: '+destination), 'Archive preview path changed');
+            observed=await observe();
+            assert(observed.preview?.source===source&&observed.preview?.destination===destination&&
+                observed.preview?.workspace==='/fixture-v3'&&observed.preview?.session==='validation',
+                'Archive copy preview bridge changed raw paths');
+            assert(!observed.counts['archive-copy-confirm'],'Archive fixture unexpectedly confirmed copy');
+            return {scenario,filters:4,rawText,preview:observed.preview,counts:observed.counts};
+        }
         await waitFor(()=>visible(q('#editor-tools'))&&q('#core-choices [aria-current="page"]'));
         await document.fonts.ready;
         if (scenario.startsWith("shortcut-")) {
@@ -2768,6 +2906,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 'shortcut-f10':{code:109,characters:String.fromCharCode(0xF70D),key:'F10',domCode:'F10',menu:'#editor-file'},
                 'shortcut-control-s':{code:1,characters:String.fromCharCode(19),ignoring:'s',control:true,key:'s',domCode:'KeyS',save:true},
                 'shortcut-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',save:true},
+                'shortcut-hierarchy':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',save:true,hierarchy:true},
                 'shortcut-form-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',form:true},
                 'shortcut-reference-f9':{code:101,characters:String.fromCharCode(0xF70C),key:'F9',domCode:'F9',reference:true}
             };
@@ -2794,6 +2933,34 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     await new Promise(resolve=>setTimeout(resolve,25));
                 }
                 throw new Error('Timed out waiting for bridge count '+name+': '+JSON.stringify(await observe()));
+            }
+            const rawPath='manuscript/part-01/새,·/chapter.md';
+            if(spec.hierarchy) {
+                q('#editor-documents').click();
+                const item=await waitFor(()=>[...q('#editor-dropdown').querySelectorAll('button')].find(button=>button.title===rawPath));
+                assert(q('#editor-dropdown').textContent.includes('원고 › 제1부 › 새,·'),
+                    'Nested document menu lost hierarchy');
+                item.click();
+                await waitFor(()=>q('#editor-location').textContent==='원고 › 제1부 › 새,·');
+                const active=await waitFor(()=>q('#manuscript-choices [aria-current="page"]'));
+                assert(active.title===rawPath,'Nested rail lost raw path');
+                const opened=await observe();
+                assert(opened.open?.path===rawPath&&opened.open?.mode==='manuscript',
+                    'Nested document bridge lost raw path or mode');
+                q('#editor-file').click();
+                const newItem=await waitFor(()=>[...q('#editor-dropdown').querySelectorAll('button')]
+                    .find(button=>button.textContent.includes('새 원고…')));
+                newItem.click();
+                const part=await waitFor(()=>q('.editor-new-file-inputs .selector'));
+                part.click();
+                const partChoice=await waitFor(()=>[...(q('.document-dialog-rows')?.querySelectorAll('button')||[])]
+                    .find(button=>button.textContent==='Part 01 › 새,·'));
+                partChoice.click();
+                assert(q('#editor-dialog .path').textContent==='manuscript/part-01/새,·/chapter-01.md',
+                    'New document raw path changed');
+                [...q('#editor-dialog-actions').querySelectorAll('button')].find(button=>button.textContent==='취소').click();
+                const afterPart=await observe();
+                assert(!afterPart.counts['editor-new'],'Part selection unexpectedly created a document');
             }
             const editor=await waitFor(()=>[q('#manuscript-body'),q('#manuscript-plain-body')].find(visible));
             editor.focus();
@@ -2843,12 +3010,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await new Promise(resolve=>setTimeout(resolve,100));
             const after=await observe();
             assert((after.counts['editor-save']||0)===(spec.save?1:0),'Shortcut caused incorrect save count');
-            if(spec.save) assert(after.save?.path==='core_documents/global_outline.md'&&typeof after.save.buffer==='string',
-                'Save did not receive the active document and buffer');
+            if(spec.save) assert(after.save?.path===(spec.hierarchy?rawPath:'core_documents/global_outline.md')&&
+                typeof after.save.buffer==='string','Save did not receive the active raw path and buffer');
             if(spec.form) assert((after.counts['editor-advice-start']||0)===1&&after.advice?.action==='editor-ask'&&
                 after.advice.arguments?.question==='Fixture question','Form action not dispatched exactly once with its question');
             return {scenario,events,focusBefore:target,focusAfter:document.activeElement?.id||document.activeElement?.tagName,
-                counts:after.counts,save:after.save,advice:after.advice};
+                counts:after.counts,open:after.open,save:after.save,advice:after.advice};
         }
         if (scenario.startsWith("outline")) {
             q('#editor-tools').click();
@@ -3174,7 +3341,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             switch result {
             case .success(let value):
                 print("observations:", value)
-                if self.author != nil || self.inlineRetryFixture || self.shortcutFixture {
+                if self.author != nil || self.inlineRetryFixture || self.shortcutFixture || self.archiveFixture {
                     self.finishObservations(value)
                     return
                 }
