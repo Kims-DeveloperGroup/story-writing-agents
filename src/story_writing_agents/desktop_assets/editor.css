@@ -1093,7 +1093,6 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-work-heading :is(.outline-work-label, .outline-work-title, .outline-work-scope, .outline-work-compact) { display: block; }
 .outline-work-heading .outline-work-label, .outline-work-heading .outline-work-scope { color: var(--muted); font-weight: 400; }
 .outline-work-heading .outline-work-title { color: var(--ink); font-weight: 600; }
-.outline-work-heading .outline-work-compact { color: var(--ink); }
 #outline-help #outline-focus[data-active-work] { font-weight: 600; line-height: 20px; color: var(--accent); }
 .outline-work-heading #outline-work-paused { color: var(--warning); }
 .outline-work-heading button { justify-self: start; }
