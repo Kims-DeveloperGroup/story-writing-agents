@@ -956,7 +956,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const card = node("article", undefined, "advice-message " + style);
     const header = node("div", undefined, "advice-message-header");
     header.append(node("strong", who), node("span", state || "", state === "✓ 전송됨" ? "sent-status" : ""));
-    card.append(header, node("p", text, "advice-copy"));
+    card.append(header);
+    if (text !== null) card.append(node("p", text, "advice-copy"));
     return card;
   }
 
@@ -1069,51 +1070,127 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       (!exactEvidenceValid && scopeContains(s, scope, item.scope)));
     const stale = item.coverage === "complete" && (item.source_current === false || exactState === "stale" || scopePending);
     const replaced = latestCompleted.has(item.scope) && latestCompleted.get(item.scope) !== resultId;
-    if (stale || replaced) return "이전 검토 결과";
-    return item.coverage === "complete" ? "검토 완료" : "다시 검토 필요";
+    if (stale || replaced) return "previous";
+    return item.coverage === "complete" ? "current" : "insufficient";
   }
 
-  function itemReviewCard(s, result, changed, latestCompleted) {
-    const card = plotCard("플롯 및 구성 설계", result.message, "항목 검토", "agent outline-item-review-result");
-    card.dataset.outlineItemReviewId = result.id;
+  const reviewStateLabels = { previous: "이전 검토 결과", insufficient: "다시 검토 필요" };
+
+  function distinctReviewText(text, seen) {
+    return (text || "").split(/\r?\n/u).map(line => {
+      const sentences = line.match(/\S.*?(?:[.!?。！？]+[”’」』"']*(?=\s|$)|$)/gu) || [];
+      const unique = sentences.filter(sentence => {
+        const key = sentence.normalize("NFKC").toLowerCase().replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "")
+          .replace(/\s+/gu, " ");
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return unique.length === sentences.length ? line : unique.join(" ");
+    }).join("\n").trim();
+  }
+
+  function reviewVerdict(assessment) {
+    const verdict = node("span", assessment.satisfied ? "충족" : "보완 필요", "outline-review-verdict");
+    verdict.dataset.outlineVerdict = assessment.satisfied ? "met" : "unmet";
+    return verdict;
+  }
+
+  function reviewItemRow(s, result, item, state, displayed) {
+    const assessments = item.assessments || [];
+    const own = assessments.find(assessment => assessment.scope === item.scope);
+    const reasons = new Set();
+    for (const assessment of assessments) {
+      distinctReviewText(assessment.reason, reasons);
+      distinctReviewText(assessment.reason, displayed);
+    }
+    const summary = distinctReviewText(item.summary, reasons);
+    distinctReviewText(summary, displayed);
+    const reason = [own?.reason, summary].filter(Boolean).join("\n\n");
+    const overlaps = key => scopeContains(s, key, item.scope) || scopeContains(s, item.scope, key);
+    const related = result.current.some(overlaps);
+    const expanded = related || !result.current_todo_id && !result.current.length && result.items.length === 1;
+    const activeTodo = s.view?.current_todo_id;
+    const activeScope = s.view?.current_section;
+    const active = !s.view?.work_paused && (result.current_todo_id ? related && activeTodo === result.current_todo_id :
+      !activeTodo && activeScope && (result.current.includes(activeScope) || result.work_key === "scope:" + activeScope) &&
+        overlaps(activeScope));
+    const row = node("section", undefined, "outline-review-item");
+    row.dataset.outlineReviewState = state;
+    const heading = node(expanded ? "div" : "summary", undefined, "outline-review-item-heading");
+    const headingLine = node("span", undefined, "outline-review-item-heading-line");
+    const title = node("strong", item.label || sectionName(s, item.scope), "outline-review-item-title");
+    title.dataset.outlineReviewTitle = "";
+    headingLine.append(title);
+    if (active) headingLine.append(node("span", "현재 작업", "outline-review-current-task"));
+    if (own) headingLine.append(reviewVerdict(own));
+    heading.append(headingLine);
+    if (reviewStateLabels[state]) heading.append(node("small", reviewStateLabels[state], "outline-review-state"));
+
+    const body = node("div", undefined, "outline-review-reasons");
+    if (reason) {
+      body.append(node("strong", "사유", "outline-review-reason-label"), node("p", reason, "advice-copy"));
+    }
+    for (const assessment of assessments) {
+      if (assessment === own) continue;
+      const child = node("div", undefined, "outline-review-subitem");
+      const childHeading = node("div", undefined, "outline-review-item-heading-line");
+      childHeading.append(node("strong", assessment.label || sectionName(s, assessment.scope)), reviewVerdict(assessment));
+      child.append(childHeading, node("p", assessment.reason, "advice-copy"));
+      body.append(child);
+    }
+    if (expanded) {
+      row.append(heading, body);
+      return row;
+    }
+    const key = result.id + ":" + item.scope;
+    const disclosure = node("details");
+    disclosure.open = s.expandedReviewItems.has(key);
+    heading.dataset.outlineReviewDetail = key;
+    headingLine.append(node("span", "펼치기", "outline-review-expand"), node("span", "접기", "outline-review-collapse"));
+    const synopsis = (own?.reason || assessments[0]?.reason || summary).trim().split(/(?:[.!?。！？]\s|\n)/, 1)[0];
+    const preview = synopsis.length > 120 ? synopsis.slice(0, 119).trimEnd() + "…" : synopsis;
+    if (preview) heading.append(node("small", preview, "outline-review-preview"));
+    disclosure.append(heading, body);
+    disclosure.addEventListener("toggle", () => {
+      if (!disclosure.isConnected) return;
+      if (disclosure.open) s.expandedReviewItems.add(key);
+      else s.expandedReviewItems.delete(key);
+    });
+    row.append(disclosure);
+    return row;
+  }
+
+  function reviewCard(s, result, type, stateFor) {
+    const itemReview = type === "item";
+    const card = plotCard("플롯 및 구성 설계", null, itemReview ? "항목 검토" : "전체 개요 평가",
+      "agent outline-review-card " + (itemReview ? "outline-item-review-result" : "outline-full-review-result"));
+    if (itemReview) card.dataset.outlineItemReviewId = result.id;
     card.dataset.outlineHistoryId = result.id;
     if (result.completed_task) {
       const completion = node("div", undefined, "outline-review-completion");
       completion.append(node("strong", result.completed_task), node("span", "완료"));
       card.prepend(completion);
     }
-    if (result.relationship) {
-      const status = result.relationship.coverage === "complete" ? "관련 항목 검토 완료" : "관련 항목 추가 확인 필요";
-      card.append(node("strong", status), node("p", result.relationship.summary, "advice-copy"));
+    const displayed = new Set();
+    const rows = result.items.map(item => reviewItemRow(s, result, item, stateFor(item), displayed));
+    const relationship = distinctReviewText(result.relationship?.summary, displayed);
+    if (relationship && result.relationship.coverage === "complete") {
+      const total = node("div", undefined, "outline-review-total");
+      total.append(node("strong", "총평"), node("p", relationship, "advice-copy"));
+      card.append(total);
     }
-    for (const item of result.items) {
-      const state = itemReviewState(s, result.id, item, changed, latestCompleted);
-      const title = sectionName(s, item.scope) + ": " + state;
-      const detail = node("p", item.summary, "advice-copy");
-      if (result.current.some(key => scopeContains(s, key, item.scope)) ||
-          !result.current_todo_id && result.items.length === 1) {
-        card.append(node("strong", title), detail);
-      } else {
-        const key = result.id + ":" + item.scope;
-        const disclosure = node("details");
-        disclosure.open = s.expandedReviewItems.has(key);
-        const heading = node("summary", title);
-        heading.dataset.outlineReviewDetail = key;
-        disclosure.append(heading, detail);
-        const synopsis = item.summary.trim().split(/(?:[.!?。！？]\s|\n)/, 1)[0];
-        const short = synopsis.length > 120 ? synopsis.slice(0, 119).trimEnd() + "…" : synopsis;
-        const preview = node("small", short && ": " + short);
-        if (short) heading.append(preview);
-        preview.hidden = disclosure.open;
-        disclosure.addEventListener("toggle", () => {
-          if (!disclosure.isConnected) return;
-          preview.hidden = disclosure.open;
-          if (disclosure.open) s.expandedReviewItems.add(key);
-          else s.expandedReviewItems.delete(key);
-        });
-        card.append(disclosure);
-      }
+    if (rows.length) {
+      const list = node("div", undefined, "outline-review-items");
+      list.append(...rows);
+      card.append(list);
     }
+    if (result.relationship?.coverage === "insufficient") {
+      card.append(node("small", "관련 항목 추가 확인 필요", "outline-review-state"));
+      if (relationship) card.append(node("p", relationship, "advice-copy outline-review-note"));
+    }
+    const note = distinctReviewText([result.message, result.notice].filter(Boolean).join("\n\n"), displayed);
+    if (note) card.append(node("p", note, "advice-copy outline-review-note"));
     if (result.response_metadata) card.append(responseMetadataFooter(result.response_metadata));
     return card;
   }
@@ -1387,6 +1464,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const latestCompleted = new Map([...itemReviews.values()].flatMap(result => result.items
       .filter(item => item.coverage === "complete").map(item => [item.scope, result.id])));
     const visibleTurns = s.turns.filter(turn => !s.supersededHistoryIds.has(turn.id));
+    const storedReviewMessages = new Map(s.historyUnavailable ? [] : visibleTurns
+      .filter(turn => turn.work_key === "item-review" && turn.state === "completed" && turn.plot_accepted === true &&
+        turn.message && turn.response_metadata)
+      .map(turn => [turn.id, turn.message]));
     const represented = new Set(visibleTurns.map(turn => turn.id));
     const currentRecords = s.currentTurn ? [...historyRecordIds(s.view)].filter(id =>
       !s.currentTurn.baseline.includes(id) && !s.supersededHistoryIds.has(id)) : [];
@@ -1411,11 +1492,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         return [field, live && live !== "미확인" ? live : turn.response_metadata?.[field] || "미확인"];
       }));
       return { ...turn, response: liveReply.response, response_metadata, state: "completed",
+        review: liveReply.review ?? turn.review,
         output_work_key: liveReply.work_key ?? turn.output_work_key };
     });
     const liveTurn = item => ({
       id: item.record_id || item.response_id, phase: item.phase, state: "completed",
       response: item.response, response_metadata: item.response_metadata,
+      review: item.review,
       output_work_key: item.work_key
     });
     for (const turn of s.localTurns) {
@@ -1432,13 +1515,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     shown.push(...Array.from(pendingReplies.values(), liveTurn));
     const turns = placeRetryFailures(s, shown, failures);
+    const completedFullReview = turn => turn.phase === "outline_review" && turn.state === "completed" && turn.review;
+    let latestFullReviewId;
+    for (const turn of turns) if (completedFullReview(turn)) latestFullReviewId = turn.id;
+    const fullDraft = latestFullReviewId ? { digest: s.view?.draft_sha256, modified: hasLocal(s) } : null;
     const activeId = proposalCurrent(s) ? s.view.proposed_edit.id : null;
     const history = new Map((s.view?.history_refs || []).map(ref => [ref.record_id, ref.historical_scope]));
     const resumedResponse = s.view?.discussion_restored && s.guidance?.response_record_id;
     const reviewedScopes = new Set([...itemReviews.values()].flatMap(result => result.items.map(item => item.scope)));
     const reviewFreshness = [...reviewedScopes].map(scope => sectionState(s, scope)?.review_state);
+    const activeWork = s.view?.work_paused ? null : [s.view?.current_todo_id, s.view?.current_section];
     const signature = JSON.stringify([turns, eligible, records, [...history], activeId, [...itemReviews], changed,
-      reviewFreshness, s.labelSignature, s.todoSignature, currentRecords, s.currentTurn?.accepted, resumedResponse]);
+      reviewFreshness, fullDraft, activeWork, [...storedReviewMessages.keys()], s.labelSignature, s.todoSignature,
+      currentRecords, s.currentTurn?.accepted, resumedResponse]);
     if (s.transcriptSignature !== signature) {
       const scroll = s.dialogueScroll;
       const focused = document.activeElement;
@@ -1475,7 +1564,15 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const renderedReviews = new Set();
       function appendReview(review) {
         const key = "review:" + review.id;
-        appendOutput(itemReviewCard(s, review, changed, latestCompleted), key, review.work_key);
+        const structured = review.items.length && review.items.every(item =>
+          item.coverage === "complete" && item.assessments?.length);
+        // An extra paragraph may contain an admission notice. Keep the prose
+        // when that distinction or the exact History response is unavailable.
+        const hasGenericCopyInHistory = structured && (!review.relationship || review.relationship.coverage === "complete") &&
+          Boolean(review.message) && review.message === storedReviewMessages.get(review.id) && !/\n\s*\n/u.test(review.message);
+        const displayedReview = hasGenericCopyInHistory ? { ...review, message: null } : review;
+        appendOutput(reviewCard(s, displayedReview, "item", item =>
+          itemReviewState(s, review.id, item, changed, latestCompleted)), key, review.work_key);
         renderedReviews.add(review.id);
         return key;
       }
@@ -1520,7 +1617,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           markDialogueItem(card, author);
         }
         const related = records.find(record => record.edit.id === turn.action_proposal_id);
-        const label = actionResults[turn.action] || (turn.phase === "outline_review" ? "전체 개요 평가" : "");
+        const fullReview = completedFullReview(turn);
+        const label = actionResults[turn.action] || (turn.phase === "outline_review" && !fullReview ? "전체 개요 평가" : "");
         const [kind, ...identity] = (turn.work_key || "").split(":");
         const target = identity.join(":");
         const historical = history.get(turn.id);
@@ -1529,11 +1627,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(", ");
         if (targetLabel) markDialogueItem(node("p", targetLabel, "outline-task-meta"), "context:" + key);
         if (turn.response) {
-          const state = resumedResponse === turn.id ? "이전 논의 이어가기" : "";
-          const card = plotCard("플롯 및 구성 설계", turn.response, state, "agent");
-          if (turn.id) card.dataset.outlineHistoryId = turn.id;
-          if (turn.state === "completed" && turn.response_metadata) {
-            card.append(responseMetadataFooter(turn.response_metadata));
+          let card;
+          if (fullReview) {
+            const previous = historical || turn.id !== latestFullReviewId || fullDraft?.modified ||
+              fullDraft?.digest && fullDraft.digest !== fullReview.outline_sha256;
+            card = reviewCard(s, { ...fullReview, id: turn.id, response_metadata: turn.response_metadata },
+              "full", () => previous ? "previous" : "current");
+          } else {
+            const state = resumedResponse === turn.id ? "이전 논의 이어가기" : "";
+            card = plotCard("플롯 및 구성 설계", turn.response, state, "agent");
+            if (turn.id) card.dataset.outlineHistoryId = turn.id;
+            if (turn.state === "completed" && turn.response_metadata) {
+              card.append(responseMetadataFooter(turn.response_metadata));
+            }
           }
           const response = "reply:" + key;
           entry.push(response);
@@ -1702,8 +1808,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     turn.state = settled.error || result.error ? "failed" : "completed";
     turn.error = settled.error || result.error || null;
     turn.recordIds = [...historyRecordIds(s.view)].filter(id => !turn.baseline.includes(id));
+    const structuredReview = settled.responses?.some(item => item.review && item.response_id &&
+      item.response && item.response_metadata);
     if (turn.state === "completed" && !turn.recordIds.length && !["add", "review-items"].includes(turn.operation) &&
-        !s.view.history_refs) {
+        !s.view.history_refs && !structuredReview) {
       // Older hosts provide only the displayed response, without record IDs.
       const guidance = s.view.guidance;
       if (guidance) {
