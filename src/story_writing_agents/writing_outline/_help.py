@@ -32,7 +32,8 @@ from ._guide_admission import (
     HELD_GUIDANCE, admit_guide, held_results_notice, invalid_idea_effects, valid_current_author_quote,
 )
 from ._item_review import (
-    applied_review_complete, changed_items, item_assessment_requirements, item_review_covers_work, item_todo_requirements,
+    applied_review_complete, changed_items, current_review_scopes, item_assessment_requirements, item_review_covers_work,
+    item_todo_requirements,
     pending_item_review, plan_item_review,
     reconcile_item_review, require_item_review, track_item_changes,
 )
@@ -70,13 +71,14 @@ from ._persistence import (
 from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts, OutlineIdeaVersion,
     OutlineTodoStatus, OutlineWorkingContext, OutlineWritingStatus, QUALITY_REVIEW_GUIDANCE, available_todo_actions,
-    decide_optional_scope, decide_todo, evaluation_keys, evaluation_rule_current,
+    decide_optional_scope, decide_todo, evaluation_keys, evaluation_rule_current, full_review_display,
     guide_recommendation_matches, invalidate_context_reviews, invalid_guide_findings, is_current_scope, navigate_work,
     omitted_optional_scopes, optional_scope_action,
     projected_assessments, recommended_work, refresh_optional_omissions, refresh_structure, review_status,
     retire_record_work, scope_excess_current, scope_is_omitted, section_states, structural_todo_scope, todo_status,
     scope_version, update_review,
 )
+from ._review_display import OutlineFullReviewDisplay
 from ._plot import (
     OutlineBusy,
     OutlineError,
@@ -120,6 +122,7 @@ class OutlineGuidance:
     response_record_id: str | None = field(default=None, compare=False)
     response_id: str | None = field(default=None, compare=False)
     work_key: str | None = field(default=None, compare=False)
+    review: OutlineFullReviewDisplay | None = field(default=None, repr=False, compare=False)
 
 
 _plot_responses: ContextVar[tuple[OutlineHelp, list[tuple[str, OutlineGuidance]]] | None] = ContextVar(
@@ -295,6 +298,8 @@ class _OutlineResult:
             return response
         return {
             **response,
+            **({"outline_review_display": {"record_id": self.record_id, **asdict(guidance.review)}}
+               if guidance.review is not None and self.record_id is not None else {}),
             "displayed": {"message": guidance.message, "question": guidance.question},
             "displayed_local_notice": (
                 guidance.response_metadata is None if self.history_local_notice is None else self.history_local_notice
@@ -3455,7 +3460,14 @@ class OutlineHelp:
             if admission_notice is not None:
                 self._notice = " ".join(filter(None, (self._notice, admission_notice)))
                 message += "\n\n" + admission_notice
-            self._guidance = OutlineGuidance(message, None, response_metadata=None if skipped else ResponseMetadata())
+            display = None if skipped else full_review_display(
+                previous, review, self._structure,
+                current_review_scopes(previous, self._structure, previous.current_todo_id),
+                reply, admission_notice,
+            )
+            self._guidance = OutlineGuidance(
+                message, None, response_metadata=None if skipped else ResponseMetadata(), review=display,
+            )
             return
         focus = review.current_section or reply["focus"]
         if self._structure.structured:

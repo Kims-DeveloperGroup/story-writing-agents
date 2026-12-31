@@ -6291,6 +6291,7 @@ class CliTests(unittest.TestCase):
             "## 성찰\n\n새로운 관점.\n"
         )
         semantic_answer = "Fixture active proposal"
+        semantic_review_reason = "Verified."
         natural_review = "Please reevaluate the whole outline now."
         selection_question = "Fixture unavailable Plot model"
         reflection_route = "Switch to reflection now."
@@ -6427,7 +6428,7 @@ class CliTests(unittest.TestCase):
                         while not release.is_set():
                             await asyncio.sleep(0.01)
                     reply["assessment"] = {
-                        key: {"satisfied": True, "evidence": evidence, "reason": "Verified."}
+                        key: {"satisfied": True, "evidence": evidence, "reason": semantic_review_reason}
                         for key, evidence in (("intent", "산책의 의미."), ("experience", "빵 냄새."),
                                               ("reflection", "새로운 관점."))
                     }
@@ -6884,6 +6885,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual({row["scope"]: row["coverage"] for row in result["items"]},
                              dict.fromkeys(pending_scopes, "complete"))
             self.assertTrue(all(row["source_current"] is True for row in result["items"]))
+            self.assertEqual({finding["reason"] for row in result["items"] for finding in row["assessments"]},
+                             {"The current item was inspected."})
             self.assertEqual(edit["item_review"]["changed"], [])
             self.assertEqual(outline("document", source="draft")["buffer"], written)
             self.assertEqual(edit["revision"], failed["revision"])
@@ -6904,6 +6907,8 @@ class CliTests(unittest.TestCase):
             self.assertTrue(resumed["outline"]["restored_work"])
             restored_item = next(item for item in resumed["outline"]["item_review"]["results"] if item["id"] == result["id"])
             self.assertEqual(restored_item["response_metadata"], result["response_metadata"])
+            self.assertEqual([row["assessments"] for row in restored_item["items"]],
+                             [row["assessments"] for row in result["items"]])
             self.assertEqual(outline("document", source="draft")["buffer"], direct)
             restored_turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
             self.assertEqual(next(turn for turn in restored_turns if turn["id"] == explanation["id"]), explanation)
@@ -7030,6 +7035,10 @@ class CliTests(unittest.TestCase):
             active = settled()
             self.assertFalse(active["needs_initial_evaluation"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            first_evaluation, = outline("view")["settled_request"]["responses"]
+            first_intent, = (row for row in first_evaluation["review"]["items"] if row["scope"] == "intent")
+            self.assertEqual([(row["satisfied"], row["reason"]) for row in first_intent["assessments"]],
+                             [(True, semantic_review_reason)])
             ready.clear()
             release.clear()
             local = outline("guide", **revisions(active), answer="Fixture cancelled local guidance", focus=None)
@@ -7070,10 +7079,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(stopped["settled_request"]["responses"], [])
             self.assertEqual(outline_phases[phase_start:], ["guide"])
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            semantic_review_reason = "Rechecked the same draft."
             retry = outline("reevaluate", **revisions(active))
             self.assertNotEqual(retry["request_id"], rejected["request_id"])
             active = settled()
             self.assertEqual(outline_phases[phase_start:], ["guide", "review"])
+            later_evaluation, = outline("view")["settled_request"]["responses"]
+            self.assertNotEqual(later_evaluation["review"]["items"], first_evaluation["review"]["items"])
             ready.clear()
             release.clear()
             phase_start = len(outline_phases)
@@ -7160,8 +7172,18 @@ class CliTests(unittest.TestCase):
                 self.assertNotIn(idea["id"], actual["display_author_evidence"])
             self.assertEqual(len(outline_phases), before)
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
-            outline("reevaluate", **revisions(rejected))
-            rejected = settled()
+
+            def response_without_review_display(directory, name, value, *args, **kwargs):
+                if isinstance(value, dict) and value.get("section") == "response":
+                    content = {key: field for key, field in value["content"].items() if key != "outline_review_display"}
+                    value = {**value, "content": content}
+                return write_history(directory, name, value, *args, **kwargs)
+
+            with mock.patch.object(writing_history, "_write", response_without_review_display):
+                outline("reevaluate", **revisions(rejected))
+                rejected = settled()
+            legacy_evaluation, = outline("view")["settled_request"]["responses"]
+            self.assertIn("review", legacy_evaluation)
 
             # The live JSON bridge must project one writer turn and one
             # substantive destination response, including in dialogue History.
@@ -7197,6 +7219,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual((rejected["current_section"], rejected["guidance"]["question"]),
                              ("experience", prior_question))
             self.assertEqual(outline_phases[phase_start:], ["guide"])
+            restored_reviews = {turn["id"]: turn for turn in
+                                request("editor-outline-dialogue", group_id=group, before=None)["turns"]}
+            for evaluation in (first_evaluation, later_evaluation):
+                self.assertEqual(restored_reviews[evaluation["record_id"]]["review"], evaluation["review"])
+            legacy_turn = restored_reviews[legacy_evaluation["record_id"]]
+            self.assertNotIn("review", legacy_turn)
+            self.assertEqual(legacy_turn["response"], legacy_evaluation["response"])
 
             outline("start-todo", **revisions(rejected), todo_id=todo["id"])
             active = settled()
