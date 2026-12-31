@@ -232,7 +232,7 @@ def applied_review_complete(
 ) -> bool:
     if not applied or not all(_complete(review, structure, scope) for scope in applied):
         return False
-    current = _current_scopes(review, structure, todo_id)
+    current = current_review_scopes(review, structure, todo_id)
     if len(current) < 2:
         return True
     last = _last_relationship(review, current, todo_id, scope_versions(structure, current))
