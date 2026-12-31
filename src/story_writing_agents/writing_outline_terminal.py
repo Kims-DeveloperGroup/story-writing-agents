@@ -478,7 +478,7 @@ class OutlineTerminalSession:
             if view.can_preview and not view.preview_open and not view.structure.blank:
                 view = self.help.open_preview(view.revision, **_expected(view))
             self._set_pane("draft" if view.preview_open else "guide")
-            if self._defer_history:
+            if self._history_pending:
                 self._initial_evaluation_revision = view.revision
             elif view.needs_initial_evaluation and not view.work_paused:
                 self._reevaluate(view, initial=True)
