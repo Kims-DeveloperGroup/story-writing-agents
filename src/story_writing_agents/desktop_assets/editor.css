@@ -1070,6 +1070,10 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-guide, .outline-todo { background: var(--surface); }
 .outline-guide { border-inline-start: 1px solid var(--line); overflow: hidden; }
 #outline-guide-viewport { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
+/* Use the guide gaps to fit the placeholder cards without moving the composer. */
+#outline-guide-viewport:has(.outline-history-loader:not([hidden])) {
+  margin-block: -6px -10px;
+}
 #outline-guide-scroll {
   display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-width: 0; min-height: 0;
   overflow: auto; overscroll-behavior: contain; overflow-anchor: none;
@@ -1162,6 +1166,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
   100% { opacity: var(--history-first); }
 }
 @media (max-width: 900px) {
+  #outline-guide-viewport:has(.outline-history-loader:not([hidden])) { margin-block-start: -2px; }
   .outline-history-cards { gap: 10px; }
   .outline-history-card {
     inline-size: 100%;

@@ -2425,8 +2425,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     reply.disabled = !view || recovering || waiting || restoring;
     reply.parentElement.hidden = waiting;
     reply.readOnly = reviewing;
-    if (restoring) reply.setAttribute("aria-describedby", "outline-history-label");
-    else reply.removeAttribute("aria-describedby");
+    put("outline-reply-shortcuts", restoring ? "대화 복원 후 입력할 수 있습니다." : "Enter 줄바꿈");
+    reply.setAttribute("aria-describedby", restoring ?
+      "outline-history-label outline-reply-shortcuts" : "outline-reply-shortcuts");
     reply.placeholder = opinion ? "의견을 자유롭게 작성하세요 (선택)" : view?.blank && !view.answers.length ?
       "아이디어를 한 줄로 작성하세요" : "메시지를 입력하세요";
     put("outline-reply-label", opinion ? "내 의견 (선택)" : editRequest ? "내 수정 요청" : "내 메시지");
