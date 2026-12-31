@@ -13,7 +13,7 @@ from ._help import (
     OutlineView,
 )
 from ._persistence import (
-    OutlineCheckpointFrame, OutlineDeclinedPreset, OutlineHistoryRef,
+    OutlineCheckpointFrame, OutlineDeclinedPreset, OutlineHistoryRef, OutlineHistoryRequest, OutlineHistoryState,
     OutlinePersistence, OutlinePersistenceNotice, OutlineRestore, OutlineRestoredTurn,
     OutlineSavedReview, decode_checkpoint, decode_outline_full_review_display, decode_saved_review,
     encode_checkpoint, encode_saved_review,
@@ -40,6 +40,8 @@ __all__ = [
     "OutlineCheckpointFrame",
     "OutlineDeclinedPreset",
     "OutlineHistoryRef",
+    "OutlineHistoryRequest",
+    "OutlineHistoryState",
     "OutlinePersistence",
     "OutlinePersistenceNotice",
     "OutlineRestore",

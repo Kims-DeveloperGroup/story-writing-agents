@@ -140,6 +140,11 @@ class AdvisoryConversationStore:
             assert directory is not None
             return tuple(turn.completed() for turn in _turns(directory, key) if turn.state == "complete")
 
+    def scope_identity(self) -> tuple[tuple[int, int], ...]:
+        """Verify the authoritative History namespace without enumerating it."""
+        with self._scope() as (_, identity):
+            return identity
+
     def recorded_keys(self) -> tuple[str, ...]:
         """List candidate IDs under the verified shared history boundary."""
         with self._scope() as (directory, _):

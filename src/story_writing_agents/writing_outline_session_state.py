@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from threading import RLock
 from typing import Literal
 from uuid import uuid4
 
-from .agents import PLOT_ARCHITECT
 from .errors import WorkspaceFormatError, WorkspaceSecurityError
 from .history_storage import AdvisoryHistoryError, encode_json, publish_json, read_json
 from .workspace.session_artifact_binding import (
@@ -20,9 +20,12 @@ from .workspace.session_artifact_binding import (
 from .writing_artifacts.outline_review import OUTLINE_DOCUMENT_PATH
 from .writing_artifacts.repository import ManualDocumentConflict
 from .writing_commands import DocumentRevision
-from .writing_history import WritingHistoryStore, is_local_outline_display
+from .writing_history import HistoryDetail, OutlineHistoryCache, WritingHistoryStore, is_local_outline_display
 from .writing_outline import (
     OutlineCheckpointFrame,
+    OutlineHistoryRef,
+    OutlineHistoryRequest,
+    OutlineHistoryState,
     OutlinePersistenceNotice,
     OutlineRestore,
     OutlineRestoredTurn,
@@ -96,6 +99,14 @@ def _require_work(work_id: str, state_revision: int) -> None:
         raise ValueError("Invalid outline recovery work identity.")
 
 
+@dataclass(frozen=True, slots=True)
+class OutlineHistoryResult:
+    state: OutlineHistoryState | Literal["retired"]
+    records: tuple[HistoryDetail, ...] = ()
+    turns: tuple[OutlineRestoredTurn, ...] = ()
+    missing: frozenset[str] = frozenset()
+
+
 class OutlineSessionState:
     """Join immutable domain frames, private checkpoint CAS, and actual Save."""
 
@@ -132,8 +143,10 @@ class OutlineSessionState:
             self._closed = True
             self._token = None
 
-    def open(self, history: WritingHistoryStore) -> tuple[OutlineRestore, OutlineGuidePersistence]:
-        """Return restoration inputs and one callback capability for this guide."""
+    def open(
+        self, history: WritingHistoryStore, *, defer_history: bool = False,
+    ) -> tuple[OutlineRestore, OutlineGuidePersistence]:
+        """Return local restoration inputs and one callback capability for this guide."""
         with self._lock:
             if self._closed:
                 raise OutlineUnavailable("The writing session is closed.")
@@ -199,23 +212,26 @@ class OutlineSessionState:
                 elif not record.review_known:
                     notices.append(_notice("saved_review", "review_revision_unknown", "The prior saved-review revision is unavailable; it cannot be replaced safely."))
 
-            turns = ()
-            if frame is not None and frame.history_refs:
-                try:
-                    pin = binding.acquire_generation_pin()
-                    try:
-                        turns, incomplete = _hydrate_history(history, frame)
-                        binding.require_generation_pin(pin)
-                    finally:
-                        pin.close()
-                except _STORAGE_ERRORS:
-                    turns, incomplete = (), True
-                if incomplete:
-                    notices.append(_notice("recovery", "history_incomplete", "Some prior outline dialogue could not be restored from History."))
-            return (
-                OutlineRestore(observed.outline_sha256, saved_review, frame, group_id, turns, tuple(notices)),
-                OutlineGuidePersistence(self, token),
-            )
+            persistence = OutlineGuidePersistence(self, token, history)
+        requested = None if frame is None else OutlineHistoryRequest(
+            frame.work_id, frame.history_group_id, frame.draft_revision, frame.history_refs,
+            tuple(item.history_record_id for item in frame.proposal_history if item.history_record_id is not None),
+            tuple(item.record_id for item in frame.retries if item.record_id is not None),
+        )
+        result = OutlineHistoryResult("empty")
+        if requested is not None and requested.record_ids:
+            result = OutlineHistoryResult("pending") if defer_history else persistence.read_history(requested)
+            if result.state == "partial":
+                notices.append(_notice("recovery", "history_incomplete", "Some prior outline dialogue could not be restored from History."))
+            elif result.state == "unavailable":
+                notices.append(_notice("recovery", "history_unavailable", "Prior outline dialogue could not be read safely from History."))
+        return (
+            OutlineRestore(
+                observed.outline_sha256, saved_review, frame, group_id, result.turns, tuple(notices),
+                "unavailable" if result.state == "retired" else result.state, result.missing,
+            ),
+            persistence,
+        )
 
     def require_active(self, token: object) -> None:
         with self._lock:
@@ -511,8 +527,10 @@ class OutlineSessionState:
 class OutlineGuidePersistence:
     """One guide's immutable callback capability, independent of UI thread."""
 
-    def __init__(self, owner: OutlineSessionState, token: object) -> None:
+    def __init__(self, owner: OutlineSessionState, token: object, history: WritingHistoryStore) -> None:
         self._owner, self._token = owner, token
+        self._history = history
+        self._history_cache = OutlineHistoryCache()
 
     def checkpoint(self, state: OutlineCheckpointFrame) -> OutlinePersistenceNotice | None:
         return self._owner.checkpoint(self._token, state)
@@ -527,68 +545,154 @@ class OutlineGuidePersistence:
         self._owner.require_active(self._token)
 
 
+
+    def read_history(self, request: OutlineHistoryRequest) -> OutlineHistoryResult:
+        """Check the attachment and perform the read without the checkpoint lock."""
+        try:
+            binding = self.operation_binding()
+            if not request.record_ids:
+                return OutlineHistoryResult("empty")
+            pin = binding.acquire_generation_pin()
+            try:
+                result = _hydrate_history(self._history, request, self._history_cache)
+                binding.require_generation_pin(pin)
+            finally:
+                pin.close()
+            self.require_active()
+        except OutlineUnavailable:
+            return OutlineHistoryResult("retired")
+        except _STORAGE_ERRORS:
+            return OutlineHistoryResult("unavailable", missing=frozenset(request.record_ids))
+        return result
+
+
+_OUTLINE_HISTORY_PURPOSES = {
+    "outline_guide": "guide", "outline_review": "review", "outline_edit": "edit",
+    "outline_placement": "placement", "outline_transform": "transform",
+}
+
+
 def _hydrate_history(
-    history: WritingHistoryStore, frame: OutlineCheckpointFrame,
-) -> tuple[tuple[OutlineRestoredTurn, ...], bool]:
-    """Recover authorized answers and accepted discussion within the actual byte limit."""
+    history: WritingHistoryStore, request: OutlineHistoryRequest, cache: OutlineHistoryCache,
+) -> OutlineHistoryResult:
+    """Correlate exact author input and accepted output without exposing unchecked material."""
+    read = history.read_outline_records(request.group_id, request.record_ids, cache)
+    records = {detail.entry.record_id: detail for detail in read.records}
+    refs = {ref.record_id: ref for ref in request.refs}
+    missing = set(request.record_ids) - records.keys()
+    missing.update(issue.record_id for issue in read.issues if issue.record_id is not None
+                   and issue.section in ("request", "response"))
+    incomplete = bool(read.issues)
     turns: list[OutlineRestoredTurn] = []
-    incomplete = False
+    dialogue = []
+    proposals = frozenset(request.proposal_record_ids)
     total = 0
-    for ref in frame.history_refs:
-        if ref.answer_id is None and (not ref.plot_accepted or ref.work_key in ("evaluation", "item-review")):
-            turns.append(OutlineRestoredTurn(ref, None, None, None))
+    for record_id in request.record_ids:
+        detail = records.get(record_id)
+        if detail is None:
             continue
-        if total >= _MAX_HISTORY_BYTES:
+        entry, submitted = detail.entry, detail.request or {}
+        ref = refs.get(record_id)
+        purpose = _OUTLINE_HISTORY_PURPOSES.get(entry.activity)
+        if purpose is None or submitted.get("purpose") != purpose or (
+            ref is not None and ref.answer_id is not None
+            and (entry.activity != "outline_guide" or submitted.get("answer_id") != ref.answer_id)
+        ):
+            missing.add(record_id)
             incomplete = True
-            turns.append(OutlineRestoredTurn(ref, None, None, None))
             continue
         author = message = question = metadata = None
+        request_complete = True
         try:
-            detail = history.read(ref.record_id)
-            entry = detail.entry
-            if (
-                entry.record_id != ref.record_id or entry.agent_id != PLOT_ARCHITECT
-                or entry.group_id != frame.history_group_id or detail.request is None
-                or (entry.activity, detail.request.get("purpose")) not in {
-                    ("outline_guide", "guide"), ("outline_review", "review"), ("outline_edit", "edit"),
-                }
-            ):
-                raise ValueError("Unqualified outline history reference.")
-            if detail.read_issues:
-                incomplete = True
-            if ref.answer_id is not None:
-                if entry.activity != "outline_guide" or detail.request.get("answer_id") != ref.answer_id:
-                    raise ValueError("Unqualified outline answer reference.")
-                author = _history_text(detail.request.get("answer"), required=True)
-            elif entry.activity == "outline_edit":
-                author = _history_text(detail.request.get("directive"), required=True)
-            if ref.plot_accepted and ref.work_key != "evaluation":
-                if entry.status != "completed" or detail.response is None:
-                    raise ValueError("Unqualified outline response reference.")
-                displayed = detail.response.get("displayed")
-                if type(displayed) is not dict:
-                    raise ValueError("Missing accepted outline message.")
-                message = _history_text(displayed.get("message"), required=True)
-                question = _history_text(displayed.get("question"))
-                if not is_local_outline_display(entry.activity, detail.response, message, question):
-                    metadata = detail.response_metadata
-            size = sum(len(value.encode("utf-8")) for value in (author, message, question) if value is not None)
-            if total + size > _MAX_HISTORY_BYTES:
-                raise ValueError("Outline dialogue exceeds restoration limits.")
-            total += size
+            if ref is not None and ref.answer_id is not None:
+                author = _history_text(submitted.get("answer"), required=True)
+            elif entry.activity == "outline_edit" or submitted.get("directive") is not None:
+                author = _history_text(submitted.get("directive"), required=True)
         except _STORAGE_ERRORS:
+            request_complete = False
             incomplete = True
-            # A qualified author answer remains useful even if its Plot reply
-            # was unavailable, but never retain unbounded or unqualified text.
-            if author is not None:
-                size = len(author.encode("utf-8"))
-                if total + size <= _MAX_HISTORY_BYTES:
-                    total += size
+            missing.add(record_id)
+        # Recorded evaluation and item review results can be valid without
+        # a general dialogue reply. They stay available as their own cards.
+        response = detail.response or {}
+        is_message = ref is not None and ref.plot_accepted and ref.work_key not in ("evaluation", "item-review")
+        try:
+            if is_message:
+                if entry.status != "completed":
+                    raise ValueError("Unqualified outline response reference.")
+                displayed = response.get("displayed")
+                if type(displayed) is dict:
+                    message = _history_text(displayed.get("message"), required=True)
+                    question = _history_text(displayed.get("question"))
                 else:
-                    author = None
+                    message = _history_text(response.get("text"), required=True)
+                if not is_local_outline_display(entry.activity, response, message, question):
+                    metadata = detail.response_metadata
+        except _STORAGE_ERRORS:
             message = question = metadata = None
-        turns.append(OutlineRestoredTurn(ref, author, message, question, metadata))
-    return tuple(turns), incomplete
+            missing.add(record_id)
+            incomplete = True
+        if not request_complete:
+            # A previously accepted independent response can be displayed but
+            # must not overwrite an unverified answer in the domain.
+            author = None
+        size = sum(len(value.encode("utf-8")) for value in (author, message, question) if value is not None)
+        if total + size > _MAX_HISTORY_BYTES:
+            missing.add(record_id)
+            incomplete = True
+            continue
+        total += size
+        if ref is not None:
+            turns.append(OutlineRestoredTurn(ref, author, message, question, metadata))
+        if ref is not None or record_id in proposals:
+            visible_author = author if author is not None or (ref is not None and ref.answer_id is not None) else (
+                _history_text_if_valid(submitted.get("answer"))
+            )
+            dialogue.append(_dialogue_detail(detail, ref, visible_author, message, question, is_message))
+    dialogue.sort(key=lambda detail: (detail.entry.sequence or 0, detail.entry.record_id))
+    return OutlineHistoryResult("partial" if incomplete or missing else "ready", tuple(dialogue), tuple(turns), frozenset(missing))
+
+
+def _dialogue_detail(
+    detail: HistoryDetail, ref: OutlineHistoryRef | None, author: str | None, message: str | None, question: str | None,
+    is_message: bool,
+) -> HistoryDetail:
+    # Fresh projections never expose the mutable storage-cache dictionaries.
+    # Keep only the values needed to render dialogue and its structured cards.
+    request, response = detail.request or {}, detail.response or {}
+    action = request.get("action")
+    submitted = {"purpose": request.get("purpose")}
+    if author is not None:
+        submitted["answer" if request.get("answer") is not None else "directive"] = author
+    if type(action) is dict:
+        submitted["action"] = {
+            key: action[key] for key in ("kind", "proposal_id") if isinstance(action.get(key), str)
+        }
+    displayed = None
+    if is_message and message is not None:
+        displayed = {"message": message, "question": question}
+    elif ref is not None and ref.plot_accepted and ref.work_key in ("evaluation", "item-review"):
+        source = response.get("displayed")
+        if type(source) is dict:
+            displayed = {key: _history_text_if_valid(source.get(key)) for key in ("message", "question")}
+        elif text := _history_text_if_valid(response.get("text")):
+            displayed = {"message": text}
+    projected = {
+        "message": _history_text_if_valid(response.get("message")),
+        "displayed": displayed,
+        "displayed_local_notice": response.get("displayed_local_notice"),
+    }
+    review = response.get("outline_review_display")
+    if type(review) is dict and ref is not None and ref.plot_accepted and ref.work_key == "evaluation":
+        projected["outline_review_display"] = deepcopy(review)
+    return replace(detail, request=submitted, response=projected, events=deepcopy(detail.events))
+
+
+def _history_text_if_valid(value: object) -> str | None:
+    try:
+        return _history_text(value)
+    except _STORAGE_ERRORS:
+        return None
 
 
 def _history_text(value: object, *, required: bool = False) -> str | None:

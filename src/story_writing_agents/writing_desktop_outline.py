@@ -142,10 +142,15 @@ class DesktopOutline:
         self._retire_job()
         self._worker.shutdown(wait=False, cancel_futures=True)
 
+    def active_guide(self, group_id: str) -> OutlineHelp | None:
+        """Return the attached guide for this exact active group."""
+        session = self._help
+        return session if session is not None and not session.closed and session.history_group_id == group_id else None
+
     def dialogue_records(self, group_id: str) -> dict[str, dict[str, object]] | None:
         """Return exact active history membership and proposal correlation for the UI."""
-        session = self._help
-        if session is None or session.closed or session.history_group_id != group_id:
+        session = self.active_guide(group_id)
+        if session is None:
             return None
         view = session.view()
         records: dict[str, dict[str, object]] = {

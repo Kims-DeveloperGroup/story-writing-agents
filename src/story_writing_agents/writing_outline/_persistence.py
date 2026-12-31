@@ -61,6 +61,27 @@ class OutlineHistoryRef:
     directive_id: str | None = None
 
 
+OutlineHistoryState = Literal["empty", "pending", "ready", "partial", "unavailable"]
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineHistoryRequest:
+    """Selection captured from one attached work before any History I/O."""
+
+    work_id: str
+    group_id: str
+    draft_revision: int
+    refs: tuple[OutlineHistoryRef, ...]
+    proposal_record_ids: tuple[str, ...]
+    retry_record_ids: tuple[str, ...] = ()
+
+    @property
+    def record_ids(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((
+            *(ref.record_id for ref in self.refs), *self.proposal_record_ids, *self.retry_record_ids,
+        )))
+
+
 @dataclass(frozen=True, slots=True)
 class OutlineRestoredTurn:
     ref: OutlineHistoryRef
@@ -160,6 +181,8 @@ class OutlineRestore:
     history_group_id: str
     history: tuple[OutlineRestoredTurn, ...]
     notices: tuple[OutlinePersistenceNotice, ...]
+    history_state: OutlineHistoryState = "empty"
+    history_missing_records: frozenset[str] = frozenset()
 
 
 class OutlinePersistence(Protocol):
