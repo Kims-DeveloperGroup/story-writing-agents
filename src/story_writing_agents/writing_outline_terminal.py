@@ -141,7 +141,7 @@ class _OutlineReferenceHost:
         if self.advice_bounds() != bounds:
             return False
         host = self._screen.host
-        frame = self._screen._paint_frame(self._screen.help.view())
+        frame = self._screen._paint_frame(self._screen.help.view(), host.terminal_size(), history_phase=0)
         if host.terminal_size() != frame.bounds or self.advice_bounds() != bounds:
             return False
         paint_advice_panel(frame.canvas, panel)
