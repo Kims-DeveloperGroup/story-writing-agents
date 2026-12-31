@@ -6,8 +6,9 @@ import math
 import os
 import re
 from asyncio import CancelledError
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from itertools import chain
+from typing import TypeVar
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ try:
 except ImportError:  # pragma: no cover - unsupported platform
     fcntl = None  # type: ignore[assignment]
 
-from .agents import ROSTER
+from .agents import PLOT_ARCHITECT, ROSTER
 from .errors import AdvisoryResponseTimeout
 from .git.session_contracts import GitSessionIdentity
 from .history_storage import (
@@ -144,6 +145,69 @@ class HistoryDetail:
     disposition: HistoryDisposition | None = None
     authoritative_state: str | None = None
     response_metadata: ResponseMetadata | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OutlineHistoryRecords:
+    records: tuple[HistoryDetail, ...]
+    issues: tuple[HistoryReadIssue, ...]
+
+
+_HistoryValue = TypeVar("_HistoryValue")
+_SectionVersion = tuple[int, ...] | None
+_OutlineSectionKey = tuple[str, str]
+_OUTLINE_SECTION_CEILING = 32_768
+
+
+class OutlineHistoryCache:
+    """Retain bounded, version-checked History sections for one outline opening."""
+
+    def __init__(self) -> None:
+        self._scope: tuple[tuple[int, int], ...] | None = None
+        self._guard = Lock()
+        self._values: dict[_OutlineSectionKey, tuple[_SectionVersion, object, int]] = {}
+        self._size = 0
+
+    @contextmanager
+    def reading(self, scope: tuple[tuple[int, int], ...]) -> Iterator[None]:
+        with self._guard:
+            if self._scope != scope:
+                self._scope = scope
+                self._values.clear()
+                self._size = 0
+            yield
+
+    def section(
+        self, call: int, record_id: str, name: str, decode: Callable[[], _HistoryValue],
+        *, compact: bool = False,
+    ) -> _HistoryValue:
+        key = record_id, name
+        version = _outline_section_version(call, name)
+        previous = self._values.get(key)
+        if previous is not None and version == previous[0]:
+            return previous[1]  # type: ignore[return-value]
+        value = decode()
+        if _outline_section_version(call, name) != version:
+            raise AdvisoryHistoryError("The outline history changed during access.")
+        size = 0 if version is None else len(encode_json(value)) if compact else version[-1]
+        if previous is not None:
+            self._size -= self._values.pop(key)[2]
+        # Old best-effort evidence can be read again after reaching the memory
+        # bound. Ordinary dialogue retains the complete request/response set.
+        if len(self._values) < _OUTLINE_SECTION_CEILING and self._size + size <= _MAX_EVENT_BYTES:
+            self._values[key] = version, value, size
+            self._size += size
+        return value
+
+
+def _outline_section_version(call: int, name: str) -> _SectionVersion:
+    try:
+        observed = os.stat(name, dir_fd=call, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if not private_file(observed):
+        raise AdvisoryHistoryError("The outline history section is unsafe.")
+    return (*file_identity(observed), observed.st_mtime_ns, observed.st_ctime_ns, observed.st_size)
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,6 +416,110 @@ class WritingHistoryStore:
                     related.append(legacy)
             detail = replace(detail, related_entries=tuple(related), read_issues=detail.read_issues + tuple(legacy_issues))
         return detail
+
+    @contextmanager
+    def _outline_scope(self) -> Iterator[tuple[int | None, tuple[tuple[int, int], ...]]]:
+        """Pin the read descriptor without holding the Git write lock across I/O."""
+        descriptor = None
+        try:
+            advisory_scope = self._advisory.scope_identity()
+            with self._scope() as (directory, scope):
+                if directory is not None:
+                    descriptor = os.dup(directory)
+            yield descriptor, scope
+            with self._scope() as (_, after):
+                if after != scope:
+                    raise AdvisoryHistoryError("The outline history scope changed.")
+            if self._advisory.scope_identity() != advisory_scope:
+                raise AdvisoryHistoryError("The common history scope changed.")
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+
+    def read_outline_records(
+        self, group_id: str, record_ids: tuple[str, ...], cache: OutlineHistoryCache,
+    ) -> OutlineHistoryRecords:
+        """Read only exact Plot records selected by the attached outline work."""
+        if not _ID.fullmatch(group_id) or any(not _ID.fullmatch(key) for key in record_ids):
+            raise ValueError("Choose exact outline history identities.")
+        records = []
+        issues = []
+        with self._outline_scope() as (directory, scope), cache.reading(scope):
+            for record_id in dict.fromkeys(record_ids):
+                try:
+                    if directory is None:
+                        raise AdvisoryHistoryError("The outline history record is missing.")
+                    with open_directory(directory, record_id, create=False) as call:
+                        if call is None:
+                            raise AdvisoryHistoryError("The outline history record is missing.")
+                        detail = self._read_outline_record(call, group_id, record_id, cache)
+                except (AdvisoryHistoryError, OSError, ValueError):
+                    issues.append(HistoryReadIssue(record_id, "record", "unreadable_record"))
+                else:
+                    records.append(detail)
+                    issues.extend(detail.read_issues)
+        return OutlineHistoryRecords(tuple(records), tuple(issues))
+
+    def _read_outline_record(
+        self, call: int, group_id: str, record_id: str, cache: OutlineHistoryCache,
+    ) -> HistoryDetail:
+        entry, count = cache.section(call, record_id, "header.json", lambda: self._read_header(call, record_id))
+        if entry.group_id != group_id or entry.agent_id != PLOT_ARCHITECT or entry.activity not in (
+            "outline_guide", "outline_review", "outline_edit", "outline_placement", "outline_transform",
+        ):
+            raise AdvisoryHistoryError("The record belongs to another outline history group.")
+        issues = []
+
+        def read(section: str, *, required: bool) -> dict[str, object] | None:
+            try:
+                value = cache.section(
+                    call, record_id, _section_name(section, None),
+                    lambda: _outline_section_projection(section, self._read_section(call, record_id, section)),
+                    compact=True,
+                )
+                if value is None and required:
+                    raise AdvisoryHistoryError("The outline history section is missing.")
+                return value
+            except (AdvisoryHistoryError, OSError, ValueError):
+                issues.append(HistoryReadIssue(record_id, section, "unreadable_section"))
+                return None
+
+        request = read("request", required=True)
+        response = read("response", required=entry.status == "completed")
+        final = None
+        execution = None
+        if entry.status in _TERMINAL and count:
+            final = self._read_outline_event(call, record_id, count - 1, cache)
+            if entry.status == "completed":
+                execution = None if final is None else _completed_response_metadata(final)
+                message = response.get("displayed") if response is not None else None
+                if execution is None and response is not None and (
+                    isinstance(message, dict) and any(message.get(key) for key in ("message", "question"))
+                    or isinstance(response.get("text"), str)
+                ):
+                    execution = _history_response_metadata(entry, (
+                        event for index in range(count - 1)
+                        if (event := self._read_outline_event(call, record_id, index, cache)) is not None
+                    ))
+        if cache.section(call, record_id, "header.json", lambda: self._read_header(call, record_id)) != (entry, count):
+            raise AdvisoryHistoryError("The outline history record changed during access.")
+        entry = _uncertain_entry(_visible_entry(call, entry))
+        events = (final,) if final is not None and final.kind == "outcome" else ()
+        return HistoryDetail(entry, request, response, events, tuple(issues), response_metadata=execution)
+
+    def _read_outline_event(
+        self, call: int, record_id: str, ordinal: int, cache: OutlineHistoryCache,
+    ) -> HistoryEvent | None:
+        try:
+            value = cache.section(
+                call, record_id, _section_name("event", ordinal),
+                lambda: self._read_section(call, record_id, "event", ordinal, _MAX_HEADER),
+            )
+            if value is not None and value.get("kind") in _EVENTS and type(value.get("content")) is dict:
+                return HistoryEvent(value["kind"], value["content"], ordinal)
+        except (AdvisoryHistoryError, OSError, TypeError, ValueError):
+            pass
+        return None
 
     def advisory_response_metadata(
         self, conversation_id: str, agent_id: str, turns: tuple[AdvisoryHistoryTurn, ...],
@@ -576,6 +744,16 @@ class WritingHistoryStore:
                 if not private_file(lock) or file_identity(lock) != binding.lock:
                     raise AdvisoryHistoryError("The history recording owner changed.")
                 yield call
+
+
+def _outline_section_projection(section: str, value: dict[str, object] | None) -> dict[str, object] | None:
+    if value is None:
+        return None
+    if section == "request":
+        return {name: value[name] for name in ("purpose", "answer_id", "answer", "directive", "action") if name in value}
+    return {name: value[name] for name in (
+        "text", "message", "displayed", "displayed_local_notice", "outline_review_display",
+    ) if name in value}
 
 
 def is_local_outline_display(

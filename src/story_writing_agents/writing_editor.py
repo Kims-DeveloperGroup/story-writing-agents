@@ -386,6 +386,20 @@ class WritingEditor:
         view = help_.view()
         refs = {ref.record_id: ref for ref in view.history_refs}
         proposals = {record.history_record_id: record for record in view.proposal_history if record.history_record_id}
+        restore = getattr(self._commands, "restore_outline_history", None)
+        if callable(restore):
+            rows = []
+            for item in restore(help_).records:
+                ref = refs.get(item.entry.record_id)
+                proposal = proposals.get(item.entry.record_id)
+                if ref is not None or proposal is not None:
+                    rows.append(outline_dialogue_turn(
+                        item, work_key=ref.work_key if ref else proposal.work_key if proposal else None,
+                        plot_accepted=ref.plot_accepted if ref else None, proposal_id=proposal.id if proposal else None,
+                        accepted_work_key=ref.output_work_key if ref else None,
+                        repeat_author=bool(ref and ref.repeat_author),
+                    ))
+            return tuple(rows)
         identities = refs.keys() | proposals.keys()
         if not identities:
             return ()

@@ -85,7 +85,7 @@ from .writing_outline import (
     OutlineUnavailable,
 )
 from .writing_outline.transport import PlotConversation, run_plot_outline
-from .writing_outline_session_state import OutlineGuidePersistence, OutlineSessionState
+from .writing_outline_session_state import OutlineGuidePersistence, OutlineHistoryResult, OutlineSessionState
 
 if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
@@ -163,6 +163,7 @@ class WritingSession:
         self._command_users: dict[WritingAdvisoryHost, int] = {}
         self._active_command_calls = 0
         self._outline_help: OutlineHelp | None = None
+        self._outline_history: tuple[OutlineHelp, OutlineGuidePersistence] | None = None
         self._plot_conversation = PlotConversation()
         self._commit_host: WritingCommitHost | None = None
         self._editor: WritingEditor | None = None
@@ -283,6 +284,7 @@ class WritingSession:
                 self._new_manuscripts.clear()
                 self._editor = None
                 self._outline_help = None
+                self._outline_history = None
 
             # A timed-out or interrupted worker keeps its exact settlement for
             # the next explicit close/recheck; do not consume it in this call.
@@ -301,7 +303,7 @@ class WritingSession:
                 raise interruption if interruption is not None else failures[0]
 
     def open_outline_help(
-        self, buffer: str, *, path: str = AuthoringTarget.GLOBAL_OUTLINE.value,
+        self, buffer: str, *, path: str = AuthoringTarget.GLOBAL_OUTLINE.value, defer_history: bool = False,
     ) -> OutlineHelp:
         """Start Plot assistance for the current, potentially unsaved outline buffer."""
         self._ensure_binding()
@@ -310,7 +312,7 @@ class WritingSession:
         if self._outline_help is not None and not self._outline_help.closed:
             raise OutlineBusy("An outline help session is already open.")
         history = self._history
-        restore, persistence = self._outline_state.open(history)
+        restore, persistence = self._outline_state.open(history, defer_history=defer_history)
         group_id = restore.history_group_id
         explicit_executable = self._explicit_codex_executable
         root = self.root
@@ -545,7 +547,23 @@ class WritingSession:
             capture_execution=capture_execution,
             host_commit=current_session,
         )
+        self._outline_history = self._outline_help, persistence
         return self._outline_help
+
+    def restore_outline_history(self, guide: OutlineHelp) -> OutlineHistoryResult:
+        """Load the current guide's exact dialogue; call from the client's read worker."""
+        active = self._outline_history
+        if self._closed or active is None or active[0] is not guide or guide.closed:
+            return OutlineHistoryResult("retired")
+        request = guide.history_request()
+        if request is None:
+            return OutlineHistoryResult("retired" if guide.closed else "pending")
+        result = active[1].read_history(request)
+        if self._closed or self._outline_history is not active or result.state == "retired":
+            return OutlineHistoryResult("retired")
+        if not guide.publish_history(request, result.state, result.turns, result.missing):
+            return OutlineHistoryResult("retired")
+        return result
 
     def list_history(
         self, *, conversation_id: str | None = None, agent_id: str | None = None,
@@ -1349,8 +1367,11 @@ class _EditorCommands:
             arguments, expected_advice_generation=generation,
         ), context=copy_context())
 
-    def open_outline_help(self, buffer: str, *, path: str) -> OutlineHelp:
-        return self._session.open_outline_help(buffer, path=path)
+    def open_outline_help(self, buffer: str, *, path: str, defer_history: bool = False) -> OutlineHelp:
+        return self._session.open_outline_help(buffer, path=path, defer_history=defer_history)
+
+    def restore_outline_history(self, guide: OutlineHelp) -> OutlineHistoryResult:
+        return self._session.restore_outline_history(guide)
 
 
     def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:

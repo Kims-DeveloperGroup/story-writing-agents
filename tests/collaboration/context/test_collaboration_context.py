@@ -3384,7 +3384,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         view = history_help.view()
         await history_help.discuss(view.revision, view.state_revision, "Revisit the first observation and Plot's earlier response.")
         self.assertEqual(history_help.view().text, unsaved)
-        history_help.discard(history_help.view().revision)
+        await self._exercise_deferred_outline_history(session, history_help, original_detail, calls)
 
         invalid = session.open_outline_help(
             "# 전체 개요\n\n- 기본 조합: 소설\n- 보류 항목: 줄거리 전개\n"
@@ -3712,6 +3712,121 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             saved_path.write_bytes(saved_bytes)
             attachment.discard(attachment.view().revision)
             session.update_advice_settings(initial_profiles, languages, availability=initial_availability)
+
+    async def _exercise_deferred_outline_history(self, session, original, original_detail, calls) -> None:
+        import asyncio
+        from collections import Counter
+        from threading import Event
+        from unittest.mock import patch
+
+        initial = original.view()
+        buffer = initial.original
+        original.leave(initial.revision, initial.state_revision)
+        calls_before = len(calls)
+        store = session._history
+        key = original_detail.entry.record_id
+        raw_history = session.read_history(key)
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = Event()
+
+        def interrupted_read(*args, **kwargs):
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(10):
+                raise AssertionError("The fixture did not release the old history reader.")
+            raise OSError("The old history reader lost access.")
+
+        with patch.object(store, "read_outline_records", side_effect=interrupted_read) as read:
+            old = session.open_outline_help(buffer, defer_history=True)
+            self.assertEqual(old.history_state, "pending")
+            self.assertEqual(old.view().text, initial.text)
+            read.assert_not_called()
+            blocked = asyncio.create_task(asyncio.to_thread(session.restore_outline_history, old))
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+
+                def edit_and_reopen():
+                    view = old.open_preview(old.view().revision)
+                    edited = old.edit(view.revision, view.text + "\nEdited before history finished.\n")
+                    old.leave(edited.revision, edited.state_revision)
+                    return session.open_outline_help(buffer, defer_history=True), edited
+
+                current, edited = await asyncio.wait_for(asyncio.to_thread(edit_and_reopen), 5)
+                reopened = current.view()
+                self.assertEqual(reopened.text, edited.text)
+                self.assertEqual(current.history_state, "pending")
+            finally:
+                release.set()
+                retired = await asyncio.wait_for(blocked, 5)
+            self.assertEqual(retired.state, "retired")
+            self.assertEqual(retired.records, ())
+            self.assertEqual(current.view(), reopened)
+            self.assertEqual(current.history_state, "pending")
+            read.assert_called_once()
+
+        with (
+            patch.object(store, "_read_section", wraps=store._read_section) as sections,
+            patch.object(store, "_read_events", wraps=store._read_events) as all_events,
+            patch.object(store, "_entries", wraps=store._entries) as inventory,
+        ):
+            restored = await asyncio.to_thread(session.restore_outline_history, current)
+            self.assertEqual(restored.state, "ready")
+            self.assertGreater(len(restored.records), 24)
+            self.assertEqual(current.view().text, edited.text)
+            self.assertEqual(await asyncio.to_thread(session.restore_outline_history, current), restored)
+            counts = Counter(
+                (call.args[1], call.args[2], call.args[3] if len(call.args) > 3 else call.kwargs.get("ordinal"))
+                for call in sections.call_args_list
+            )
+            self.assertEqual((counts[key, "request", None], counts[key, "response", None]), (1, 1))
+            self.assertEqual(set(counts.values()), {1})
+            all_events.assert_not_called()
+            self.assertLessEqual(inventory.call_count, 1)
+        self.assertEqual(session.read_history(key), raw_history)
+        current.close()
+
+        healthy = {
+            record.entry.record_id: record for record in restored.records
+            if record.request is not None and record.request.get("answer") and record.entry.record_id != key
+        }
+        lost_author, retained = list(healthy)[:2]
+        read_section = store._read_section
+
+        def missing_section(call, record_id, section, *args, **kwargs):
+            if (record_id, section) in ((key, "response"), (lost_author, "request")):
+                return None
+            return read_section(call, record_id, section, *args, **kwargs)
+
+        current = session.open_outline_help(buffer, defer_history=True)
+        with patch.object(store, "_read_section", side_effect=missing_section):
+            partial = await asyncio.to_thread(session.restore_outline_history, current)
+        self.assertEqual(partial.state, "partial")
+        observed = {record.entry.record_id: record for record in partial.records}
+        self.assertEqual(observed[key].request["answer"], raw_history.request["answer"])
+        self.assertIsNone(observed[key].response["displayed"])
+        self.assertTrue(lost_author not in observed or observed[lost_author].request is None)
+        self.assertEqual(observed[retained].request, healthy[retained].request)
+        self.assertEqual(current.view().text, edited.text)
+        current.close()
+
+        current = session.open_outline_help(buffer, defer_history=True)
+        with patch.object(store, "_outline_scope", side_effect=OSError("The common scope is unavailable.")):
+            unavailable = await asyncio.to_thread(session.restore_outline_history, current)
+        self.assertEqual((unavailable.state, unavailable.records), ("unavailable", ()))
+        self.assertEqual(current.view().text, edited.text)
+        current.close()
+
+        current = session.open_outline_help(buffer, defer_history=True)
+        recovered = await asyncio.to_thread(session.restore_outline_history, current)
+        self.assertEqual((recovered.state, recovered.records), ("ready", restored.records))
+        view = current.view()
+        current.discard(view.revision, state_revision=view.state_revision)
+        fresh = session.open_outline_help(buffer, defer_history=True)
+        empty = await asyncio.to_thread(session.restore_outline_history, fresh)
+        self.assertEqual((empty.state, empty.records), ("empty", ()))
+        self.assertFalse(fresh.view().restored_work)
+        fresh.discard(fresh.view().revision)
+        self.assertEqual(len(calls), calls_before)
 
     async def _exercise_plot_host_rejection_recovery(self, guide, judgment, session) -> None:
         """A host rejection retires the actual port/native process and delivery ledger."""

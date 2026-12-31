@@ -65,8 +65,8 @@ from ._document import (
 )
 from ._persistence import (
     MAX_OUTLINE_HISTORY_REFS, MAX_OUTLINE_RETRIES, MAX_OUTLINE_RETRY_TEXT,
-    OutlineCheckpointFrame, OutlineDeclinedPreset, OutlineHistoryRef,
-    OutlinePersistence, OutlinePersistenceNotice, OutlineRestore, OutlineRetry,
+    OutlineCheckpointFrame, OutlineDeclinedPreset, OutlineHistoryRef, OutlineHistoryRequest, OutlineHistoryState,
+    OutlinePersistence, OutlinePersistenceNotice, OutlineRestore, OutlineRestoredTurn, OutlineRetry,
 )
 from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts, OutlineIdeaVersion,
@@ -421,7 +421,10 @@ class OutlineHelp:
         self._recovery: OutlineCheckpointFrame | None = None
         self._restored_work = False
         self._discussion_restored = False
-        self._restored_history = ()
+        self._restored_history: tuple[OutlineRestoredTurn, ...] = ()
+        self._history_state: OutlineHistoryState = "empty"
+        self._history_draft_revision: int | None = None
+        self._missing_history_records: frozenset[str] = frozenset()
         self._persistence_notices: dict[str, OutlinePersistenceNotice] = {}
         if restore is not None:
             self._initialize_restore(restore)
@@ -441,6 +444,10 @@ class OutlineHelp:
         self._history_group_id = frame.history_group_id
         self._revision, self._state_revision = frame.draft_revision, frame.state_revision
         self._restored_history = restore.history
+        self._history_state = restore.history_state
+        if restore.history_state == "pending":
+            self._history_draft_revision = frame.draft_revision
+        self._missing_history_records = restore.history_missing_records
         current = self._text.encode("utf-8")
         saved_matches = restore.saved_outline_sha256 in (frame.saved_source_sha256, frame.draft_sha256)
         if saved_matches and current in (frame.draft_utf8, frame.original_utf8):
@@ -480,22 +487,29 @@ class OutlineHelp:
         else:
             self._initial_evaluation_started = frame.initial_evaluation_started
         self._capture_reference_selections()
+        self._applied.update(ref.answer_id for ref in frame.history_refs if ref.applied and ref.answer_id is not None)
         self._activate_proposal()
-        by_record = {turn.ref.record_id: turn for turn in self._restored_history}
+        if self._history_state != "pending":
+            self._restore_dialogue(self._restored_history)
+        self._restored_history = ()
+        self._recovery = None
+        self._restored_work = True
+        self._workflow = "active"
+        self._state_revision += 1
+
+    def _restore_dialogue(
+        self, turns: tuple[OutlineRestoredTurn, ...], *, allow_guidance: bool = True,
+    ) -> None:
+        by_record = {turn.ref.record_id: turn for turn in turns}
         legacy_guidance = None
         restored_directives: set[str] = set()
-        for ref in frame.history_refs:
-            if ref.applied and ref.answer_id is not None:
-                self._applied.add(ref.answer_id)
+        for ref in self._history_refs:
             if ref.historical_scope is not None:
                 continue
             if ref.answer_id is None and (not ref.plot_accepted or ref.work_key in ("evaluation", "item-review")):
                 continue
             turn = by_record.get(ref.record_id)
             if turn is None or turn.ref != ref:
-                self._persistence_notices["recovery"] = OutlinePersistenceNotice(
-                    "recovery", "history_missing", "Some earlier outline dialogue could not be restored.", False,
-                )
                 continue
             # Restore an accepted edit's directive even if an earlier
             # failed History row owns its UI display.
@@ -522,12 +536,13 @@ class OutlineHelp:
                     response_record_id=ref.record_id, response_id=ref.record_id,
                     work_key=ref.work_key if turn.response_metadata is not None and ref.work_key != "scope:overall" else None,
                 )
-                if ref.work_key is None:
-                    legacy_guidance = guidance
-                else:
-                    continuation = self._continuations.get(ref.work_key)
-                    if continuation is None or continuation.history_record_id == ref.record_id:
-                        self._work_guidance[ref.work_key] = guidance
+                if allow_guidance and ref.record_id not in self._missing_history_records:
+                    if ref.work_key is None:
+                        legacy_guidance = guidance
+                    else:
+                        continuation = self._continuations.get(ref.work_key)
+                        if continuation is None or continuation.history_record_id == ref.record_id:
+                            self._work_guidance[ref.work_key] = guidance
                 message = {"role": "plot", "history_record_id": ref.record_id, "text": turn.plot_message + (
                     "\n" + turn.plot_question if turn.plot_question else ""
                 )}
@@ -538,11 +553,55 @@ class OutlineHelp:
             self._restore_retry_answers()
         self._guidance = self._work_guidance.get(self._work_key(), legacy_guidance)
         self._discussion_restored = self._guidance is not None
-        self._restored_history = ()
-        self._recovery = None
-        self._restored_work = True
-        self._workflow = "active"
-        self._state_revision += 1
+
+    @property
+    def history_state(self) -> OutlineHistoryState:
+        with self._guard:
+            return self._history_state
+
+    def history_request(self) -> OutlineHistoryRequest | None:
+        with self._guard:
+            if self._closed or self._recovery is not None:
+                return None
+            return OutlineHistoryRequest(
+                self._work_id, self._history_group_id, self._revision, tuple(self._history_refs),
+                tuple(item.history_record_id for item in self._proposal_history if item.history_record_id is not None),
+                tuple(item.record_id for item in self._retries.values() if item.record_id is not None),
+            )
+
+    def publish_history(
+        self, request: OutlineHistoryRequest, state: OutlineHistoryState,
+        turns: tuple[OutlineRestoredTurn, ...], missing: frozenset[str],
+    ) -> bool:
+        """Merge checked dialogue into the current draft without changing its revision."""
+        with self._guard:
+            if (
+                self._closed or self._recovery is not None or self._work_id != request.work_id
+                or self._history_group_id != request.group_id
+            ):
+                return False
+            captured = {ref.record_id: ref for ref in request.refs}
+            if any(
+                ref.record_id not in captured
+                or captured[ref.record_id] != replace(ref, historical_scope=captured[ref.record_id].historical_scope)
+                for ref in self._history_refs
+            ):
+                return False
+            if self._history_state != "pending":
+                return True
+            self._history_state = state
+            self._missing_history_records = missing
+            if state in ("partial", "unavailable"):
+                code = "history_incomplete" if state == "partial" else "history_unavailable"
+                message = ("Some prior outline dialogue could not be restored from History." if state == "partial"
+                           else "Prior outline dialogue could not be read safely from History.")
+                self._persistence_notices["recovery"] = OutlinePersistenceNotice("recovery", code, message, True)
+            self._restore_dialogue(
+                turns, allow_guidance=self._history_draft_revision == request.draft_revision == self._revision,
+            )
+            self._history_draft_revision = None
+            self._activate_proposal()
+            return True
 
     @property
     def history_group_id(self) -> str:
@@ -568,6 +627,7 @@ class OutlineHelp:
     def _restore_retry_answers(self) -> None:
         for retry in self._retries.values():
             if (retry.answer_id is not None and retry.text is not None and retry.answer_id not in self._answers
+                    and retry.record_id not in self._missing_history_records
                     and not retry.transition and retry.work_key == self._work_key()):
                 self._answers[retry.answer_id] = retry.text
                 self._dialogue.append({"role": "author", "id": retry.answer_id, "text": retry.text,
@@ -576,7 +636,7 @@ class OutlineHelp:
         """Track retryable provider stages for the attached WebKit client."""
         with self._guard:
             self._request_retries = True
-            if self._recovery is None:
+            if self._recovery is None and self._history_state != "pending":
                 self._restore_retry_answers()
 
     def _retry_reference_basis(self) -> str:
@@ -600,7 +660,8 @@ class OutlineHelp:
         return plan
 
     def _retry_qualified(self, retry: OutlineRetry) -> bool:
-        if (retry.id == self._live_retry or retry.state not in ("pending", "failed")
+        if (self._history_state == "pending" or retry.record_id in self._missing_history_records
+                or retry.id == self._live_retry or retry.state not in ("pending", "failed")
                 or self._work_paused or self._recovery is not None
                 or retry.revision != self._revision or retry.work_key != self._work_key()
                 or retry.reference_basis != self._retry_reference_basis()):
@@ -689,7 +750,10 @@ class OutlineHelp:
         if self._reader is not None:
             raise OutlineBusy("Plot is already preparing guidance.")
         self._capture_reference_selections()
+        self._require_history_ready()
         retry = self._retries.get(retry_id) if self._request_retries else None
+        if retry is not None and retry.record_id in self._missing_history_records:
+            raise OutlineStale("이 요청의 이전 입력을 확인할 수 없습니다. 현재 개요에서 다시 요청하세요.")
         if retry is None or not self._retry_qualified(retry):
             raise OutlineStale("이 요청의 재시도 조건이 변경되었습니다. 현재 개요를 확인하세요.")
         return retry
@@ -944,7 +1008,7 @@ class OutlineHelp:
 
     def _prior_continuation(self) -> dict[str, object] | None:
         continuation = self._continuations.get(self._work_key())
-        if continuation is None:
+        if continuation is None or continuation.history_record_id in self._missing_history_records:
             return None
         changes = self._basis_changes(continuation.basis)
         if continuation.rule_version != FIELD_SPEC_REVISION:
@@ -1071,7 +1135,7 @@ class OutlineHelp:
 
     def _activate_proposal(self, *, except_id: str | None = None) -> None:
         self._proposal = None
-        if self._work_paused:
+        if self._work_paused or self._history_state == "pending":
             return
         key = self._work_key()
         for index in range(len(self._proposal_history) - 1, -1, -1):
@@ -1081,6 +1145,8 @@ class OutlineHelp:
             if record.id == except_id:
                 return
             problem = self._proposal_problem(record)
+            if problem is None and record.history_record_id in self._missing_history_records:
+                return
             if problem is None:
                 # Recovery resets runtime revision while retaining the exact
                 # accepted draft. The original recorded digest remains authoritative.
@@ -1128,7 +1194,10 @@ class OutlineHelp:
         self, answer: str | None, action: dict[str, object] | None,
     ) -> tuple[tuple[dict[str, str], ...], tuple[dict[str, object], ...]]:
         action_id = str(action["proposal_id"]) if action and action.get("proposal_id") else None
-        if action_id is not None and not any(record.id == action_id for record in self._proposal_history):
+        if action_id is not None and not any(
+            record.id == action_id and record.history_record_id not in self._missing_history_records
+            for record in self._proposal_history
+        ):
             raise OutlineStale("선택한 이전 제안을 확인할 수 없습니다.")
         # All active conversation proposals remain discoverable. Retired
         # record material requires an exact historical comparison selection,
@@ -1139,7 +1208,8 @@ class OutlineHelp:
         proposals = tuple({"edit": asdict(record.edit), "status": record.status, "reason": record.reason,
                            "work_key": record.work_key, **({"historical": True} if record.historical else {})}
                           for record in records)
-        dialogue = tuple(dict(entry) for entry in self._dialogue)
+        dialogue = tuple(dict(entry) for entry in self._dialogue
+                         if entry.get("history_record_id") not in self._missing_history_records)
         return dialogue, proposals
 
     def _evaluation_state(self) -> str:
@@ -1216,7 +1286,8 @@ class OutlineHelp:
                     "unavailable" if "recovery" in self._persistence_notices else "ready"
                 ),
                 None if self._recovery is None else self._recovery.draft_utf8.decode("utf-8"),
-                not current and not self._initial_evaluation_started and not self._evaluating and self._recovery is None and (
+                not current and self._history_state != "pending" and not self._initial_evaluation_started
+                and not self._evaluating and self._recovery is None and (
                     not self._structure.blank and self._structure.preset is not None
                 ),
                 tuple(self._persistence_notices.values()), review, self._restored_work, self._evaluating,
@@ -1843,6 +1914,7 @@ class OutlineHelp:
                     (item for item in self._active_feedback() if item.proposal_id == proposal_id), None)
                 if feedback is None or self._work_paused:
                     raise OutlineError("현재 작업에 다시 검토할 피드백이 없습니다.")
+                self._require_proposal_history(feedback.proposal_id)
                 if proposal_id is not None:
                     self._select_feedback_work(feedback)
                 self._pending_feedback[feedback.proposal_id] = replace(feedback, state="pending")
@@ -1899,6 +1971,7 @@ class OutlineHelp:
                     applied: tuple[str, ...] = ()
                     self._item_review_enabled = True
                     if proposal_id is not None:
+                        self._require_proposal_history(proposal_id)
                         feedback = next((item for item in self._active_feedback()
                                          if item.proposal_id == proposal_id and item.item_review), None)
                         if feedback is None:
@@ -2405,7 +2478,14 @@ class OutlineHelp:
                 self._checkpoint_if_open()
         return self.view()
 
+    def _require_proposal_history(self, proposal_id: str) -> None:
+        self._require_history_ready()
+        if any(item.id == proposal_id and item.history_record_id in self._missing_history_records
+               for item in self._proposal_history):
+            raise OutlineStale("이전 제안의 기록을 확인할 수 없습니다. 현재 개요에서 다시 요청하세요.")
+
     def _require_proposal(self, proposal_id: str) -> tuple[OutlineEdit, str]:
+        self._require_proposal_history(proposal_id)
         record = next((item for item in self._proposal_history if item.id == proposal_id), None)
         if record is not None and any(key.startswith("reference:") for key, _ in record.continuity_basis):
             self._capture_reference_selections()
@@ -2575,6 +2655,9 @@ class OutlineHelp:
                 self._recovery = None
                 self._restored_work = False
                 self._restored_history = ()
+                self._history_state = "empty"
+                self._history_draft_revision = None
+                self._missing_history_records = frozenset()
                 self._proposal_history.clear()
                 self._proposal = None
                 self._pending_feedback.clear()
@@ -2914,6 +2997,10 @@ class OutlineHelp:
         if preview and not self._preview:
             raise OutlineError("Open the outline preview first.")
 
+    def _require_history_ready(self) -> None:
+        if self._history_state == "pending":
+            raise OutlineBusy("이전 대화를 불러오는 중입니다.")
+
     def _may_preview(self) -> bool:
         return self._preview or self._structure.preset is not None or not self._structure.blank or (
             self._guidance is not None and (bool(self._answers) or self._structure.preset is not None)
@@ -2926,6 +3013,7 @@ class OutlineHelp:
     ) -> Iterator[None]:
         with self._guard:
             self._check(revision, writable=True, preview=preview, state_revision=state_revision)
+            self._require_history_ready()
             if self._reader is not None:
                 raise OutlineBusy("Plot is already preparing guidance.")
             self._reader = object()
@@ -2944,6 +3032,7 @@ class OutlineHelp:
     ) -> Iterator[None]:
         with self._guard:
             self._check(revision, writable=True, preview=preview, state_revision=state_revision)
+            self._require_history_ready()
             if self._reader is not None:
                 raise OutlineBusy("Wait for the current Plot request before starting another.")
             self._writer = object()

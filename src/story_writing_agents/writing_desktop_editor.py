@@ -410,18 +410,32 @@ class DesktopEditor:
         return result
 
     def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
+        guide = self._outline.active_guide(group_id)
+        if guide is not None:
+            result = self._session.restore_outline_history(guide)
+            active = self._outline.dialogue_records(group_id)
+            if active is None or result.state in ("pending", "retired", "unavailable"):
+                return {"turns": [], "next_cursor": None}
+            records = [item for item in reversed(result.records) if item.entry.record_id in active]
+            start = 0
+            if before is not None:
+                for index, item in enumerate(records):
+                    if item.entry.record_id == before:
+                        start = index + 1
+                        break
+                else:
+                    raise ValueError("The history cursor is unavailable. Refresh the list.")
+            selected = records[start:start + 24]
+            return {
+                "turns": [outline_dialogue_turn(item, **active[item.entry.record_id]) for item in selected],
+                "next_cursor": selected[-1].entry.record_id if len(records) > start + len(selected) else None,
+            }
         page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
-        active = self._outline.dialogue_records(group_id)
-        turns = []
-        for entry in page.entries:
-            if entry.activity not in ("outline_guide", "outline_review", "outline_edit"):
-                continue
-            if active is not None and entry.record_id not in active:
-                continue
-            detail = self._session.read_history(entry.record_id)
-            metadata = {} if active is None else active[entry.record_id]
-            turns.append(outline_dialogue_turn(detail, **metadata))
-        return {"turns": turns, "next_cursor": page.next_cursor}
+        return {
+            "turns": [outline_dialogue_turn(self._session.read_history(entry.record_id))
+                      for entry in page.entries if entry.activity in ("outline_guide", "outline_review", "outline_edit")],
+            "next_cursor": page.next_cursor,
+        }
 
     def _submit(
         self, arguments: WritingArguments, *, conversation_id: str | None = None,
