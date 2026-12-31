@@ -1606,8 +1606,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 if (!row || row.dataset.outlineReviewState !== state) return false;
                 return state === 'current' ? !row.innerText.includes(label) : row.innerText.includes(label);
             }
+            const goalReviewTitle = '주요 인물 › 인물 › 가 › 나 › 목표';
             const broaderPending = () => action('review-changed-items').title.split(', ').includes('주요 인물 › 인물');
-            assert(broaderPending() && showsReviewState(detail, '가 › 나 › 목표', 'current'),
+            assert(broaderPending() && showsReviewState(detail, goalReviewTitle, 'current'),
                 'The pending parent suppressed the child’s current completed result');
             await command('snapshot', {suffix:'child-current-parent-pending'});
             await pane('draft');
@@ -1616,7 +1617,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await pane('guide');
             await until(() => {
                 const card = q('[data-outline-item-review-id="fixture-review-1"]');
-                return visible(card) && showsReviewState(card, '가 › 나 › 목표', 'previous') && visible(review) && broaderPending();
+                return visible(card) && showsReviewState(card, goalReviewTitle, 'previous') && visible(review) && broaderPending();
             }, 'direct child edit makes its result historical while broader scope remains pending');
             await command('snapshot', {suffix:'child-stale-parent-pending'});
             click(action('review-changed-items'));
@@ -1632,7 +1633,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const groupFinding = q('[data-outline-item-review-id="fixture-review-2"]');
             assert(!refreshed.stale_review_scopes.includes(goal) &&
                 showsReviewState(groupFinding, '주요 인물 › 인물', 'current') &&
-                showsReviewState(earlierFinding, '가 › 나 › 목표', 'previous'),
+                showsReviewState(earlierFinding, goalReviewTitle, 'previous'),
                 'Reviewing the parent again relabelled a finding from the earlier child version');
             earlierFinding.scrollIntoView({block: 'center'});
             await command('snapshot', {suffix:'child-historical-parent-reviewed'});
