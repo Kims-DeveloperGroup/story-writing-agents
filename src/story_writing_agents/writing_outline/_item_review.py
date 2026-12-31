@@ -7,6 +7,7 @@ from typing import Iterable
 
 from ._catalog import FIELD_SPEC_REVISION
 from ._document import OutlineStructure, scope_label, substantive_evidence, within_scope
+from ._review_display import OutlineReviewJudgment
 from ._review import (
     OutlineItemReview, OutlineItemReviewFinding, OutlineItemReviewResult,
     OutlineReviewState, OutlineScopeReview, OutlineTodo, evaluation_rule_current, omitted_optional_scopes,
@@ -145,7 +146,7 @@ def _todo_scopes(todo: OutlineTodo) -> tuple[str, ...]:
     return _roots(key for key in (todo.scope, *todo.related_sections) if key != "overall")
 
 
-def _current_scopes(
+def current_review_scopes(
     review: OutlineReviewState, structure: OutlineStructure, todo_id: str | None,
 ) -> tuple[str, ...]:
     todo = next((item for item in review.todos if item.id == todo_id), None)
@@ -169,7 +170,7 @@ def pending_item_review(
     if not review.changed_items and not review.item_review_results:
         return (), ()
     available = _reviewable(review, structure)
-    current = _current_scopes(review, structure, review.current_todo_id)
+    current = current_review_scopes(review, structure, review.current_todo_id)
     candidates = tuple(dict.fromkeys((
         *review.changed_items,
         *(row.scope for result in review.item_review_results for row in result.items
@@ -187,7 +188,7 @@ def plan_item_review(
     retry_relationship: bool = False,
 ) -> ItemReviewPlan:
     selected = todo_id if applied else review.current_todo_id
-    current = _current_scopes(review, structure, selected)
+    current = current_review_scopes(review, structure, selected)
     changed, eligible = pending_item_review(review, structure)
     basis = scope_versions(structure, current)
     last = _last_relationship(review, current, selected, basis)
@@ -398,10 +399,15 @@ def reconcile_item_review(
             break
         rejected.update(incomplete)
         reject_relationship |= invalid_relationship
-    findings = [
-        replace(item, coverage="insufficient", summary="관련 작업의 검토 결과나 근거를 확인하지 못했습니다.")
-        if item.scope in rejected else item for item in findings
-    ]
+    for index, item in enumerate(findings):
+        if item.scope in rejected:
+            findings[index] = replace(
+                item, coverage="insufficient", summary="관련 작업의 검토 결과나 근거를 확인하지 못했습니다.",
+            )
+        elif item.coverage == "complete":
+            findings[index] = replace(item, assessments=OutlineReviewJudgment.accepted_batch(
+                tuple(accepted[key].assessment for key in requirements[item.scope]), structure,
+            ))
     relationship_complete = relationship is not None and relationship.coverage == "complete"
     closed_current = review.current_todo_id == plan.current_todo_id and updated.current_todo_id is None
     # Reuse only a qualified earlier relationship for completion attribution.

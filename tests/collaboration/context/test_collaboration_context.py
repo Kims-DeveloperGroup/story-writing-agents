@@ -4398,6 +4398,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         first_attempt = view.review.item_review_results[-1]
         self.assertEqual({item.scope: item.coverage for item in first_attempt.items},
                          {"intent": "insufficient", "reflection": "complete"})
+        self.assertEqual({item.scope: [(row.scope, row.satisfied, row.reason) for row in item.assessments]
+                          for item in first_attempt.items},
+                         {"intent": [], "reflection": [("reflection", True, "현재 본문을 확인했습니다.")]})
         self.assertEqual(view.text, applied_text)
         self.assertEqual(view.feedback.state, "failed")
         verified_reflection = next(item for item in view.review.scope_reviews if item.assessment.section == "reflection")
@@ -4605,9 +4608,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(view.evaluated_sha256, whole_digest)
         items = view.review.item_review_results
         frame = helper._frame()
-        checkpoint = decode_checkpoint(encode_checkpoint(frame))
+        encoded = encode_checkpoint(frame)
+        checkpoint = decode_checkpoint(encoded)
         self.assertEqual(checkpoint.review.item_review_results, items)
         self.assertEqual(checkpoint.review.item_review_results[-1].response_metadata, usage)
+        legacy_row = encoded["review"]["item_review_results"][-1]["items"][0]
+        del legacy_row["assessments"]
+        legacy_item, = decode_checkpoint(encoded).review.item_review_results[-1].items
+        self.assertEqual((legacy_item.summary, legacy_item.assessments), (legacy_row["summary"], ()))
         saved_review = encode_saved_review(frame, saved_outline_sha256=frame.draft_sha256)
         self.assertIsNotNone(saved_review)
         self.assertNotIn(b"response_metadata", saved_review)
