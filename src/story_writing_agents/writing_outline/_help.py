@@ -1199,12 +1199,13 @@ class OutlineHelp:
             for record in self._proposal_history
         ):
             raise OutlineStale("선택한 이전 제안을 확인할 수 없습니다.")
-        # All active conversation proposals remain discoverable. Retired
-        # record material requires an exact historical comparison selection,
-        # so recreating a title cannot revive its prior drafting context.
-        records = (record for record in self._proposal_history if not record.historical or (
-            record.id == action_id or answer is not None and record.id in answer
-        ))
+        # Verified active proposals remain available for general discussion.
+        # Historical ones require an exact comparison selection.
+        records = (
+            record for record in self._proposal_history
+            if record.history_record_id not in self._missing_history_records
+            and (not record.historical or record.id == action_id or answer is not None and record.id in answer)
+        )
         proposals = tuple({"edit": asdict(record.edit), "status": record.status, "reason": record.reason,
                            "work_key": record.work_key, **({"historical": True} if record.historical else {})}
                           for record in records)
@@ -2377,10 +2378,15 @@ class OutlineHelp:
                 if self._structure.preset is None or self._structure.problems:
                     raise OutlineError("Choose a valid outline structure in the preview before adding answers.")
                 if (
-                    type(answer_ids) is not tuple or not answer_ids
-                    or any(type(id_) is not str or id_ not in self._answers for id_ in answer_ids)
+                    type(answer_ids) is not tuple or not answer_ids or any(type(id_) is not str for id_ in answer_ids)
                     or len(set(answer_ids)) != len(answer_ids)
                 ):
+                    raise OutlineError("Choose one or more distinct answers from this outline conversation.")
+                unavailable = set(answer_ids) - self._answers.keys()
+                if unavailable:
+                    if any(ref.answer_id in unavailable and ref.record_id in self._missing_history_records
+                           for ref in self._history_refs):
+                        raise OutlineStale("이전 답변의 원문을 기록에서 확인할 수 없습니다. 답변을 다시 작성하세요.")
                     raise OutlineError("Choose one or more distinct answers from this outline conversation.")
                 answers = {id_: self._answers[id_] for id_ in answer_ids}
                 text = self._text

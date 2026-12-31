@@ -3719,6 +3719,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from threading import Event
         from unittest.mock import patch
 
+        from story_writing_agents.writing_outline import OutlineError
+
         initial = original.view()
         buffer = initial.original
         original.leave(initial.revision, initial.state_revision)
@@ -3806,6 +3808,13 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertIsNone(observed[key].response["displayed"])
         self.assertTrue(lost_author not in observed or observed[lost_author].request is None)
         self.assertEqual(observed[retained].request, healthy[retained].request)
+        view = current.view()
+        answer_id = next(ref.answer_id for ref in view.history_refs if ref.record_id == lost_author)
+        self.assertIsNotNone(answer_id)
+        self.assertIn(raw_history.request["answer_id"], {answer.id for answer in view.answers})
+        with self.assertRaises(OutlineError) as refused:
+            await current.add_answers(view.revision, (answer_id,), state_revision=view.state_revision)
+        self.assertEqual(str(refused.exception), "이전 답변의 원문을 기록에서 확인할 수 없습니다. 답변을 다시 작성하세요.")
         self.assertEqual(current.view().text, edited.text)
         current.close()
 
