@@ -2519,12 +2519,22 @@ from story_writing_agents.cli import main
 from story_writing_agents.errors import AdvisoryResponseTimeout
 from story_writing_agents.writing_advice import AdviceMessage, AdvicePurpose, WritingAdviceService
 from story_writing_agents.writing_editor import WritingEditor
+from story_writing_agents.writing_history import WritingHistoryStore
 from story_writing_agents.writing_outline_session_state import OutlineSessionState
 from story_writing_agents.writing_request_progress import mark_request_accepted, reasoning_activity_observer, request_progress_observer
 from story_writing_agents.writing_session import WritingSession
 
 attach, editor_event = WritingSession.__init__, WritingEditor.handle
+read_outline_records = WritingHistoryStore.read_outline_records
 persist_outline = OutlineSessionState._persist
+
+def fixture_outline_history(self, *args):
+    gate = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"])
+    with gate.with_suffix(".outline-reads").open("a", encoding="utf-8") as log:
+        log.write("read\\n")
+    hold_writing_operation("outline-history")
+    return read_outline_records(self, *args)
+
 def fixture_checkpoint(self, access, record):
     gate = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"])
     try:
@@ -2763,6 +2773,9 @@ async def outline_reply(turn, *, provider, model, effort, timeout_seconds, obser
     raise RuntimeError(f"Unexpected outline fixture phase {turn.phase}")
 
 async def fixture_outline(turn, **kwargs):
+    gate = Path(os.environ["STORY_TEST_WRITING_WAIT_GATE"])
+    with gate.with_suffix(".outline-plot").open("a", encoding="utf-8") as log:
+        log.write(str(turn.phase) + "\\n")
     reply = await outline_reply(turn, **kwargs)
     return plot_fixture_result(turn, reply) if turn.phase in ("guide", "review") else reply
 
@@ -2770,6 +2783,7 @@ WritingSession.__init__, WritingEditor.handle = delayed_attach, delayed_event
 WritingAdviceService.explain = fixture_explain
 WritingAdviceService.advise = fixture_advise
 writing_session_module.run_plot_outline = fixture_outline
+WritingHistoryStore.read_outline_records = fixture_outline_history
 OutlineSessionState._persist = fixture_checkpoint
 raise SystemExit(main())
 """
@@ -3635,20 +3649,56 @@ raise SystemExit(main())
         self.assertNotIn(clue, "\n".join(rows()))
         # Apply followed by Undo leaves a recoverable guide draft. Ordinary
         # Close preserves it; the separate Discard confirmation retires it.
-        select(tools, "전체 개요 작성")
-        click("전체 개요 작성", "임시 초안 복원됨")
-        process.wait_for_text("", readiness=lambda: not any(_cell_text("편집 잠김") in row for row in rows()))
-        wait("[개요]")
-        self._wait_pty_pane(process, outline_text, clue)
-        mark = process.output_mark()
-        process.resize(38, 12)
-        compact_wait, _, _, _ = self._v3_pty_controls(process, columns=38, height=12)
-        compact_wait("초안 복원됨. 편집기에서 저장하세요", after=mark)
-        mark = process.output_mark()
-        process.resize(100, 30)
-        wait("임시 초안 복원됨", after=mark)
-        self._wait_pty_pane(process, outline_text, clue, after=mark)
-        self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        reads, plots = gate.with_suffix(".outline-reads"), gate.with_suffix(".outline-plot")
+        before_reads = reads.read_bytes() if reads.exists() else b""
+        before_plots = plots.read_bytes()
+        started = gate.with_suffix(".started")
+        started.unlink(missing_ok=True)
+        gate.write_text("outline-history", encoding="utf-8")
+        status = "이전 대화를 불러오는 중"
+        try:
+            select(tools, "전체 개요 작성")
+            click("전체 개요 작성", "임시 초안 복원됨")
+            wait("[개요]")
+            self._wait_pty_pane(process, outline_text, clue)
+            process.wait_for_text(status, readiness=started.exists)
+
+            def wide_skeleton():
+                grid = rows()
+                for top, line in enumerate(grid[:-10]):
+                    first = re.search(r"(?<![.:])\.\.\.:::\.(?![.:])", line)
+                    if first is not None:
+                        groups = (("...:::.", "...:::" + "." * 23, "...:::" + "." * 14),
+                                  ("." * 5, "." * 22, "." * 16), ("." * 7, "." * 26, "." * 18))
+                        if all(grid[top + group * 4 + row].startswith(cells, first.start() + (7 if group == 1 else 0))
+                               for group, lines in enumerate(groups) for row, cells in enumerate(lines)):
+                            return True
+                return False
+
+            process.wait_for_text("", readiness=wide_skeleton)
+            mark = process.output_mark()
+            process.resize(38, 12)
+            compact_wait, compact_select, _, compact_rows = self._v3_pty_controls(process, columns=38, height=12)
+            compact_wait("초안 복원됨. 편집기에서 저장하세요", after=mark)
+            compact_select(b"\x1bOQ", "[플롯]")
+            compact_wait(status)
+            process.send_text(rejected)
+            process.send_bytes(b"\r")
+            for start_cell in (3, 11, 19):
+                line = "." * start_cell + "::::" + "." * (21 - start_cell)
+                process.wait_for_text("", readiness=lambda: any(
+                    re.search(r"(?<![.:])" + re.escape(line) + r"(?![.:])", row) for row in compact_rows()
+                ))
+            self.assertNotIn(_cell_text(rejected), "\n".join(compact_rows()))
+            self.assertEqual((reads.read_bytes(), plots.read_bytes()), (before_reads + b"read\n", before_plots))
+            mark = process.output_mark()
+            process.resize(100, 30)
+            wait("임시 초안 복원됨", after=mark)
+            self._wait_pty_pane(process, outline_text, clue, after=mark)
+            self._resume_writing_editor(process, lambda: process.send_bytes(b"\x1b"), wait)
+        finally:
+            gate.unlink(missing_ok=True)
+            started.unlink(missing_ok=True)
         select(tools, "전체 개요 작성")
         click("전체 개요 작성", "임시 초안 복원됨")
         process.wait_for_text("", readiness=lambda: not any(_cell_text("편집 잠김") in row for row in rows()))

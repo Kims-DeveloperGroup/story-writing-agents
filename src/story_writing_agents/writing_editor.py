@@ -163,7 +163,7 @@ class WritingEditorAuthentication(Protocol):
 
 @runtime_checkable
 class WritingEditorOutline(Protocol):
-    def open_outline_help(self, buffer: str, *, path: str) -> OutlineHelp: ...
+    def open_outline_help(self, buffer: str, *, path: str, defer_history: bool = False) -> OutlineHelp: ...
 
 
 class WritingEditorConversations(Protocol):
@@ -383,13 +383,14 @@ class WritingEditor:
     def _outline_transcript(self, help_: OutlineHelp) -> tuple[dict[str, object], ...]:
         if not isinstance(self._commands, HistoryQuery):
             return ()
+        restore = getattr(self._commands, "restore_outline_history", None)
+        restored = restore(help_) if callable(restore) else None
         view = help_.view()
         refs = {ref.record_id: ref for ref in view.history_refs}
         proposals = {record.history_record_id: record for record in view.proposal_history if record.history_record_id}
-        restore = getattr(self._commands, "restore_outline_history", None)
-        if callable(restore):
+        if restored is not None:
             rows = []
-            for item in restore(help_).records:
+            for item in restored.records:
                 ref = refs.get(item.entry.record_id)
                 proposal = proposals.get(item.entry.record_id)
                 if ref is not None or proposal is not None:
@@ -722,12 +723,17 @@ class WritingEditor:
         help_ = None
         failure = ""
         persistence_warning = ""
+        deferred = callable(getattr(self._outline, "restore_outline_history", None))
         try:
             if screen is None or screen.help.closed:
-                help_ = self._outline.open_outline_help(buffer.text, path=path)
+                if deferred:
+                    help_ = self._outline.open_outline_help(buffer.text, path=path, defer_history=True)
+                else:
+                    help_ = self._outline.open_outline_help(buffer.text, path=path)
                 screen = OutlineTerminalSession(
                     help_, lambda: self._state.buffer.text, self._set_history_warning,
                     history_reader=lambda: self._outline_transcript(help_),
+                    defer_history=deferred,
                     reference_inventory=self._workspace.available_references,
                 )
                 self._outline_screen = screen
@@ -749,7 +755,10 @@ class WritingEditor:
                 notices = getattr(help_, "persistence_notices", None)
                 if callable(notices):
                     labels = {"checkpoint": "개요 체크포인트", "saved_review": "저장된 검토", "recovery": "복구"}
-                    persistence_warning = " ".join(f"{labels[item.area]}: {item.message}" for item in notices())
+                    persistence_warning = " ".join(
+                        f"{labels[item.area]}: {item.message}" for item in notices()
+                        if not deferred or item.code not in ("history_incomplete", "history_unavailable")
+                    )
         if replacement is None or replacement == buffer.text:
             warning = " ".join(part for part in (failure, persistence_warning) if part)
             if warning:

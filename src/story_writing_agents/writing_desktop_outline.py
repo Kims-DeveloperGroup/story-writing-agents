@@ -7,20 +7,24 @@ import re
 from collections.abc import Awaitable, Callable
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, replace
 from threading import Lock
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from .writing_artifacts import MAX_REFERENCE_COUNT, ArtifactLineRange, ArtifactReference
 from .writing_commands import AuthoringTarget
-from .writing_history_presentation import plot_response_payload, warning_payload, warning_text
+from .writing_history_presentation import outline_dialogue_turn, plot_response_payload, warning_payload, warning_text
 from .writing_outline import (
-    OutlineBusy, OutlineError, OutlineGuidance, OutlineHelp, OutlinePersistenceNotice,
+    OutlineBusy, OutlineError, OutlineGuidance, OutlineHelp, OutlineHistoryRequest, OutlinePersistenceNotice,
     OutlinePreset, OutlineSelectionUnavailable, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
 )
 from .writing_request_auth import RequestAuthentication
 from .writing_request_progress import RequestProgress
 from .writing_ui_text import display_notice, idea_author_evidence, response_metadata_payload
+
+if TYPE_CHECKING:
+    from .writing_outline_session_state import OutlineHistoryResult
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -28,6 +32,7 @@ OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
 _OPERATIONS = {
     "start": {"path", "buffer"},
     "view": set(),
+    "history": {"group_id", "before"},
     "document": {"source"},
     "references": set(),
     "reference-source": {"path"},
@@ -70,6 +75,11 @@ _OPERATIONS = {
 _WRITES = {"add", "transform"}
 _EVALUATIONS = {"reevaluate", "confirm-completion"}
 _AUTO_GUIDE = "auto-guide"
+_HISTORY_COMMANDS = {
+    "guide", "discuss", "propose", "add", "apply-edit", "preview-edit", "reject-edit", "follow-up",
+    "reevaluate", "review-items", "start-todo", "retry-auto-guide", "retry-request",
+    "resume-work", "confirm-completion", "transform",
+}
 _EVALUATION_MESSAGE = "플롯 및 구성 설계에서 개요를 평가 중입니다. 끝나면 편집을 계속할 수 있습니다."
 _WRITE_MESSAGE = "플롯 및 구성 설계에서 개요를 업데이트 중입니다. 끝나면 편집을 계속할 수 있습니다."
 _ExecutionContext = Callable[[], AbstractContextManager[None]]
@@ -123,11 +133,26 @@ class _PlotJob:
                 loop.call_soon_threadsafe(task.cancel)
 
 
+@dataclass(slots=True)
+class _DialogueJob:
+    guide: OutlineHelp
+    selection: OutlineHistoryRequest
+    future: Future[OutlineHistoryResult]
+
+
 class DesktopOutline:
     """Keep provider work off the desktop request loop while serving the draft."""
 
-    def __init__(self, open_help: Callable[..., OutlineHelp]) -> None:
+    def __init__(
+        self, open_help: Callable[..., OutlineHelp],
+        restore_history: Callable[[OutlineHelp], OutlineHistoryResult] | None = None,
+    ) -> None:
         self._open_help = open_help
+        self._restore_history = restore_history
+        self._dialogue_worker = ThreadPoolExecutor(max_workers=2, thread_name_prefix="story-outline-history")
+        self._dialogue_job: _DialogueJob | None = None
+        self._defer_history = False
+        self._history_waiting = False
         self._help: OutlineHelp | None = None
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-outline")
         self._job: _PlotJob | None = None
@@ -140,7 +165,9 @@ class DesktopOutline:
             self._help.close()
             self._help = None
         self._retire_job()
+        self._retire_dialogue()
         self._worker.shutdown(wait=False, cancel_futures=True)
+        self._dialogue_worker.shutdown(wait=False, cancel_futures=True)
 
     def active_guide(self, group_id: str) -> OutlineHelp | None:
         """Return the attached guide for this exact active group."""
@@ -164,6 +191,73 @@ class DesktopOutline:
                 record["proposal_id"] = proposal.id
         return records
 
+    def _retire_dialogue(self) -> None:
+        job, self._dialogue_job = self._dialogue_job, None
+        if job is not None:
+            job.future.cancel()
+        self._history_waiting = False
+
+    def _poll_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
+        guide = self.active_guide(group_id)
+        restore = self._restore_history
+        if guide is None or restore is None or not self._defer_history:
+            return {"history_state": "retired", "turns": [], "next_cursor": None}
+        request = guide.history_request()
+        if request is None:
+            return {"history_state": "pending", "turns": [], "next_cursor": None}
+        # Text edits leave this selection intact. Authority or record changes
+        # start a fresh worker read, still backed by the guide's section cache.
+        selection = replace(request, draft_revision=0)
+        job = self._dialogue_job
+        if job is None or job.guide is not guide or job.selection != selection:
+            if job is not None:
+                job.future.cancel()
+            job = _DialogueJob(guide, selection, self._dialogue_worker.submit(restore, guide))
+            self._dialogue_job = job
+        if not job.future.done():
+            return {"history_state": "pending", "turns": [], "next_cursor": None}
+
+        result = job.future.result()
+        if result.state in ("pending", "retired"):
+            self._dialogue_job = None
+            return {"history_state": result.state, "turns": [], "next_cursor": None}
+        page = self._dialogue_page(group_id, result, before)
+        if page["next_cursor"] is None:
+            self._history_waiting = False
+            page["snapshot"] = self._state(guide)
+            page["missing_record_ids"] = sorted(result.missing)
+        return {"history_state": result.state, **page}
+
+    def legacy_dialogue(self, group_id: str, before: str | None) -> dict[str, object] | None:
+        """Serve the synchronous contract only for a guide opened in that mode."""
+        guide = self.active_guide(group_id)
+        if guide is None or self._restore_history is None:
+            return None
+        if self._defer_history:
+            return {"turns": [], "next_cursor": None}
+        return self._dialogue_page(group_id, self._restore_history(guide), before)
+
+    def _dialogue_page(
+        self, group_id: str, result: OutlineHistoryResult, before: str | None,
+    ) -> dict[str, object]:
+        active = self.dialogue_records(group_id)
+        if active is None or result.state in ("pending", "retired", "unavailable"):
+            return {"turns": [], "next_cursor": None}
+        records = [item for item in reversed(result.records) if item.entry.record_id in active]
+        start = 0
+        if before is not None:
+            for index, item in enumerate(records):
+                if item.entry.record_id == before:
+                    start = index + 1
+                    break
+            else:
+                raise OutlineStale("대화 목록이 바뀌었습니다. 현재 대화를 새로 확인하세요.")
+        selected = records[start:start + 24]
+        return {
+            "turns": [outline_dialogue_turn(item, **active[item.entry.record_id]) for item in selected],
+            "next_cursor": selected[-1].entry.record_id if start + len(selected) < len(records) else None,
+        }
+
     def dispatch(self, data: dict[str, object]) -> dict[str, object]:
         action, args = data["operation"], data["arguments"]
         if not isinstance(action, str) or action not in _OPERATIONS or not isinstance(args, dict):
@@ -171,7 +265,7 @@ class DesktopOutline:
         required = _OPERATIONS[action]
         optional = {"state_revision"} if "revision" in required else set()
         if action == "start":
-            optional.update(("auto_continue", "item_review"))
+            optional.update(("auto_continue", "item_review", "defer_history"))
         if action == "apply-edit":
             optional.add("review_items")
         if action == "propose":
@@ -185,11 +279,19 @@ class DesktopOutline:
         if not required <= args.keys() <= required | optional:
             raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         if action == "start":
-            if type(args.get("item_review", False)) is not bool or type(args.get("auto_continue", False)) is not bool:
+            if any(type(args.get(key, False)) is not bool for key in ("item_review", "auto_continue", "defer_history")):
                 raise OutlineError("개요 검토 모드를 확인하세요.")
             if self._job is not None or (self._help is not None and not self._help.closed):
                 raise OutlineBusy("개요 작성 지원 세션이 이미 열려 있습니다. 현재 화면으로 돌아가세요.")
-            self._help = self._open_help(_text(args["buffer"]), path=_text(args["path"]))
+            self._retire_dialogue()
+            self._defer_history = args.get("defer_history", False)
+            if self._defer_history and self._restore_history is None:
+                raise OutlineError("개요 대화 복원을 시작할 수 없습니다.")
+            self._help = self._open_help(
+                _text(args["buffer"]), path=_text(args["path"]),
+                **({"defer_history": True} if self._defer_history else {}),
+            )
+            self._history_waiting = self._defer_history and self._help.history_state == "pending"
             self._help.enable_request_retries()
             if args.get("item_review", False):
                 self._help.enable_item_review()
@@ -197,6 +299,8 @@ class DesktopOutline:
                 self._help.enable_auto_continuation()
             self._settled_request = None
             return self._state(self._help, include_references=True)
+        if action == "history":
+            return self._poll_dialogue(_text(args["group_id"]), _optional_text(args["before"]))
         help_session = self._help
         if help_session is None:
             raise OutlineError("먼저 개요 작성 지원을 여세요.")
@@ -217,6 +321,8 @@ class DesktopOutline:
             metadata = help_session.reference_source_metadata(_text(args["path"]))
             return {"sha256": None, "lines": None} if metadata is None else {"sha256": metadata[0], "lines": metadata[1]}
 
+        if self._history_waiting and action in _HISTORY_COMMANDS:
+            raise OutlineBusy("이전 대화를 불러오는 중입니다.")
         revision = args["revision"]
         if type(revision) is not int:
             raise OutlineError("현재 개요 버전을 선택하세요.")
@@ -330,6 +436,7 @@ class DesktopOutline:
                 buffer = help_session.apply_to_editor(revision, _text(args["buffer"]), **expected)
                 self._help = None
                 self._retire_job()
+                self._retire_dialogue()
                 return {"buffer": buffer, **self._warnings(help_session)}
             case "reevaluate":
                 self._launch(action, lambda: help_session.reevaluate(revision, state_revision))
@@ -411,9 +518,11 @@ class DesktopOutline:
                 self._launch(action, lambda: help_session.confirm_completion(revision, state_revision))
             case "resolve-recovery":
                 help_session.resolve_recovery(revision, state_revision, _text(args["choice"]), _text(args["buffer"]))
+                self._history_waiting = self._defer_history and help_session.history_state == "pending"
                 if help_session.closed:
                     self._help = None
                     self._retire_job()
+                    self._retire_dialogue()
                     return {"closed": True, **self._warnings(help_session)}
             case "retry-checkpoint":
                 help_session.retry_checkpoint(revision, state_revision)
@@ -424,6 +533,7 @@ class DesktopOutline:
                     help_session.discard(revision, **expected)
                 self._help = None
                 self._retire_job()
+                self._retire_dialogue()
                 return self._warnings(help_session)
         return self._state(help_session, include_references=action == "resolve-recovery")
 
@@ -587,6 +697,8 @@ class DesktopOutline:
         evaluating = view.evaluating or (self._job is not None and self._job.evaluating)
         return {
             "history_group_id": session.history_group_id,
+            **({"history_state": "pending" if self._history_waiting else session.history_state}
+               if self._defer_history else {}),
             **({"reference_selections": self._reference_statuses(session)} if include_references else {}),
             "pending": operation,
             "queued_review": self._queued_review[0] if self._queued_review else None,
