@@ -22,7 +22,7 @@ from .writing_history_presentation import plot_response_payload, warning_text
 from .writing_ui_text import display_notice, progress_label, status_label
 from .writing_outline_terminal_layout import OutlineFrame, OutlinePicker
 from .writing_outline_terminal_review import idea_actions, ordered_todos, section_name, selected_todo, todo_actions
-from .writing_outline_terminal_view import OutlinePresentation
+from .writing_outline_terminal_view import RESTORED_OUTLINE_START, OutlinePresentation
 from .writing_request_progress import RequestProgress
 
 if TYPE_CHECKING:
@@ -33,6 +33,8 @@ _Move = frozenset(("left", "right", "up", "down", "home", "end", "page_up", "pag
 _DOCUMENT_PANES = frozenset(("draft", "original", "conversion", "before", "after", "recovered",
                              "context", "sections", "warnings"))
 _ExecutionContext = Callable[[], AbstractContextManager[None]]
+_HISTORY_PHASE_SECONDS = 0.8
+_HISTORY_POLL_SECONDS = 0.1
 
 
 class _PlotWorker:
@@ -183,6 +185,7 @@ class OutlineTerminalSession:
         on_history_warning: Callable[[str], None] | None = None, *,
         transcript: tuple[tuple[str, str], ...] = (),
         history_reader: Callable[[], tuple[dict[str, object], ...]] | None = None,
+        defer_history: bool = False,
         reference_inventory: Callable[[], tuple[ArtifactReference, ...]] | None = None,
     ) -> None:
         self.help = help_
@@ -222,9 +225,16 @@ class OutlineTerminalSession:
         self.last_guidance = view.guidance
         self.transcript: list[tuple[str, str]] = list(transcript)
         self._history_reader = history_reader
+        self._defer_history = defer_history and history_reader is not None
+        self._history_pending = self._defer_history and self.help.history_state == "pending"
+        self._history_future: Future[tuple[dict[str, object], ...]] | None = None
+        self._history_motion_start: float | None = None
+        self._history_scrolled = False
+        self._history_problem: str | None = None
+        self._initial_evaluation_revision: int | None = None
         self._reference_inventory = reference_inventory
         self._reference_count = None if reference_inventory is None else len(self.help.reference_selections())
-        self.dialogue = history_reader() if history_reader is not None else ()
+        self.dialogue = history_reader() if history_reader is not None and not self._defer_history else ()
         self._live_responses: dict[str, dict[str, object]] = {}
         self._opened = False
         self.suspended = False
@@ -245,6 +255,12 @@ class OutlineTerminalSession:
 
     def close(self) -> None:
         self._queued_review = None
+        self._initial_evaluation_revision = None
+        self._history_pending = False
+        self._history_motion_start = None
+        if self._history_future is not None:
+            self._history_future.cancel()
+            self._history_future = None
         if self.job is not None:
             self.job.progress.close()
         self.worker.close()
@@ -295,6 +311,89 @@ class OutlineTerminalSession:
         preference = getattr(self.host, "reduced_motion", None)
         return None if callable(preference) and preference() is not False else int(monotonic() * 5)
 
+    def _restoration_phase(self, view: OutlineView, bounds: tuple[int, int]) -> int:
+        columns, rows = bounds
+        visible = (columns >= 34 and rows >= 9 and (self.tab == "guide" or columns >= 100 and rows >= 20))
+        if not self._history_pending or self.picker is not None or view.recovery == "conflict" or not visible:
+            self._history_motion_start = None
+            return 0
+        preference = getattr(self.host, "reduced_motion", None)
+        if callable(preference) and preference() is not False:
+            self._history_motion_start = None
+            return 0
+        now = monotonic()
+        if self._history_motion_start is None:
+            self._history_motion_start = now
+        return int((now - self._history_motion_start) / _HISTORY_PHASE_SECONDS) % 3
+
+    def _read_event(self, frame: OutlineFrame, history_phase: int) -> str | None:
+        read_before = getattr(self.host, "read_event_before", None)
+        future = self._history_future
+        if future is None or not callable(read_before):
+            return self.host.read_event()
+        # Poll the worker without rebuilding a same-phase frame on every idle interval.
+        while not future.done() and self._restoration_phase(frame.view, frame.bounds) == history_phase:
+            timeout = _HISTORY_POLL_SECONDS
+            if self._history_motion_start is not None:
+                elapsed = monotonic() - self._history_motion_start
+                timeout = min(timeout, _HISTORY_PHASE_SECONDS - elapsed % _HISTORY_PHASE_SECONDS)
+            event = read_before(timeout)
+            if event != "idle" or self.host.terminal_size() != frame.bounds:
+                return event
+        return "idle"
+
+    def _start_history(self) -> None:
+        reader = self._history_reader
+        if not self._history_pending or reader is None or self._history_future is not None:
+            return
+        future: Future[tuple[dict[str, object], ...]] = Future()
+        self._history_future = future
+
+        def read() -> None:
+            if not future.set_running_or_notify_cancel():
+                return
+            try:
+                future.set_result(reader())
+            except BaseException as error:
+                future.set_exception(error)
+
+        Thread(target=read, name="story-outline-history", daemon=True).start()
+
+    def _settle_history(self) -> None:
+        future = self._history_future
+        if future is None or not future.done():
+            return
+        self._history_future = None
+        self._history_pending = False
+        self._history_motion_start = None
+        if self.help.closed:
+            return
+        try:
+            self.dialogue = future.result()
+        except (CancelledError, OSError, RuntimeError, ValueError):
+            self._history_problem = "이전 대화를 불러오지 못했습니다."
+        else:
+            state = self.help.history_state
+            if state == "partial":
+                self._history_problem = "이전 대화 일부를 불러오지 못했습니다."
+            elif state == "unavailable":
+                self._history_problem = "이전 대화를 불러오지 못했습니다."
+        # Restoring stored guidance never overrides a position chosen by the reader.
+        self.last_guidance = self.help.view().guidance
+        if self.dialogue and not self._history_scrolled and self._first_response is None:
+            self._first_response = RESTORED_OUTLINE_START
+
+    def _after_first_editable_paint(self, frame: OutlineFrame) -> None:
+        view = frame.view
+        if self.picker is not None or view.recovery == "conflict" or not frame.panes:
+            return
+        if self._history_pending:
+            self._start_history()
+            return
+        revision, self._initial_evaluation_revision = self._initial_evaluation_revision, None
+        if revision == view.revision and view.needs_initial_evaluation and not view.work_paused:
+            self._reevaluate(view, initial=True)
+
     def run(self, host: EditorTerminal, theme: MenuTheme) -> str | None:
         self.host, self.theme = host, theme
         self.suspended = False
@@ -304,10 +403,13 @@ class OutlineTerminalSession:
                 self._open(self.help.view())
                 self._opened = True
             while not self.finished and not self.suspended:
+                self._settle_history()
                 self._settle()
                 view = self.help.view()
                 self._synchronize(view)
-                frame = self._paint_frame(view)
+                bounds = self.host.terminal_size()
+                history_phase = self._restoration_phase(view, bounds)
+                frame = self._paint_frame(view, bounds, history_phase)
                 if "guide" in frame.line_heights:
                     self._guide_viewport = (frame.line_heights["guide"], frame.line_tails["guide"])
                 if any(pane.name == "todo" for pane in frame.panes):
@@ -323,7 +425,8 @@ class OutlineTerminalSession:
                     self.host.present(frame.canvas.render())
                 if frame.shown_response_start == self._first_response:
                     self._first_response = None
-                event = self.host.read_event()
+                self._after_first_editable_paint(frame)
+                event = self._read_event(frame, history_phase)
                 if event in (None, "key\teof"):
                     break
                 if self.host.terminal_size() != frame.bounds:
@@ -335,7 +438,7 @@ class OutlineTerminalSession:
                 self.close()
         return self.result
 
-    def _paint_frame(self, view: OutlineView) -> OutlineFrame:
+    def _paint_frame(self, view: OutlineView, bounds: tuple[int, int], history_phase: int) -> OutlineFrame:
         progress = self.job.progress.snapshot() if self.job else None
         presentation = OutlinePresentation(
             tab=self.tab, document_tab=self.document_tab, todo_expanded=self.todo_expanded,
@@ -361,8 +464,10 @@ class OutlineTerminalSession:
             reasoning_summary=progress["reasoning_summary"] if progress else "",
             interrupting=self.interrupting, guide_viewport=self._guide_viewport, first_response=self._first_response,
             reference_count=self._reference_count,
+            history_pending=self._history_pending, history_phase=history_phase,
+            history_problem=self._history_problem,
         )
-        return presentation.paint(view, self.host.terminal_size(), self.theme, self.host.color_enabled())
+        return presentation.paint(view, bounds, self.theme, self.host.color_enabled())
 
     def _open(self, view: OutlineView) -> None:
         """Initial evaluation belongs to opening a chosen source, never to painting/editing."""
@@ -373,7 +478,9 @@ class OutlineTerminalSession:
             if view.can_preview and not view.preview_open and not view.structure.blank:
                 view = self.help.open_preview(view.revision, **_expected(view))
             self._set_pane("draft" if view.preview_open else "guide")
-            if view.needs_initial_evaluation and not view.work_paused:
+            if self._defer_history:
+                self._initial_evaluation_revision = view.revision
+            elif view.needs_initial_evaluation and not view.work_paused:
                 self._reevaluate(view, initial=True)
         except ValueError as error:
             self.notice = display_notice(str(error))
@@ -414,7 +521,9 @@ class OutlineTerminalSession:
                 self.tab = "draft"
         if view.guidance != self.last_guidance:
             self.last_guidance = view.guidance
-            if self._guide_viewport is None or self.scroll.get("guide", 0) >= self._guide_viewport[1]:
+            if not self._history_pending and (
+                self._guide_viewport is None or self.scroll.get("guide", 0) >= self._guide_viewport[1]
+            ):
                 self.scroll["guide"] = 1_000_000
         if self.selected_todo not in {todo.id for todo in view.todos}:
             self.selected_todo = view.current_todo_id or view.recommended_todo_id or (
@@ -456,6 +565,8 @@ class OutlineTerminalSession:
             if notice and notice not in messages and not (locked and notice.startswith("플롯 상태: ")):
                 messages.append(notice)
         for item in view.persistence_notices:
+            if self._defer_history and item.code in ("history_incomplete", "history_unavailable"):
+                continue
             label = {"checkpoint": "임시 작업", "saved_review": "저장된 검토", "recovery": "복구"}[item.area]
             messages.append(f"{label}: {item.message}")
         return messages
@@ -486,7 +597,9 @@ class OutlineTerminalSession:
         try:
             if target is not None and target.startswith("field:"):
                 pane = target.removeprefix("field:")
-                if (pane == "draft" and self._locked(view)) or (pane == "guide" and (self.job is not None or view.work_paused)):
+                if (pane == "draft" and self._locked(view)) or (
+                    pane == "guide" and (self._history_pending or self.job is not None or view.work_paused)
+                ):
                     return
                 if pane != "reason":
                     self._set_pane(pane)
@@ -510,7 +623,7 @@ class OutlineTerminalSession:
                 elif event in ("key\tpage_up", "key\tpage_down"):
                     step = max(1, min(4, frame.line_heights.get("guide", 4)))
                     self._scroll_pane("guide", step if event.endswith("down") else -step)
-                elif self.job is None and self._mutable(view) and not view.work_paused:
+                elif not self._history_pending and self.job is None and self._mutable(view) and not view.work_paused:
                     _edit_field(self.reply, event, writable=True, multiline=False)
             elif self.tab == "todo":
                 if event in ("key\tup", "key\tdown"):
@@ -578,7 +691,15 @@ class OutlineTerminalSession:
                 self.requested_section = None
                 self.caret_requested = True
         else:
-            self.scroll[pane] = max(0, self.scroll.get(pane, 0) + amount)
+            offset = self.scroll.get(pane, 0)
+            if pane == "guide" and self._history_pending and self._guide_viewport is not None:
+                _, tail = self._guide_viewport
+                offset = min(offset, tail)
+                updated = max(0, min(tail, offset + amount))
+                self._history_scrolled = self._history_scrolled or offset != updated
+                self.scroll[pane] = updated
+            else:
+                self.scroll[pane] = max(0, offset + amount)
 
     def _draft_input(self, event: str, view: OutlineView) -> None:
         if self._locked(view):
@@ -863,6 +984,7 @@ class OutlineTerminalSession:
             self.picker = OutlinePicker("actions", "개요 원본 선택", choices, view)
             return
         choices: list[tuple[str, str]] = []
+        can_ask = self.job is None and not self._history_pending and not view.work_paused
         if self.job is not None and not self.interrupting:
             choices.append(("interrupt", "플롯 요청 중단"))
         if self._reference_inventory is not None:
@@ -877,27 +999,28 @@ class OutlineTerminalSession:
                 choices.append(("resume_work", "작업 재개"))
             elif not view.work_paused:
                 choices.append(("finish_work", "작업 마치기"))
-                if self.job is None:
+                if can_ask:
                     choices.append(("confirm_completion", "완료 확인"))
         if view.can_preview and not view.preview_open and self._mutable(view):
             choices.append(("open_draft", "초안 열기"))
-        if self.job is None and self._mutable(view):
-            if not view.work_paused and view.preview_open and view.answers and view.preset is not None and not view.structure.problems:
+        if can_ask and self._mutable(view):
+            if view.preview_open and view.answers and view.preset is not None and not view.structure.problems:
                 choices.append(("answers", "답변 추가"))
-            if not view.work_paused:
-                choices.extend((("ask", "플롯에 질문"), ("reevaluate", "재평가")))
-                if view.feedback_pending:
-                    choices.append(("follow_up", "다시 검토"))
-                if view.preview_open:
-                    choices.append(("request_edit", "편집 요청"))
-            if not view.work_paused and not view.structure.blank and (view.preset is None or view.structure.problems):
+            choices.extend((("ask", "플롯에 질문"), ("reevaluate", "재평가")))
+            if view.feedback_pending:
+                choices.append(("follow_up", "다시 검토"))
+            if view.preview_open:
+                choices.append(("request_edit", "편집 요청"))
+            if not view.structure.blank and (view.preset is None or view.structure.problems):
                 choices.append(("convert", "개요 변환"))
         if self._mutable(view):
             if view.proposed_edit is not None and self.job is None and not view.work_paused:
-                choices.extend((("apply_edit", "제안 적용"), ("preview_edit", "변경 전/후 미리보기"),
-                                ("discuss", "추가 논의"), ("reject_edit", "제안 거절")))
+                choices.extend((("apply_edit", "제안 적용"), ("preview_edit", "변경 전/후 미리보기")))
+                if can_ask:
+                    choices.append(("discuss", "추가 논의"))
+                choices.append(("reject_edit", "제안 거절"))
             if view.switch_suggestion is not None:
-                if self.job is None and not view.work_paused:
+                if can_ask:
                     choices.append(("switch", "유형 변경"))
                 choices.append(("decline", "현재 유형 유지"))
             if view.structure.blank and view.can_preview:
@@ -921,7 +1044,7 @@ class OutlineTerminalSession:
                 ))
         choices.extend((("todo", "항목과 할 일"), ("sections", "항목 상태"),
                         ("context", "작업 맥락"), ("original", "시작 개요")))
-        if self.tab == "context" and self.job is None and not view.work_paused:
+        if self.tab == "context" and can_ask:
             choices.append(("correct_context", "플롯으로 맥락 수정"))
         if view.working_context.ideas and self._mutable(view):
             choices.append(("ideas", "아이디어 결정"))
@@ -1011,7 +1134,10 @@ class OutlineTerminalSession:
                 self.selected_section = self.requested_section = None
                 self.caret_requested = False
                 self.reveal_section = True
-                self.dialogue = self._history_reader() if self._history_reader is not None else ()
+                self._history_pending = self._defer_history and self.help.history_state == "pending"
+                self._history_scrolled = False
+                self._history_problem = None
+                self.dialogue = self._history_reader() if self._history_reader and not self._defer_history else ()
                 self._live_responses.clear()
                 if self._reference_inventory is not None:
                     self._reference_count = len(self.help.reference_selections())
@@ -1063,7 +1189,7 @@ class OutlineTerminalSession:
             identity = choice.removeprefix("proposal_record:")
             if any(record.id == identity for record in view.proposal_history):
                 actions = [(f"compare_proposal:{identity}", "미리보기")]
-                if self.job is None and not view.work_paused:
+                if self.job is None and not self._history_pending and not view.work_paused:
                     actions.append((f"discuss_proposal:{identity}", "추가 논의"))
                     if any(record.proposal_id == identity for record in view.pending_feedback):
                         actions.append((f"retry_feedback:{identity}", "다시 검토"))
@@ -1082,7 +1208,9 @@ class OutlineTerminalSession:
             if choice in dict(idea_actions(view, identity)):
                 self.picker = OutlinePicker("idea_reason", "아이디어 결정", (), view,
                                             reason=TextInput(multiline=False), idea_id=identity, decision=action)
-        elif choice in ("request_edit", "correct_context") and self.job is None and not view.work_paused:
+        elif choice in ("request_edit", "correct_context") and (
+            self.job is None and not self._history_pending and not view.work_paused
+        ):
             if view.structure.structured and choice == "request_edit":
                 self.requested_section = self._focus(view)
                 self.caret_requested = False
@@ -1092,7 +1220,7 @@ class OutlineTerminalSession:
             self._set_pane("guide")
             self.request_edit = choice == "request_edit"
         elif choice == "discuss" or choice.startswith("discuss_proposal:"):
-            if self.job is None and not view.work_paused:
+            if self.job is None and not self._history_pending and not view.work_paused:
                 identity = view.proposed_edit.id if choice == "discuss" and view.proposed_edit else choice.removeprefix("discuss_proposal:")
                 if any(record.id == identity for record in view.proposal_history):
                     self.picker = OutlinePicker("discussion", "추가 논의", (
@@ -1268,7 +1396,7 @@ class OutlineTerminalSession:
 
     def _send(self, view: OutlineView) -> None:
         text = self.reply.text
-        if self.job is not None or view.work_paused or not text.strip() or not self._mutable(view):
+        if self._history_pending or self.job is not None or view.work_paused or not text.strip() or not self._mutable(view):
             return
         if self.request_edit:
             focus = self._focus(view) if view.structure.structured else None
@@ -1298,7 +1426,7 @@ class OutlineTerminalSession:
         writing: bool = False, sent: str | None = None, focus: str | None = None, proposal_id: str | None = None,
         execution_context: _ExecutionContext | None = None,
     ) -> None:
-        if self.job is not None or view.work_paused or not self._mutable(view):
+        if self._history_pending or self.job is not None or view.work_paused or not self._mutable(view):
             return
         context = self.help.capture_plot_execution() if execution_context is None else execution_context
         self.notice = None

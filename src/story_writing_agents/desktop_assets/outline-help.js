@@ -70,6 +70,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const transcript = element("outline-transcript");
   const dialogue = element("outline-dialogue");
   const guideScroll = element("outline-guide-scroll");
+  const historyLoader = element("outline-history-loader");
   const dialogueJump = element("outline-dialogue-jump");
   const proposalCard = element("outline-edit-review");
   const proposalFallback = element("outline-proposal-fallback");
@@ -88,6 +89,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const pendingProvider = s => Boolean(s.pending || providerAction(s, s.action) ||
     (s.opening && s.view?.needs_initial_evaluation));
   const conflict = s => s.view?.recovery === "conflict";
+  const restoringHistory = s => Boolean(s.historyDeferred && !s.historyReady && s.historyGroup && !conflict(s));
+  const historyCommand = (s, action) => providerAction(s, action) || ["apply-edit", "preview-edit",
+    "reject-edit", "resume-work", "confirm-completion"].includes(action);
   const structuredMode = s => s.draftMode === "structured";
   const editorNode = (s, key) => s.editorNodes.get(key);
   const editorPath = (s, key) => structuredEditor.path(key) || sectionName(s, key);
@@ -980,7 +984,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function openOpinion(s, mode, id, source) {
     const record = cardRecord(s, id);
-    if (!record || s.opinion || busy(s) || s.pending || conflict(s) || s.referencePicker ||
+    if (!record || s.opinion || busy(s) || s.pending || restoringHistory(s) || conflict(s) || s.referencePicker ||
         draftComposition(s) || s.composingReply || (mode === "reject" && !proposalCurrent(s, id))) return;
     s.opinion = { mode, id, edit: record.edit, source, draft: reply.value, requestEdit: s.requestEdit,
       todoId: s.view.current_todo_id, scope: s.view.current_section };
@@ -1019,7 +1023,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function submitReply(omit = false) {
     const s = current;
     const hasText = Boolean(reply.value.trim());
-    if (!s?.view || busy(s) || s.pending || conflict(s) || s.referencePicker ||
+    if (!s?.view || busy(s) || s.pending || restoringHistory(s) || conflict(s) || s.referencePicker ||
         draftComposition(s) || s.composingReply || (omit ? hasText : !hasText)) return;
     const text = omit ? null : reply.value;
     if (s.opinion) {
@@ -1457,8 +1461,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     ];
   }
 
+  function visibleProposalRecords(s) {
+    return (s.view?.proposal_history || []).filter(record => !record.history_record_id ||
+      (!restoringHistory(s) && !s.missingHistoryRecords.has(record.history_record_id)));
+  }
+
   function drawTranscript(s) {
-    const records = s.view?.proposal_history || [];
+    const records = visibleProposalRecords(s);
     const itemReviews = new Map((s.view?.item_review?.results || []).map(item => [item.id, item]));
     const changed = s.view?.item_review?.changed || [];
     const latestCompleted = new Map([...itemReviews.values()].flatMap(result => result.items
@@ -1672,29 +1681,53 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         control.dataset.outlineRetryId === retryFocus)?.focus({ preventScroll: true });
     }
     for (const control of transcript.querySelectorAll("[data-outline-proposal-control], [data-outline-retry-id]")) {
-      control.disabled = busy(s) || Boolean(s.pending || s.opinion) || conflict(s);
+      control.disabled = busy(s) || Boolean(s.pending || s.opinion) || restoringHistory(s) || conflict(s);
     }
   }
 
   function loadDialogue(s) {
-    if (!s.historyGroup) return;
+    if (!s.historyGroup || (s.historyDeferred && (!s.historyArmed || conflict(s)))) return;
     const key = JSON.stringify([s.historyGroup, s.view?.history_refs, s.settledRequestId,
       (s.view?.proposal_history || []).map(item => item.history_record_id)]);
     if (key === s.historyLoadKey) return;
+    clearTimeout(s.historyPoll);
     s.historyLoadKey = key;
     const group = s.historyGroup;
     const previous = [];
-    (async () => {
-      let before = null;
+    let before = null;
+    let historySnapshot;
+    let missingRecords;
+    const isCurrent = () => live(s) && s.historyLoadKey === key;
+    const read = async () => {
+      let outcome;
       try {
         do {
-          const data = await request("editor-outline-dialogue", { group_id: group, before });
-          if (!live(s) || s.historyLoadKey !== key) return;
+          const data = s.historyDeferred ? await call("history", { group_id: group, before }) :
+            await request("editor-outline-dialogue", { group_id: group, before });
+          if (!isCurrent()) return;
+          outcome = data.history_state;
+          if (outcome === "pending") {
+            s.historyPoll = setTimeout(read, 80);
+            return;
+          }
+          if (outcome === "retired") {
+            outcome = "unavailable";
+            break;
+          }
+          historySnapshot ||= data.snapshot;
+          missingRecords ||= data.missing_record_ids;
           previous.push(...(data.turns || []));
           before = data.next_cursor;
         } while (before);
-        s.historyUnavailable = false;
-        s.historyReady = true;
+      } catch (_) {
+        outcome = "unavailable";
+      }
+      if (!isCurrent()) return;
+      s.historyState = outcome || "ready";
+      s.historyUnavailable = outcome === "unavailable";
+      s.historyReady = true;
+      if (missingRecords) s.missingHistoryRecords = new Set(missingRecords);
+      if (!s.historyUnavailable || previous.length) {
         s.turns = previous.reverse();
         const authors = s.dialogueScroll.authors;
         for (const turn of s.localTurns) {
@@ -1706,16 +1739,45 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         }
         const ids = new Set(previous.map(turn => turn.id));
         s.localTurns = s.localTurns.filter(turn => turn === s.currentTurn || !turn.recordIds?.some(id => ids.has(id)));
+      }
+      if (!historySnapshot || !snapshot(s, historySnapshot)) {
         render(s);
-      } catch (_) {
-        // The authoritative card and draft remain accessible if History is unavailable.
-        if (live(s) && s.historyLoadKey === key) {
-          s.historyUnavailable = true;
-          s.historyReady = true;
-          render(s);
+        if (historySnapshot && s.view.revision > historySnapshot.outline.revision) {
+          try {
+            const latest = await call("view");
+            if (isCurrent()) snapshot(s, latest);
+          } catch (_) {
+            // The next ordinary outline action will refresh the draft state.
+          }
         }
       }
-    })();
+      if (s.historyDeferred && isCurrent()) startInitialEvaluation(s);
+    };
+    read();
+  }
+
+  function clearHistoryArm(s) {
+    if (s.historyFrame !== undefined) cancelAnimationFrame(s.historyFrame);
+    clearTimeout(s.historyArmTimer);
+    s.historyFrame = s.historyArmTimer = undefined;
+  }
+
+  function armDialogueAfterDraft(s) {
+    if (!s.historyDeferred || s.historyArmed || conflict(s) ||
+        s.historyFrame !== undefined || s.historyArmTimer !== undefined) return;
+    const arm = () => {
+      clearHistoryArm(s);
+      if (!live(s) || conflict(s) || s.historyArmed) return;
+      s.historyArmed = true;
+      if (s.historyState === "empty") startInitialEvaluation(s);
+      else loadDialogue(s);
+    };
+    // Visible windows get a paint before any History read. A background
+    // WKWebView can suspend animation frames even after committing the DOM.
+    if (document.visibilityState === "hidden") s.historyArmTimer = setTimeout(arm, 0);
+    else s.historyFrame = requestAnimationFrame(() => {
+      s.historyFrame = requestAnimationFrame(arm);
+    });
   }
 
   function dialogueResultKeys(view) {
@@ -2149,7 +2211,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     trackDialogueScroll(s, guideGeometry());
     const view = s.view;
     const locked = busy(s);
-    const reviewing = locked || Boolean(s.pending);
+    const restoring = restoringHistory(s);
+    const reviewing = locked || Boolean(s.pending) || restoring;
     const evaluation = evaluating(s);
     const protectedTarget = protectedDraft(s);
     const waiting = pendingProvider(s);
@@ -2160,7 +2223,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const currentStatus = fresh ? view.status : "evaluation_needed";
     const intro = Boolean(view?.blank && !opened && !view.can_preview && !recovering && s.pane === "guide");
     const currentProposal = proposalCurrent(s);
-    const retained = view?.proposal_history || [];
+    const retained = visibleProposalRecords(s);
     const proposal = view?.proposed_edit || (!retained.length ? s.lastProposal : null);
     const presetNeeded = Boolean(view?.blank && !view.preset && !opened && view.can_preview && !recovering);
     const draftPrompt = element("outline-draft-prompt");
@@ -2174,6 +2237,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     dialog.dataset.todos = s.todosOpen ? "open" : "closed";
     dialog.dataset.recovery = view?.recovery || "ready";
     dialog.toggleAttribute("data-intro", intro);
+    dialog.dataset.historyState = restoring ? "pending" : s.historyState || "empty";
+    historyLoader.hidden = !restoring || !dialog.open || (compact.matches && s.pane !== "guide");
     put("outline-writing-status", recovering ? "복구 필요" :
       view?.structured && view.evaluation_state === "insufficient" ? "평가를 마치지 못했습니다. 다시 평가하세요." :
       writingLabels[currentStatus] || writingLabels.evaluation_needed);
@@ -2299,7 +2364,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["retry-start-todo"].disabled = reviewing || recovering;
     element("outline-work-paused").hidden = !view?.work_paused;
     const recordedGuidance = s.turns.some(turn => turn.response) || s.localTurns.some(turn => turn.response);
-    put("outline-dialogue-warning", s.historyUnavailable ? "현재 응답의 대화 기록을 조회할 수 없습니다." : "");
+    put("outline-dialogue-warning", s.historyState === "partial" ?
+      "이전 대화의 일부를 확인할 수 없습니다. 확인된 대화는 계속 볼 수 있습니다." :
+      s.historyUnavailable ? "이전 대화를 불러올 수 없습니다." : "");
     const guidance = s.guidance;
     const responseId = guidance?.response_record_id;
     const shownInDialogue = responseId && s.turns.some(turn => turn.id === responseId && turn.response);
@@ -2355,9 +2422,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const hasReply = Boolean(reply.value.trim());
     const canSendOpinion = opinionAvailable(s);
     const editRequest = s.requestEdit && opened && !opinion;
-    reply.disabled = !view || recovering || waiting;
+    reply.disabled = !view || recovering || waiting || restoring;
     reply.parentElement.hidden = waiting;
     reply.readOnly = reviewing;
+    if (restoring) reply.setAttribute("aria-describedby", "outline-history-label");
+    else reply.removeAttribute("aria-describedby");
     reply.placeholder = opinion ? "의견을 자유롭게 작성하세요 (선택)" : view?.blank && !view.answers.length ?
       "아이디어를 한 줄로 작성하세요" : "메시지를 입력하세요";
     put("outline-reply-label", opinion ? "내 의견 (선택)" : editRequest ? "내 수정 요청" : "내 메시지");
@@ -2387,7 +2456,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const viewDisabled = !view || recovering;
     for (const action of ["working-context", "original", "more-original"]) controls[action].disabled = viewDisabled;
     for (const action of ["reevaluate", "more-reevaluate", "confirm-completion", "more-confirm-completion"]) {
-      controls[action].disabled = locked || recovering || Boolean(s.queuedReview);
+      controls[action].disabled = locked || recovering || restoring || Boolean(s.queuedReview);
     }
     for (const action of ["finish-work", "more-finish-work"]) {
       controls[action].hidden = Boolean(view?.work_paused);
@@ -2395,7 +2464,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     for (const action of ["resume-work", "more-resume-work"]) {
       controls[action].hidden = !view?.work_paused;
-      controls[action].disabled = locked || recovering || Boolean(s.pending);
+      controls[action].disabled = locked || recovering || restoring || Boolean(s.pending);
     }
     put("outline-queued-review", s.queuedReview ? (s.queuedReview === "confirm-completion" ? "완성 확인 예약됨" : "전체 평가 예약됨") : "");
     controls["cancel-queued-review"].hidden = !s.queuedReview;
@@ -2568,16 +2637,26 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.evaluating = Boolean(result.evaluating || view.evaluating);
     s.progress = s.pending ? result.progress : undefined;
     if (result.history_group_id && s.historyGroup !== result.history_group_id) {
+      clearHistoryArm(s);
+      clearTimeout(s.historyPoll);
       s.historyGroup = result.history_group_id;
       s.turns = [];
       s.localTurns = [];
       s.liveResponses.clear();
       s.supersededHistoryIds.clear();
       s.historyLoadKey = undefined;
+      s.historyDeferred = typeof result.history_state === "string";
+      s.historyState = result.history_state;
       s.historyUnavailable = false;
-      s.historyReady = false;
+      s.missingHistoryRecords.clear();
+      s.historyReady = result.history_state === "empty";
+      s.historyArmed = false;
       s.transcriptSignature = undefined;
       s.dialogueScroll = dialogueScrollState();
+    }
+    if (s.historyDeferred && !s.historyArmed && !conflict(s) && result.history_state === "empty") {
+      s.historyState = "empty";
+      s.historyReady = true;
     }
     if (view.history_refs) {
       const activeIds = historyRecordIds(view);
@@ -2893,9 +2972,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return true;
   }
 
+  function startInitialEvaluation(s) {
+    if (!live(s) || conflict(s) || restoringHistory(s) || !s.view.needs_initial_evaluation ||
+        s.initialEvaluationStarted || draftComposition(s) || s.composingReply || hasLocal(s) || s.action || s.pending) return;
+    s.initialEvaluationStarted = true;
+    s.initialEvaluationActive = true;
+    return perform("reevaluate");
+  }
+
   async function opened(s) {
     if (!live(s)) return;
-    const needsInitial = s.view.needs_initial_evaluation;
     s.opening = true;
     render(s);
     try {
@@ -2922,13 +3008,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       recoverySources[0]?.focus();
       return;
     }
-    if (dialog.open && s.pane === "guide") reply.focus();
-    else if (dialog.open) focusDraft(s);
-    if (needsInitial && s.view.needs_initial_evaluation && !s.initialEvaluationStarted) {
-      s.initialEvaluationStarted = true;
-      s.initialEvaluationActive = true;
-      await perform("reevaluate");
-    }
+    if (dialog.open && s.pane === "guide" && !reply.disabled) reply.focus();
+    else if (dialog.open && s.pane === "draft") focusDraft(s);
+    if (s.historyDeferred) armDialogueAfterDraft(s);
+    else await startInitialEvaluation(s);
   }
 
   async function acceptProposal(s, identity) {
@@ -2997,7 +3080,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const automaticRequestId = (replacingGuide || finishingGuide) ? s.requestId : undefined;
     if (s.opening || s.action || s.loadingDraft ||
         (protectedDraft(s) && action !== "interrupt") ||
-        (providerAction(s, action) && s.pending && !replacingGuide)) return;
+        (providerAction(s, action) && s.pending && !replacingGuide) ||
+        (restoringHistory(s) && historyCommand(s, action))) return;
     const interruptId = action === "interrupt" ? s.requestId : undefined;
     if (action === "interrupt" && !interruptId) return;
     if (conflict(s) && !["resolve-recovery", "close"].includes(action)) return;
@@ -3256,7 +3340,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
     }
     if (openAfterRecovery && live(s)) {
-      loadDialogue(s);
       try { await opened(s); } catch (error) { s.error = error.message; render(s); }
     }
   }
@@ -3300,7 +3383,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (pane === "todo" && !compact.matches) s.todosOpen = true;
     render(s);
     if (!dialog.open) return;
-    if (pane === "guide") reply.focus();
+    if (pane === "guide") (reply.disabled ? guideScroll : reply).focus({ preventScroll: true });
     else if (pane === "todo") {
       [...todoList.querySelectorAll("[data-outline-todo-id]")].find(row => row.dataset.outlineTodoId === s.selectedTodoId)?.focus();
     } else if (pane === "context") controls["correct-context"].focus();
@@ -3345,6 +3428,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     renderWaitingSummary(element("outline-composer-summary"), "");
     clearTimeout(s.editTimer);
     clearTimeout(s.poll);
+    clearTimeout(s.historyPoll);
+    clearHistoryArm(s);
+    historyLoader.hidden = true;
     if (dialog.open) {
       moveToolbar(false);
       dialog.close();
@@ -3357,6 +3443,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function suspend(s) {
     if (!dialog.open) return;
     clearReviewMeasure();
+    historyLoader.hidden = true;
     moveToolbar(false);
     dialog.close();
     s.restore?.();
@@ -3378,7 +3465,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       entry, restore, pane: "guide", reader: "draft", selected: new Set(),
       todosOpen: true, sectionsExpanded: false, expandedSectionGroups: new Set(),
       raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], liveResponses: new Map(),
-      supersededHistoryIds: new Set(),
+      supersededHistoryIds: new Set(), missingHistoryRecords: new Set(),
       dialogueScroll: dialogueScrollState(),
       ideaHistoryOpen: new Set(), failedTodoStarts: new Set(), expandedReviewItems: new Set(), expandedTodoEvidence: new Map(),
       editorNodes: new Map(), fieldEdits: new Map()
@@ -3390,10 +3477,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     moveToolbar(true);
     render(s);
     try {
-      const result = await call("start", { path: entry.path, buffer: entry.buffer, item_review: true, auto_continue: true });
+      const result = await call("start", {
+        path: entry.path, buffer: entry.buffer, item_review: true, auto_continue: true, defer_history: true
+      });
       if (!live(s)) return;
       snapshot(s, result);
-      loadDialogue(s);
     } catch (error) {
       if (live(s)) { close(s, true); report(error.message); }
       return;
@@ -3715,7 +3803,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   });
   controls["request-edit"].addEventListener("click", () => {
     const s = current;
-    if (!s) return;
+    if (!s || restoringHistory(s)) return;
     if (s.pane === "draft" && !s.requestedSection) trackCaret(s);
     showMore(s, false);
     s.requestEdit = true;
@@ -3838,6 +3926,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     action();
   });
   compact.addEventListener("change", () => { if (current) render(current); });
+  document.addEventListener("visibilitychange", () => {
+    const s = current;
+    if (s && (s.historyFrame !== undefined || s.historyArmTimer !== undefined)) {
+      clearHistoryArm(s);
+      armDialogueAfterDraft(s);
+    }
+  });
 
   // The working draft's inert region blocks pointer, wheel, focus, selection,
   // copy and keyboard editing without changing the actual source bytes.

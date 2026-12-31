@@ -415,6 +415,18 @@ class _RawEditorViewerHost(_RawExternalViewerHost):
         ):
             self._pointer_shape = ""
 
+    def read_event_before(self, timeout: float) -> str | None:
+        """Read ordinary editor input with a shorter repaint deadline."""
+        if self._closed:
+            return None
+        return self._driver._read_live_external_view_event(
+            self._configuration,
+            editor_keys=True,
+            pointer_events=self._pointer_events,
+            pointer_motion=self._pointer_motion,
+            idle_seconds=min(_EXTERNAL_VIEW_IDLE_SECONDS, max(0.0, timeout)),
+        )
+
     def set_pointer_shape(self, name: str) -> None:
         """Set the mouse pointer over editor cells on hosts that support OSC 22."""
         if self._closed:
@@ -4437,9 +4449,10 @@ class RawTerminalDriver:
         editor_keys: bool = False,
         pointer_events: bool = False,
         pointer_motion: bool = False,
+        idle_seconds: float = _EXTERNAL_VIEW_IDLE_SECONDS,
     ) -> str | None:
         """Deliver physical input or a resumable idle interval to the viewer."""
-        deadline = time.monotonic() + _EXTERNAL_VIEW_IDLE_SECONDS
+        deadline = time.monotonic() + idle_seconds
 
         def before_read() -> None:
             remaining = deadline - time.monotonic()

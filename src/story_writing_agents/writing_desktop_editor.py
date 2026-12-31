@@ -127,7 +127,7 @@ class DesktopEditor:
         self._file_requests = WritingCommandRequests(self._runner)
         self._file_arguments: WritingArguments | None = None
         self._file_completed: tuple[str, dict[str, object]] | None = None
-        self._outline = DesktopOutline(session.open_outline_help)
+        self._outline = DesktopOutline(session.open_outline_help, session.restore_outline_history)
         self._pending: tuple[str, WritingArguments, str | None] | None = None
 
     def cancel_pending_file_command(self) -> None:
@@ -410,26 +410,9 @@ class DesktopEditor:
         return result
 
     def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
-        guide = self._outline.active_guide(group_id)
-        if guide is not None:
-            result = self._session.restore_outline_history(guide)
-            active = self._outline.dialogue_records(group_id)
-            if active is None or result.state in ("pending", "retired", "unavailable"):
-                return {"turns": [], "next_cursor": None}
-            records = [item for item in reversed(result.records) if item.entry.record_id in active]
-            start = 0
-            if before is not None:
-                for index, item in enumerate(records):
-                    if item.entry.record_id == before:
-                        start = index + 1
-                        break
-                else:
-                    raise ValueError("The history cursor is unavailable. Refresh the list.")
-            selected = records[start:start + 24]
-            return {
-                "turns": [outline_dialogue_turn(item, **active[item.entry.record_id]) for item in selected],
-                "next_cursor": selected[-1].entry.record_id if len(records) > start + len(selected) else None,
-            }
+        active = self._outline.legacy_dialogue(group_id, before)
+        if active is not None:
+            return active
         page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
         return {
             "turns": [outline_dialogue_turn(self._session.read_history(entry.record_id))

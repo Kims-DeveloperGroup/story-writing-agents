@@ -6912,7 +6912,52 @@ class CliTests(unittest.TestCase):
             self.assertEqual(outline("document", source="draft")["buffer"], direct)
             restored_turns = request("editor-outline-dialogue", group_id=group, before=None)["turns"]
             self.assertEqual(next(turn for turn in restored_turns if turn["id"] == explanation["id"]), explanation)
-            outline("discard", revision=resumed["outline"]["revision"])
+            outline("close", **revisions(resumed["outline"]))
+
+            history_started, history_release = Event(), Event()
+            read_outline_records = writing_history.WritingHistoryStore.read_outline_records
+
+            def hold_first_outline_read(store, *args):
+                if history_reads.call_count == 1:
+                    history_started.set()
+                    if not history_release.wait(10):
+                        raise AssertionError("The old outline restore was not released.")
+                    raise OSError("The retired outline restore failed.")
+                return read_outline_records(store, *args)
+
+            phase_start = len(outline_phases)
+            with mock.patch.object(writing_history.WritingHistoryStore, "read_outline_records",
+                                   autospec=True, side_effect=hold_first_outline_read) as history_reads:
+                try:
+                    opened = outline("start", path=path, buffer=direct, defer_history=True)["outline"]
+                    self.assertEqual(outline("document", source="draft")["buffer"], direct)
+                    history_reads.assert_not_called()
+                    held = outline("history", group_id=group, before=None)
+                    self.assertEqual((held["history_state"], held["turns"]), ("pending", []))
+                    self.assertTrue(history_started.wait(5))
+                    blocked, = exchange(frame(
+                        "pending-outline-message", "editor-outline", operation="guide",
+                        arguments={**revisions(opened), "answer": "보내지 않는 답변", "focus": None},
+                    ))
+                    self.assertEqual((blocked["ok"], blocked["error"]), (False, "이전 대화를 불러오는 중입니다."))
+                    draft_during_restore = direct + "\n복원 중에 추가한 관찰입니다.\n"
+                    updated = outline("edit", **revisions(opened), buffer=draft_during_restore)["outline"]
+                    outline("close", **revisions(updated))
+                    reopened = outline("start", path=path, buffer=direct, defer_history=True)["outline"]
+                    self.assertEqual(outline("document", source="draft")["buffer"], draft_during_restore)
+                finally:
+                    history_release.set()
+                deadline = monotonic() + 5
+                while (restored := outline("history", group_id=group, before=None))["history_state"] == "pending":
+                    if monotonic() >= deadline:
+                        self.fail("The reopened outline history did not settle.")
+                    sleep(0.01)
+                self.assertEqual(restored["history_state"], "ready")
+                self.assertEqual(next(turn for turn in restored["turns"] if turn["id"] == explanation["id"]), explanation)
+                self.assertEqual(outline("history", group_id=group, before=None), restored)
+                self.assertEqual(history_reads.call_count, 2)
+            self.assertEqual(len(outline_phases), phase_start)
+            outline("discard", revision=reopened["revision"])
             legacy = "저장하지 않은 관찰입니다."
             started = outline("start", path=path, buffer=legacy)["outline"]
             transform_fails = True
