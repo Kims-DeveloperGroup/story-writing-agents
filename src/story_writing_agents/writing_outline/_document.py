@@ -382,6 +382,14 @@ def within_scope(key: str, parent: str) -> bool:
     return False
 
 
+def missing_local_record_field(structure: OutlineStructure, target: OutlineTarget) -> bool:
+    """Identify an optional field required to complete an existing record."""
+    if target.kind != "field" or target.need != "optional" or target.local_need != "required" or target.has_content:
+        return False
+    parent = structure.target(target.parent)
+    return parent is not None and parent.kind == "record" and parent.start is not None
+
+
 def scope_label(key: str, *, structured: bool = True) -> str:
     if key == "overall":
         return _TITLE

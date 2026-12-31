@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING
 
-from ._document import OutlineStructure, scope_label, within_scope
+from ._document import OutlineStructure, missing_local_record_field, scope_label, within_scope
 
 if TYPE_CHECKING:
     from ._review import OutlineAssessment
@@ -25,14 +25,18 @@ class OutlineReviewJudgment:
     ) -> tuple[OutlineReviewJudgment, ...]:
         """Project accepted judgments with same-result required child failures."""
         labels = {row.section: scope_label(row.section, structured=structure.structured) for row in assessments}
-        required_unmet = tuple(
-            row.section for row in assessments if not row.satisfied
-            and (target := structure.target(row.section)) is not None and target.required
+        unmet = tuple(
+            target for row in assessments if not row.satisfied
+            and (target := structure.target(row.section)) is not None
         )
         judgments = []
         for row in assessments:
-            children = tuple(labels[key] for key in required_unmet
-                             if key != row.section and within_scope(key, row.section))
+            children = tuple(
+                labels[target.key] for target in unmet if target.key != row.section and (
+                    target.required and within_scope(target.key, row.section)
+                    or target.parent == row.section and missing_local_record_field(structure, target)
+                )
+            )
             if children and (row.satisfied or row.section in corrected_sections):
                 reason = "필수 하위 항목에 보완이 필요합니다. " + ", ".join(children)
                 judgments.append(cls(row.section, labels[row.section], False, reason))

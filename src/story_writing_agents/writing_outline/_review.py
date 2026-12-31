@@ -16,7 +16,7 @@ from ._guide_admission import AUTHOR_DECISION_STATUSES, valid_current_author_quo
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS, SECTIONS, guide_rule, section_need
 from ._document import (
     SECTION_TITLES, OutlinePreset, OutlineStructure, required_sections, scope_label,
-    placeholder_field_value, substantive_evidence, substantive_text, within_scope,
+    missing_local_record_field, placeholder_field_value, substantive_evidence, substantive_text, within_scope,
 )
 from ._review_display import OutlineFullReviewDisplay, OutlineReviewJudgment
 
@@ -594,11 +594,7 @@ def _local_missing(structure: OutlineStructure, scope: str) -> tuple[str, ...]:
     title_issue = _title_coherence_issue(structure)
     result = [title_issue[0]] if title_issue and within_scope(title_issue[0], scope) else []
     for item in structure.targets:
-        if (item.kind != "field" or item.need != "optional" or item.local_need != "required"
-                or item.has_content or not within_scope(item.key, scope)):
-            continue
-        parent = structure.target(item.parent)
-        if parent is not None and parent.kind == "record" and parent.start is not None:
+        if within_scope(item.key, scope) and missing_local_record_field(structure, item):
             result.append(item.key)
     return tuple(result)
 
