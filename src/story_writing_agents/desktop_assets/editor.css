@@ -1841,9 +1841,44 @@ pre.advice-copy { margin: 0; min-width: 0; }
   background: var(--success-soft);
   color: var(--success);
 }
-.outline-item-review-result details { padding-block: 6px; border-top: 1px solid var(--line); }
-.outline-item-review-result summary { cursor: pointer; font-weight: 600; }
-.outline-item-review-result details p { margin-top: 6px; }
+.outline-review-card { display: grid; gap: 10px; }
+.outline-review-card > .advice-message-header { margin-bottom: 0; }
+.outline-review-total {
+  display: grid; gap: 4px; padding: 8px 10px; border-radius: 6px;
+  background: var(--accent-soft);
+}
+.outline-review-total > strong { color: var(--accent); font-size: 12px; }
+.outline-review-items { display: grid; gap: 8px; min-width: 0; }
+.outline-review-item { min-width: 0; }
+.outline-review-item + .outline-review-item {
+  border-block-start: 1px solid var(--line); padding-block-start: 8px;
+}
+.outline-review-item-heading { display: grid; gap: 3px; min-width: 0; padding: 6px 8px; }
+summary.outline-review-item-heading {
+  cursor: pointer; list-style: none; border-radius: 6px; background: var(--surface);
+}
+.outline-review-item-heading::-webkit-details-marker { display: none; }
+.outline-review-item-heading:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.outline-review-item-heading-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px; min-width: 0; }
+.outline-review-item-title { min-width: 0; max-width: 100%; font-size: 15px; overflow-wrap: anywhere; }
+.outline-review-verdict {
+  padding-inline: 6px; border-radius: 8px; font-size: 11px; font-weight: 600;
+  background: var(--warning-soft); color: var(--warning);
+}
+.outline-review-verdict[data-outline-verdict="met"] { background: var(--success-soft); color: var(--success); }
+.outline-review-current-task, .outline-review-expand, .outline-review-collapse {
+  color: var(--accent); font-size: 12px; font-weight: 600;
+}
+.outline-review-expand, .outline-review-collapse { margin-inline-start: auto; }
+.outline-review-item details:not([open]) .outline-review-collapse,
+.outline-review-item details[open] :is(.outline-review-expand, .outline-review-preview) { display: none; }
+.outline-review-state, .outline-review-preview, .outline-review-reason-label { color: var(--muted); font-size: 12px; }
+.outline-review-reasons { display: grid; gap: 4px; min-width: 0; padding: 4px 8px 2px; }
+.outline-review-reasons:empty { display: none; }
+.outline-review-subitem {
+  display: grid; gap: 3px; min-width: 0; padding-inline-start: 8px; border-inline-start: 1px solid var(--line);
+}
+.outline-review-card .outline-review-note { color: var(--muted); font-size: 13px; }
 #outline-edit-review .outline-actions:has(button:not([hidden])), .outline-prior-proposal .outline-actions {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
