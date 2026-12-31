@@ -404,10 +404,6 @@ class OutlinePresentation:
         )
         current = selected_todo(view, view.current_todo_id) if not view.work_paused else None
         recommended = next((todo for todo in view.todos if todo.id == view.recommended_todo_id), None)
-        heading = "플롯: " + (section_name(current.scope, view) if current else section_name(focus, view)) if current or focus else "플롯"
-        if view.work_paused:
-            heading += " (작업 마침)"
-        frame.heading(pane, heading, focused=self.tab == pane.name)
         field_row = pane.bottom - 2
         body_bottom = field_row
         lines = self._plot_lines(view, pane.width)
@@ -418,14 +414,27 @@ class OutlinePresentation:
             if self.mutable and not self.pending and not view.work_paused and "start" in view.actions_for_todo(recommended.id):
                 lines.append(OutlineLine(actions=((f"start_recommended:{recommended.id}", "[추천 작업 시작]"),)))
         history_status = "이전 대화를 불러오는 중" if self.history_pending else self.history_problem
-        if current is not None and (history_status is None or field_row - pane.top >= 5):
+        title, _ = self._current_work_title(pane, current.task) if current else ([], False)
+        wide = frame.width >= 97 and frame.bounds[1] >= 20
+        reserved = 2 + bool(lines) if self.history_pending else 1 + bool(self.history_problem)
+        task_in_heading = (
+            current is not None and not wide and not self.pending
+            and (not title or field_row - pane.top - 1 - len(title) < reserved)
+        )
+        heading = "플롯"
+        if current is not None:
+            heading = current.task if task_in_heading else f"플롯: {section_name(current.scope, view)}"
+        elif focus:
+            heading = f"플롯: {section_name(focus, view)}"
+        if view.work_paused:
+            heading += " (작업 마침)"
+        frame.heading(pane, heading, focused=self.tab == pane.name)
+        if title and not task_in_heading:
             # Keep current work available even when older dialogue is scrolled.
-            title, _ = self._current_work_title(pane, current.task)
             for offset, line in enumerate(title, start=1):
                 frame.canvas.put(pane.top + offset, pane.left, line.text, pane.width, ink="muted")
-            if title:
-                pane = OutlinePane(pane.name, pane.left, pane.top + len(title), pane.width, pane.bottom)
-        elif focus and not self.history_pending:
+            pane = OutlinePane(pane.name, pane.left, pane.top + len(title), pane.width, pane.bottom)
+        elif current is None and focus and not self.history_pending:
             lines = wrapped(f"대상: {section_name(focus, view)}", pane.width, ink="accent") + lines
         if self.queued_review:
             lines += wrapped("현재 작업 후 전체 재평가 예약", pane.width, ink="muted")
@@ -467,7 +476,7 @@ class OutlinePresentation:
                              ink="accent" if self.history_pending else "warning")
             body_top += 1
             if self.history_pending:
-                shapes = _history_shapes(self.history_phase, wide=frame.width >= 97 and frame.bounds[1] >= 20)
+                shapes = _history_shapes(self.history_phase, wide=wide)
                 space = max(0, body_bottom - body_top - bool(lines))
                 skeleton = shapes[:space]
                 skeleton_top = body_bottom - len(skeleton) if lines else body_top
