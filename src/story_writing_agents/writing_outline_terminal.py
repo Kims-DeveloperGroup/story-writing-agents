@@ -574,6 +574,9 @@ class OutlineTerminalSession:
     def _input(self, event: str, frame: OutlineFrame) -> None:
         if event == "idle":
             return
+        if self._history_pending and event.startswith(("key\t", "text\t", "line\t", "pointer\t")):
+            # An active author keeps the draft and reading position when History arrives.
+            self._initial_evaluation_revision = None
         pointer = event.startswith("pointer\t")
         target = self._pointer(event, frame) if pointer else frame.keys.get(event)
         if not pointer:

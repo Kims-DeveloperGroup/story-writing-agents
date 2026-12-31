@@ -1751,7 +1751,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           }
         }
       }
-      if (s.historyDeferred && isCurrent()) startInitialEvaluation(s);
+      if (s.historyDeferred && isCurrent() && !s.historyInteracted) startInitialEvaluation(s);
     };
     read();
   }
@@ -2652,6 +2652,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.missingHistoryRecords.clear();
       s.historyReady = result.history_state === "empty";
       s.historyArmed = false;
+      s.historyInteracted = false;
       s.transcriptSignature = undefined;
       s.dialogueScroll = dialogueScrollState();
     }
@@ -3557,6 +3558,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (pendingProvider(s)) suspend(s);
     else if (conflict(s)) perform("resolve-recovery", { choice: "cancel" });
     else perform("close");
+  }
+
+  // A first evaluation may protect the draft. Leave it for a later opening
+  // once the author has started using the editable workspace.
+  for (const event of ["pointerdown", "click", "keydown", "wheel", "input"]) {
+    dialog.addEventListener(event, () => {
+      if (current && restoringHistory(current)) current.historyInteracted = true;
+    }, { capture: true, passive: true });
   }
 
   referenceOpen.addEventListener("pointerdown", () => { if (current) current.referenceFocus = document.activeElement; });
