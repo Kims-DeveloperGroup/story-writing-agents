@@ -25,6 +25,7 @@ from ._review import (
     exact_scope_quotes, related_sections, scope_excess_identity, structural_todo_scope, valid_issue_key,
     valid_scope_guidance,
 )
+from ._review_display import OutlineFullReviewDisplay, OutlineReviewJudgment
 
 from ._work import (
     MAX_CONTINUITY_BASIS, QUESTION_KINDS, OutlineContinuation, OutlineEdit, OutlineFeedback,
@@ -436,6 +437,42 @@ def _review_coverage(value: object) -> str:
     return value
 
 
+def _review_judgments(value: object) -> tuple[OutlineReviewJudgment, ...]:
+    judgments = []
+    for raw in _list(value):
+        row = _object(raw, "scope", "label", "satisfied", "reason")
+        judgments.append(OutlineReviewJudgment(
+            _scope(row["scope"]), _text(row["label"]), _bool(row["satisfied"]), _text(row["reason"]),
+        ))
+    if len({item.scope for item in judgments}) != len(judgments):
+        raise ValueError("Duplicate outline review judgments.")
+    return tuple(judgments)
+
+
+def decode_outline_full_review_display(value: object, record_id: str) -> OutlineFullReviewDisplay:
+    """Decode the accepted display section of one exact completed History record."""
+    entry = _object(
+        value, "record_id", "outline_sha256", "judgments", "current", "current_todo_id",
+        "relationship", "completed_task", "notice",
+    )
+    if _id(entry["record_id"]) != record_id:
+        raise ValueError("Outline review display belongs to a different result.")
+    judgments = _review_judgments(entry["judgments"])
+    if not judgments:
+        raise ValueError("Outline review display has no judgments.")
+    current = _sections(entry["current"])
+    if len(current) != len(set(current)):
+        raise ValueError("Duplicate outline review scope.")
+    todo = None if entry["current_todo_id"] is None else _todo_id(entry["current_todo_id"])
+    completed_task = _optional_text(entry["completed_task"])
+    if completed_task is not None and todo is None:
+        raise ValueError("Outline review completion lacks its exact TODO.")
+    return OutlineFullReviewDisplay(
+        _digest(entry["outline_sha256"]), judgments, current, todo, _optional_text(entry["relationship"]),
+        completed_task, _optional_text(entry["notice"]),
+    )
+
+
 def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewResult:
     metadata = None
     work_key = None
@@ -451,12 +488,23 @@ def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewRes
     entry = _object(value, "id", "message", "items", "current", "current_todo_id", "relationship", "basis", "rule_version")
     items = []
     for value in _list(entry["items"]):
+        assessments = ()
+        if private and type(value) is dict and "assessments" in value:
+            value = dict(value)
+            assessments = _review_judgments(value.pop("assessments"))
         item = _object(value, "scope", "coverage", "summary", "source_versions")
         scope = _scope(item["scope"])
         versions = _source_versions(item["source_versions"])
         if scope not in {key for key, _ in versions}:
             raise ValueError("Saved item review lacks its source version.")
-        items.append(OutlineItemReview(scope, _review_coverage(item["coverage"]), _text(item["summary"]), versions))
+        coverage = _review_coverage(item["coverage"])
+        sources = {key for key, _ in versions}
+        if assessments and (coverage != "complete" or any(
+            not within_scope(judgment.scope, scope) or judgment.scope not in sources
+            for judgment in assessments
+        )):
+            raise ValueError("Saved item review judgments do not match its accepted scope.")
+        items.append(OutlineItemReview(scope, coverage, _text(item["summary"]), versions, assessments))
     if len({row.scope for row in items}) != len(items):
         raise ValueError("Duplicate saved item review scope.")
     relationship = None
@@ -744,6 +792,9 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
             for key in ("response_metadata", "work_key", "completed_task"):
                 if result[key] is None:
                     del result[key]
+            for item in result["items"]:
+                if not item["assessments"]:
+                    del item["assessments"]
     _omit_empty_review_fields(value["review"])
     for ref in value["history_refs"]:
         if not ref["repeat_author"]:
@@ -864,6 +915,8 @@ def encode_saved_review(frame: OutlineCheckpointFrame, *, saved_outline_sha256: 
         del result["response_metadata"]
         del result["work_key"]
         del result["completed_task"]
+        for item in result["items"]:
+            del item["assessments"]
     _omit_empty_review_fields(review)
     payload = (json.dumps({
         "schema_version": 1, "outline_sha256": saved_outline_sha256, "review": review,

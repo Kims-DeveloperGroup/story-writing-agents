@@ -16,8 +16,9 @@ from ._guide_admission import AUTHOR_DECISION_STATUSES, valid_current_author_quo
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS, SECTIONS, guide_rule, section_need
 from ._document import (
     SECTION_TITLES, OutlinePreset, OutlineStructure, required_sections, scope_label,
-    placeholder_field_value, substantive_evidence, substantive_text, within_scope,
+    missing_local_record_field, placeholder_field_value, substantive_evidence, substantive_text, within_scope,
 )
+from ._review_display import OutlineFullReviewDisplay, OutlineReviewJudgment
 
 
 ISSUE_KEY_PATTERN = r"^[ A-Za-z0-9_.-]*[A-Za-z0-9][ A-Za-z0-9_.-]*\z"
@@ -199,6 +200,7 @@ class OutlineItemReview:
     coverage: str
     summary: str
     source_versions: tuple[tuple[str, str], ...]
+    assessments: tuple[OutlineReviewJudgment, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -592,11 +594,7 @@ def _local_missing(structure: OutlineStructure, scope: str) -> tuple[str, ...]:
     title_issue = _title_coherence_issue(structure)
     result = [title_issue[0]] if title_issue and within_scope(title_issue[0], scope) else []
     for item in structure.targets:
-        if (item.kind != "field" or item.need != "optional" or item.local_need != "required"
-                or item.has_content or not within_scope(item.key, scope)):
-            continue
-        parent = structure.target(item.parent)
-        if parent is not None and parent.kind == "record" and parent.start is not None:
+        if within_scope(item.key, scope) and missing_local_record_field(structure, item):
             result.append(item.key)
     return tuple(result)
 
@@ -1707,6 +1705,60 @@ def _quality_observation(
             lines.append("필수 결손: " + " / ".join(map(scope_label, missing)))
         paragraphs.append("\n".join(lines))
     return "\n\n".join(paragraphs)
+
+
+def full_review_display(
+    previous: OutlineReviewState, accepted: OutlineReviewState, structure: OutlineStructure,
+    current: tuple[str, ...], reply: dict[str, object], notice: str | None,
+) -> OutlineFullReviewDisplay | None:
+    """Capture the outcome only after this invocation's full review passes admission."""
+    evaluation = accepted.evaluation
+    if evaluation is None:
+        return None
+    assessments = {row.assessment.section: row.assessment for row in accepted.scope_reviews}
+    assessments.update({row.section: row for row in evaluation.sections})
+    corrected = frozenset(
+        row.section for row in evaluation.sections if not row.satisfied and reply["assessment"][row.section]["satisfied"]
+    )
+    judgments = OutlineReviewJudgment.accepted_batch(
+        tuple(assessments[key] for key in scope_keys(structure) if key in assessments),
+        structure, corrected_sections=corrected,
+    )
+    if not judgments:
+        return None
+    return OutlineFullReviewDisplay(
+        evaluation.outline_sha256, judgments, current, previous.current_todo_id,
+        _cross_item_review_summary(reply["evaluation"]["quality_review"]),
+        _review_completed_task(previous, accepted, structure), notice if notice and notice.strip() else None,
+    )
+
+
+def _cross_item_review_summary(quality_review: dict[str, object]) -> str | None:
+    conclusions: dict[str, str] = {}
+    for axis, _, _ in QUALITY_AXES:
+        finding = quality_review[axis]
+        anchors = {anchor["section"] for anchor in finding["anchors"]}
+        if any(not within_scope(key, other) and not within_scope(other, key)
+               for key in anchors for other in anchors):
+            conclusion = finding["conclusion"]
+            conclusions.setdefault(_normalize(conclusion), conclusion)
+    return "\n\n".join(conclusions.values()) or None
+
+
+def _review_completed_task(
+    previous: OutlineReviewState, accepted: OutlineReviewState, structure: OutlineStructure,
+) -> str | None:
+    current = previous.current_todo_id
+    before = next((todo for todo in previous.todos if todo.id == current), None)
+    after = next((todo for todo in accepted.todos if todo.id == current), None)
+    if before is None or after is None:
+        return None
+    prior_omissions = omitted_optional_scopes(previous.todos, structure)
+    accepted_omissions = omitted_optional_scopes(accepted.todos, structure)
+    if (todo_status(before, structure, omitted=prior_omissions) is OutlineTodoStatus.OPEN
+            and todo_status(after, structure, omitted=accepted_omissions) is OutlineTodoStatus.COMPLETED):
+        return scope_label(after.scope, structured=structure.structured) if after.id.startswith("structure:") else after.task
+    return None
 
 
 def _related_to_skipped(keys: Iterable[str], skipped: Iterable[str]) -> bool:

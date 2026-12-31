@@ -1598,8 +1598,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 completed.counts['outline.start-todo'] === countsBeforeSettlement['outline.start-todo'] &&
                 completed.plot_requests.length === 3 && !visible(q('#outline-composer-pending')),
                 'A completed review without an automatic handoff started another task');
+            function showsReviewState(card, title, state) {
+                const label = state === 'current' ? '검토 완료' : '이전 검토 결과';
+                const rows = [...card.querySelectorAll('[data-outline-review-state]')];
+                if (!rows.length) return card.textContent.includes(`${title}: ${label}`);
+                const row = rows.find(item => item.querySelector('[data-outline-review-title]')?.textContent.trim() === title);
+                if (!row || row.dataset.outlineReviewState !== state) return false;
+                return state === 'current' ? !row.innerText.includes(label) : row.innerText.includes(label);
+            }
             const broaderPending = () => action('review-changed-items').title.split(', ').includes('주요 인물 › 인물');
-            assert(broaderPending() && detail.textContent.includes('가 › 나 › 목표: 검토 완료'),
+            assert(broaderPending() && showsReviewState(detail, '가 › 나 › 목표', 'current'),
                 'The pending parent suppressed the child’s current completed result');
             await command('snapshot', {suffix:'child-current-parent-pending'});
             await pane('draft');
@@ -1608,7 +1616,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await pane('guide');
             await until(() => {
                 const card = q('[data-outline-item-review-id="fixture-review-1"]');
-                return visible(card) && card.textContent.includes('가 › 나 › 목표: 이전 검토 결과') && visible(review) && broaderPending();
+                return visible(card) && showsReviewState(card, '가 › 나 › 목표', 'previous') && visible(review) && broaderPending();
             }, 'direct child edit makes its result historical while broader scope remains pending');
             await command('snapshot', {suffix:'child-stale-parent-pending'});
             click(action('review-changed-items'));
@@ -1623,8 +1631,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const earlierFinding = q('[data-outline-item-review-id="fixture-review-1"]');
             const groupFinding = q('[data-outline-item-review-id="fixture-review-2"]');
             assert(!refreshed.stale_review_scopes.includes(goal) &&
-                groupFinding.textContent.includes('주요 인물 › 인물: 검토 완료') &&
-                earlierFinding.textContent.includes('가 › 나 › 목표: 이전 검토 결과'),
+                showsReviewState(groupFinding, '주요 인물 › 인물', 'current') &&
+                showsReviewState(earlierFinding, '가 › 나 › 목표', 'previous'),
                 'Reviewing the parent again relabelled a finding from the earlier child version');
             earlierFinding.scrollIntoView({block: 'center'});
             await command('snapshot', {suffix:'child-historical-parent-reviewed'});

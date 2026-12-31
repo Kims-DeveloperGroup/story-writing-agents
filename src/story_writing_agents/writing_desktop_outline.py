@@ -617,7 +617,9 @@ class DesktopOutline:
                          "current_todo_id": item.current_todo_id,
                          "work_key": item.output_work_key, "completed_task": item.completed_task,
                          "items": [{"scope": row.scope, "coverage": row.coverage, "summary": row.summary,
-                                    "source_current": review_sources.get((item.id, row.scope))}
+                                    "source_current": review_sources.get((item.id, row.scope)),
+                                    **({"assessments": [asdict(judgment) for judgment in row.assessments]}
+                                       if row.assessments else {})}
                                    for row in item.items],
                          "relationship": asdict(item.relationship) if item.relationship is not None else None}
                         for item in view.review.item_review_results
@@ -663,7 +665,7 @@ class DesktopOutline:
                 "writing": view.writing or (operation is not None and operation in _WRITES),
                 "evaluating": evaluating,
                 "guidance": None if view.guidance is None else {
-                    **asdict(view.guidance),
+                    **{name: value for name, value in asdict(view.guidance).items() if name != "review"},
                     "response_metadata": response_metadata_payload(view.guidance.response_metadata)
                     if view.guidance.response_metadata is not None else None,
                 },

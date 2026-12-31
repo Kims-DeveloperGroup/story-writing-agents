@@ -11,6 +11,7 @@ from io import StringIO
 from typing import TYPE_CHECKING, Literal
 
 from .agents import CHARACTER_CUSTODIAN, EXECUTION_SPECIALIST, LEAD_ORCHESTRATOR, PLOT_ARCHITECT
+from .writing_outline import decode_outline_full_review_display
 from .writing_ui_text import display_notice, response_metadata_payload, role_label
 from .writing_history import (
     HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning, is_local_outline_display,
@@ -735,6 +736,7 @@ def plot_response_payload(phase: str, guidance: OutlineGuidance) -> dict[str, ob
         "question": guidance.question,
         "response": "\n".join(filter(None, (guidance.message, guidance.question))),
         "response_metadata": response_metadata_payload(guidance.response_metadata),
+        **({"review": guidance.review.payload()} if phase == "review" and guidance.review is not None else {}),
     }
 
 
@@ -776,6 +778,19 @@ def outline_dialogue_turn(
         plot_accepted is True and response_metadata is not None and accepted_key is not None
         and accepted_key.startswith(("todo:", "scope:")) and accepted_key != "scope:overall"
     ) else None
+    review = None
+    if (
+        detail.entry.status == "completed" and detail.entry.agent_id == PLOT_ARCHITECT
+        and detail.entry.activity == "outline_review" and request.get("purpose") == "review"
+        and plot_accepted is True and work_key == "evaluation" and displayed_response
+        and response.get("displayed_local_notice") is False
+    ):
+        try:
+            review = decode_outline_full_review_display(
+                response.get("outline_review_display"), detail.entry.record_id,
+            ).payload()
+        except ValueError:
+            pass
     return {
         "id": detail.entry.record_id, "work_key": work_key,
         "output_work_key": output_work_key,
@@ -790,6 +805,7 @@ def outline_dialogue_turn(
         "action": action_kind if isinstance(action_kind, str) else None,
         "action_proposal_id": action_proposal if isinstance(action_proposal, str) else None,
         "proposal_id": proposal_id,
+        **({"review": review} if review is not None else {}),
     }
 
 
@@ -809,7 +825,8 @@ def detail_payload(detail: HistoryDetail) -> dict[str, object]:
             if execution is not None:
                 section["response_metadata"] = execution
             transcript.append(section)
-            metadata = {name: value for name, value in detail.response.items() if name not in ("text", "history_record_id")}
+            metadata = {name: value for name, value in detail.response.items()
+                        if name not in ("text", "history_record_id", "outline_review_display")}
             sources = metadata.get("read_sources")
             if isinstance(sources, list):
                 metadata["read_sources"] = [
