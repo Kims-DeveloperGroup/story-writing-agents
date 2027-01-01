@@ -3317,6 +3317,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const nav=name=>q('#outline-message-'+name);
                 const compact=visible(tab);
                 const checks=[];
+                const navigation=[];
+                let screenshot=0;
+                const capture=async suffix=>{
+                    const serial=++screenshot;
+                    window.webkit.messageHandlers.fixture.postMessage({command:'snapshot',suffix,serial});
+                    await waitFor(()=>window.fixtureDone===serial);
+                };
                 const card=id=>transcript.querySelector('[data-outline-history-id="'+id+'"]');
                 const startVisible=item=>{
                     if (!item || !visible(scroll)) return false;
@@ -3331,6 +3338,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const stable=top=>Math.abs(scroll.scrollTop-top)<=2;
                 const readingCards=()=>[...transcript.querySelectorAll('[data-outline-history-id^="reading-"]')];
                 const number=()=>nav('position').textContent.split(' ').join('');
+                function measureNavigation(expected) {
+                    const steps=q('.outline-message-steps');
+                    const controls=[...steps.children];
+                    const bounds=steps.getBoundingClientRect();
+                    const boxes=controls.map(control=>control.getBoundingClientRect());
+                    assert(number()===expected && controls.every((control,i)=>
+                        visible(control) && boxes[i].left>=bounds.left-1 && boxes[i].right<=bounds.right+1 &&
+                        control.scrollWidth<=control.clientWidth+1 &&
+                        (!i || boxes[i-1].right<=boxes[i].left+1)),
+                        'Navigation overlaps or clips at '+bounds.width+'px: '+number());
+                    navigation.push({position:number(),width:bounds.width,
+                        gap:Math.min(...boxes.slice(1).map((box,i)=>box.left-boxes[i].right))});
+                }
                 await selectGuide();
                 await waitFor(()=>!reply.disabled && card('history-9'));
                 assert(count.hidden && tabCount.hidden, 'Previous history changed the unread count');
@@ -3372,6 +3392,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>startVisible(card('reading-1')));
                 assert(count.textContent==='3' && number()===(previousTotal+1)+'/'+(previousTotal+3),
                        'Unread jump should select the first unseen response without marking it read');
+                measureNavigation('9/11');
+                await capture('arrival');
                 nav('last').click();
                 await waitFor(()=>number()===(previousTotal+3)+'/'+(previousTotal+3));
                 assert(count.textContent==='3', 'Last changed unread state');
@@ -3404,13 +3426,31 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 checks.push('repeated settlement and History merge preserve single-copy unread state');
 
                 let splitWidth=null;
+                const divider=q('#outline-dialogue-divider');
                 if (!compact) {
-                    const divider=q('#outline-dialogue-divider');
                     assert(visible(divider) && divider.getAttribute('role')==='separator' && divider.tabIndex===0,
                            'Wide split control is not reachable');
                     const original=Number(divider.getAttribute('aria-valuenow'));
                     divider.focus();
-                    divider.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'ArrowLeft'}));
+                    const resize=(key,shiftKey=false)=>divider.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key,shiftKey}));
+                    resize('Home');
+                    await waitFor(()=>Number(divider.getAttribute('aria-valuenow'))===292);
+                    nav('last').click();
+                    await waitFor(()=>number()==='11/11');
+                    nav('prev').click();
+                    await waitFor(()=>number()==='10/11');
+                    nav('prev').click();
+                    await waitFor(()=>number()==='9/11');
+                    await paint();
+                    measureNavigation('9/11');
+                    await capture('minimum-first');
+                    nav('next').click();
+                    await waitFor(()=>number()==='10/11');
+                    await paint();
+                    measureNavigation('10/11');
+                    await capture('minimum-second');
+                    for (let step=0;step<4;step++) resize('ArrowLeft',true);
+                    for (let step=0;step<4;step++) resize('ArrowLeft');
                     splitWidth=await waitFor(()=>{
                         const width=Number(divider.getAttribute('aria-valuenow'));
                         return width>original && width;
@@ -3425,6 +3465,25 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 reply.dispatchEvent(new Event('input',{bubbles:true}));
                 const toggle=q('#outline-reply-toggle');
                 await waitFor(()=>visible(toggle));
+                nav('last').click();
+                await waitFor(()=>number()==='11/11');
+                nav('prev').click();
+                await waitFor(()=>startVisible(card('reading-2')));
+                await paint();
+                const passage=card('reading-2').querySelector('.advice-copy').textContent;
+                const offset=()=>card('reading-2').getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+                const beforeFocus=offset();
+                await capture('expanded');
+                focus.click();
+                await waitFor(()=>focus.getAttribute('aria-pressed')==='true' && startVisible(card('reading-2')));
+                assert(visible(reply) && reply.value===input && card('reading-2').querySelector('.advice-copy').textContent===passage,
+                       'Focus mode lost the visible message or draft reply');
+                await capture('focused');
+                focus.click();
+                await waitFor(()=>focus.getAttribute('aria-pressed')==='false' && Math.abs(offset()-beforeFocus)<=2);
+                if (splitWidth!==null) assert(Number(divider.getAttribute('aria-valuenow'))===splitWidth,
+                    'Leaving focus mode changed the width');
+                await capture('restored');
                 toggle.click();
                 await waitFor(()=>toggle.getAttribute('aria-expanded')==='false');
                 focus.click();
@@ -3434,7 +3493,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 toggle.click();
                 await waitFor(()=>visible(reply));
                 assert(reply.value===input && count.textContent==='1', 'Layout changed draft reply or unread result');
-                checks.push('scroll and navigation fit, collapsed reply and unread state survive focus mode');
+                checks.push('navigation fits at default and minimum panel widths; message, anchor, reply and unread state survive focus mode');
 
                 nav('last').click();
                 await waitFor(()=>number()===(previousTotal+3)+'/'+(previousTotal+3));
@@ -3459,7 +3518,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                            'Explicit reopen did not restore the preferred split width');
                 }
                 checks.push('explicit reopen reloads unread, reading anchor and preferred split through the fixture bridge');
-                return {scenario, checks, compact, splitWidth, position:number(), unread:Number(count.textContent),
+                return {scenario, checks, compact, splitWidth, navigation, position:number(), unread:Number(count.textContent),
                         dimensions:[innerWidth,innerHeight], theme:expectedTheme};
             }
             if (scenario.startsWith("outline-dialogue-order")) {

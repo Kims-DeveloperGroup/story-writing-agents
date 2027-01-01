@@ -2185,7 +2185,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         else if (turn.response) reading.proposals.set(turn.id || turn.scrollId, proposal.id);
       }
       if (turn.response) responseKeys.push("reply:" + turn.scrollId);
-      responseKeys.push(...dialogueResultKeys(s.view).filter(key => !turn.resultBaseline.has(key)));
+      const newReviews = (s.view?.item_review?.results || []).map(review => "review:" + review.id)
+        .filter(key => !turn.resultBaseline.has(key));
+      responseKeys.push(...newReviews);
+      for (const record of s.view?.proposal_history || []) {
+        if (record.history_record_id && turn.recordIds?.includes(record.history_record_id)) {
+          responseKeys.push("proposal:" + record.edit.id);
+        }
+      }
+      // A snapshot can also disclose older proposals when a saved task is selected.
+      // Only the current proposal or a record tied to this turn can be a new arrival.
+      if (proposal && !turn.resultBaseline.has("proposal:" + proposal.id)) responseKeys.push("proposal:" + proposal.id);
       responseKeys.push(...(turn.recordIds || []).flatMap(id => ["reply:" + id, "review:" + id]));
     }
     if (!responseKeys.length) return;

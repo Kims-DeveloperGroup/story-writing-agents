@@ -1069,7 +1069,7 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-document { overflow: auto; }
 .outline-guide, .outline-todo { background: var(--surface); }
 .outline-guide { position: relative; border-inline-start: 1px solid var(--line); overflow: hidden; gap: 8px; }
-#outline-guide-viewport { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
+#outline-guide-viewport { position: relative; display: flex; flex: 1 1 auto; min-height: min(48px, 10%); }
 /* Use the guide gaps to fit the placeholder cards without moving the composer. */
 #outline-guide-viewport:has(.outline-history-loader:not([hidden])) {
   margin-block: -6px -10px;
@@ -1197,19 +1197,25 @@ pre.advice-copy { margin: 0; min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
   .outline-history-card > div { animation: none; }
 }
-#outline-message-nav { display: grid; min-width: 0; }
+#outline-message-nav { display: grid; flex: none; min-width: 0; container-type: inline-size; }
 .outline-message-jump { display: grid; place-items: center; min-block-size: 34px; }
 #outline-dialogue-jump {
   min-height: 30px; padding: 3px 12px; color: var(--accent); border-color: var(--accent);
   font-size: 13px; line-height: 18px;
 }
 .outline-message-steps {
-  display: grid; grid-template-columns: repeat(5, minmax(0, auto)); justify-content: center;
+  display: flex; flex-wrap: wrap; justify-content: center;
   align-items: center; gap: 4px; padding-top: 4px;
   border-top: 1px solid var(--line); text-align: center;
 }
 .outline-message-steps button {
-  min-height: 30px; padding: 3px 6px; white-space: nowrap; font-size: 13px; line-height: 18px;
+  min-height: 30px; padding: 3px 4px; white-space: nowrap; font-size: 13px; line-height: 18px;
+}
+.outline-message-steps button[data-story-shortcut]::after { margin-inline-start: 4px; }
+@container (max-width: 280px) {
+  .outline-message-steps button[data-story-shortcut]::after {
+    display: block; width: max-content; margin: 1px auto 0;
+  }
 }
 #outline-message-next:not(:disabled) { color: var(--accent); }
 #outline-message-position { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1282,7 +1288,11 @@ button.outline-read-message[aria-hidden="true"] { visibility: hidden; }
 #outline-help #outline-focus[data-active-work] { font-weight: 600; line-height: 20px; color: var(--accent); }
 .outline-work-heading #outline-work-paused { color: var(--warning); }
 .outline-work-heading button { justify-self: start; }
-.outline-composer { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; min-width: 0; }
+.outline-composer {
+  display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line);
+  padding-top: 8px; min-width: 0; min-height: 0; overflow-y: auto;
+}
+.outline-composer > * { flex-shrink: 0; }
 #outline-reference-picker-open {
   min-height: 40px; text-align: left; padding-inline: 8px;
 }
