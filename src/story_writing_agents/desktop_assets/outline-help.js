@@ -1944,6 +1944,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const actions = node("div", undefined, "outline-read-actions");
     const control = button("읽음 처리", () => readMessage(s, key), "quiet");
     control.classList.add("outline-read-message");
+    control.addEventListener("mousedown", event => {
+      if (event.button === 0 && documentPanel.contains(document.activeElement)) event.preventDefault();
+    });
     control.dataset.outlineReadKey = key;
     actions.append(control);
     return { actions, control };
@@ -2825,7 +2828,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const canSendOpinion = opinionAvailable(s);
     const editRequest = s.requestEdit && opened && !opinion;
     reply.disabled = !view || recovering || waiting || restoring;
-    reply.parentElement.hidden = waiting;
+    const acceptedReply = s.accepted && s.currentTurn?.operation === "guide" && !opinion && !editRequest;
+    reply.parentElement.hidden = waiting && !acceptedReply;
     reply.readOnly = reviewing;
     put("outline-reply-shortcuts", restoring ? "대화 복원 후 입력할 수 있습니다." : "Enter 줄바꿈");
     reply.setAttribute("aria-describedby", restoring ?
