@@ -96,6 +96,7 @@ class OutlinePresentation:
     history_pending: bool = False
     history_phase: int = 0
     history_problem: str | None = None
+    history_anchor: tuple[str, int] | None = None
 
     @property
     def _composer_available(self) -> bool:
@@ -279,7 +280,7 @@ class OutlinePresentation:
             lines += wrapped("현재 작업에서 새 제안 요청", width, ink="muted")
         return lines
 
-    def _plot_lines(self, view: OutlineView, width: int) -> list[OutlineLine]:
+    def _plot_lines(self, view: OutlineView, width: int, record_rows: dict[str, int]) -> list[OutlineLine]:
         lines: list[OutlineLine] = []
         records = {record.id: record for record in view.proposal_history}
         shown: set[str] = set()
@@ -337,7 +338,7 @@ class OutlinePresentation:
             elif not message and review_label:
                 lines += wrapped(review_label, width, ink="accent")
             proposal_id = turn.get("proposal_id")
-            if isinstance(proposal_id, str) and proposal_id in records:
+            if not self.history_pending and isinstance(proposal_id, str) and proposal_id in records:
                 record = records[proposal_id]
                 shown.add(record.id)
                 lines += self._proposal_lines(view, width, record.edit, record.status, reason=record.reason, linked=True)
@@ -349,6 +350,9 @@ class OutlinePresentation:
                 if isinstance(turn.get("error"), str):
                     lines += wrapped(turn["error"], width, ink="warning")
             if len(lines) != first_line:
+                record_id = turn.get("id")
+                if isinstance(record_id, str) and (self.history_pending or self.history_anchor is not None):
+                    record_rows[record_id] = first_line
                 latest_start = first_line
                 lines.append(OutlineLine())
         if latest_start is not None and self.first_response == RESTORED_OUTLINE_START:
@@ -406,7 +410,9 @@ class OutlinePresentation:
         recommended = next((todo for todo in view.todos if todo.id == view.recommended_todo_id), None)
         field_row = pane.bottom - 2
         body_bottom = field_row
-        lines = self._plot_lines(view, pane.width)
+        record_rows = frame.guide_record_rows
+        lines = self._plot_lines(view, pane.width, record_rows)
+        header_rows = 0
         if recommended is not None and not self.history_pending:
             lines += wrapped(f"추천: {recommended.task} ({section_name(recommended.scope, view)})", pane.width, ink="muted")
             if view.recommendation_reason:
@@ -435,7 +441,9 @@ class OutlinePresentation:
                 frame.canvas.put(pane.top + offset, pane.left, line.text, pane.width, ink="muted")
             pane = OutlinePane(pane.name, pane.left, pane.top + len(title), pane.width, pane.bottom)
         elif current is None and focus and not self.history_pending:
-            lines = wrapped(f"대상: {section_name(focus, view)}", pane.width, ink="accent") + lines
+            header = wrapped(f"대상: {section_name(focus, view)}", pane.width, ink="accent")
+            header_rows = len(header)
+            lines = header + lines
         if self.queued_review:
             lines += wrapped("현재 작업 후 전체 재평가 예약", pane.width, ink="muted")
             lines.append(OutlineLine(actions=(("cancel_queued_review", "[예약 평가 취소]"),)))
@@ -487,6 +495,10 @@ class OutlinePresentation:
             body_bottom -= 1
             frame.canvas.put(body_bottom, pane.left, "작업 마침" if view.work_paused else "편집 요청" if self.request_edit else "플롯에 답변",
                              pane.width, ink="muted")
+        if self.history_anchor is not None:
+            record_id, offset = self.history_anchor
+            if record_id in record_rows:
+                self.scroll["guide"] = header_rows + record_rows[record_id] + offset
         frame.paint_lines(OutlinePane("guide", pane.left, body_top, pane.width, body_bottom),
                           lines, self.scroll, first_response=self.first_response)
         if self.first_response == RESTORED_OUTLINE_START and not any(

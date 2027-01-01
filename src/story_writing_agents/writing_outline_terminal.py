@@ -33,6 +33,7 @@ _Move = frozenset(("left", "right", "up", "down", "home", "end", "page_up", "pag
 _DOCUMENT_PANES = frozenset(("draft", "original", "conversion", "before", "after", "recovered",
                              "context", "sections", "warnings"))
 _ExecutionContext = Callable[[], AbstractContextManager[None]]
+_DialogueRows = tuple[dict[str, object], ...]
 _HISTORY_PHASE_SECONDS = 0.8
 _HISTORY_POLL_SECONDS = 0.1
 
@@ -184,7 +185,8 @@ class OutlineTerminalSession:
         self, help_: OutlineHelp, current_buffer: Callable[[], str],
         on_history_warning: Callable[[str], None] | None = None, *,
         transcript: tuple[tuple[str, str], ...] = (),
-        history_reader: Callable[[], tuple[dict[str, object], ...]] | None = None,
+        history_reader: Callable[[], _DialogueRows] | None = None,
+        history_reader_with_preview: Callable[[Callable[[_DialogueRows], None]], _DialogueRows] | None = None,
         defer_history: bool = False,
         reference_inventory: Callable[[], tuple[ArtifactReference, ...]] | None = None,
     ) -> None:
@@ -225,11 +227,15 @@ class OutlineTerminalSession:
         self.last_guidance = view.guidance
         self.transcript: list[tuple[str, str]] = list(transcript)
         self._history_reader = history_reader
+        self._history_reader_with_preview = history_reader_with_preview
         self._defer_history = defer_history and history_reader is not None
         self._history_pending = self._defer_history and self.help.history_state == "pending"
-        self._history_future: Future[tuple[dict[str, object], ...]] | None = None
+        self._history_future: Future[_DialogueRows] | None = None
+        self._history_preview: Future[_DialogueRows] | None = None
         self._history_motion_start: float | None = None
         self._history_scrolled = False
+        self._history_record_rows: dict[str, int] = {}
+        self._history_anchor: tuple[str, int] | None = None
         self._history_problem: str | None = None
         self._initial_evaluation_revision: int | None = None
         self._reference_inventory = reference_inventory
@@ -258,6 +264,7 @@ class OutlineTerminalSession:
         self._initial_evaluation_revision = None
         self._history_pending = False
         self._history_motion_start = None
+        self._history_preview = None
         if self._history_future is not None:
             self._history_future.cancel()
             self._history_future = None
@@ -332,7 +339,10 @@ class OutlineTerminalSession:
         if future is None or not callable(read_before):
             return self.host.read_event()
         # Poll the worker without rebuilding a same-phase frame on every idle interval.
-        while not future.done() and self._restoration_phase(frame.view, frame.bounds) == history_phase:
+        preview = self._history_preview
+        while not (future.done() or (preview is not None and preview.done())) and (
+            self._restoration_phase(frame.view, frame.bounds) == history_phase
+        ):
             timeout = _HISTORY_POLL_SECONDS
             if self._history_motion_start is not None:
                 elapsed = monotonic() - self._history_motion_start
@@ -346,14 +356,18 @@ class OutlineTerminalSession:
         reader = self._history_reader
         if not self._history_pending or reader is None or self._history_future is not None:
             return
-        future: Future[tuple[dict[str, object], ...]] = Future()
+        future: Future[_DialogueRows] = Future()
         self._history_future = future
+        reader_with_preview = self._history_reader_with_preview
+        preview: Future[_DialogueRows] = Future()
+        if reader_with_preview is not None:
+            self._history_preview = preview
 
         def read() -> None:
             if not future.set_running_or_notify_cancel():
                 return
             try:
-                future.set_result(reader())
+                future.set_result(reader() if reader_with_preview is None else reader_with_preview(preview.set_result))
             except BaseException as error:
                 future.set_exception(error)
 
@@ -361,9 +375,17 @@ class OutlineTerminalSession:
 
     def _settle_history(self) -> None:
         future = self._history_future
-        if future is None or not future.done():
+        if future is None:
+            return
+        if not future.done():
+            preview = self._history_preview
+            if preview is not None and preview.done():
+                self._history_preview = None
+                if not self.help.closed:
+                    self.dialogue = preview.result()
             return
         self._history_future = None
+        self._history_preview = None
         self._history_pending = False
         self._history_motion_start = None
         if self.help.closed:
@@ -371,6 +393,7 @@ class OutlineTerminalSession:
         try:
             self.dialogue = future.result()
         except (CancelledError, OSError, RuntimeError, ValueError):
+            self.dialogue = ()
             self._history_problem = "이전 대화를 불러오지 못했습니다."
         else:
             state = self.help.history_state
@@ -412,6 +435,7 @@ class OutlineTerminalSession:
                 frame = self._paint_frame(view, bounds, history_phase)
                 if "guide" in frame.line_heights:
                     self._guide_viewport = (frame.line_heights["guide"], frame.line_tails["guide"])
+                self._history_record_rows = frame.guide_record_rows
                 if any(pane.name == "todo" for pane in frame.panes):
                     self.reveal_todo = False
                 if any(pane.name == "sections" for pane in frame.panes):
@@ -423,6 +447,8 @@ class OutlineTerminalSession:
                         continue
                 else:
                     self.host.present(frame.canvas.render())
+                if not self._history_pending and frame.line_heights.get("guide", 0):
+                    self._history_anchor = None
                 if frame.shown_response_start == self._first_response:
                     self._first_response = None
                 self._after_first_editable_paint(frame)
@@ -466,6 +492,7 @@ class OutlineTerminalSession:
             reference_count=self._reference_count,
             history_pending=self._history_pending, history_phase=history_phase,
             history_problem=self._history_problem,
+            history_anchor=self._history_anchor if not self._history_pending else None,
         )
         return presentation.paint(view, bounds, self.theme, self.host.color_enabled())
 
@@ -699,7 +726,12 @@ class OutlineTerminalSession:
                 _, tail = self._guide_viewport
                 offset = min(offset, tail)
                 updated = max(0, min(tail, offset + amount))
-                self._history_scrolled = self._history_scrolled or offset != updated
+                if offset != updated:
+                    self._history_scrolled = True
+                    self._history_anchor = next((
+                        (record_id, updated - start)
+                        for record_id, start in reversed(self._history_record_rows.items()) if start <= updated
+                    ), None)
                 self.scroll[pane] = updated
             else:
                 self.scroll[pane] = max(0, offset + amount)
@@ -1139,6 +1171,8 @@ class OutlineTerminalSession:
                 self.reveal_section = True
                 self._history_pending = self._defer_history and self.help.history_state == "pending"
                 self._history_scrolled = False
+                self._history_anchor = None
+                self._history_record_rows = {}
                 self._history_problem = None
                 self.dialogue = self._history_reader() if self._history_reader and not self._defer_history else ()
                 self._live_responses.clear()

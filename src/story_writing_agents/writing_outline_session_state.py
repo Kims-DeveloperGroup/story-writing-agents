@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
@@ -20,7 +21,9 @@ from .workspace.session_artifact_binding import (
 from .writing_artifacts.outline_review import OUTLINE_DOCUMENT_PATH
 from .writing_artifacts.repository import ManualDocumentConflict
 from .writing_commands import DocumentRevision
-from .writing_history import HistoryDetail, OutlineHistoryCache, WritingHistoryStore, is_local_outline_display
+from .writing_history import (
+    HistoryDetail, OutlineHistoryCache, OutlineHistoryRecords, WritingHistoryStore, is_local_outline_display,
+)
 from .writing_outline import (
     OutlineCheckpointFrame,
     OutlineHistoryRef,
@@ -105,6 +108,9 @@ class OutlineHistoryResult:
     records: tuple[HistoryDetail, ...] = ()
     turns: tuple[OutlineRestoredTurn, ...] = ()
     missing: frozenset[str] = frozenset()
+
+
+OutlineHistoryPreview = Callable[[tuple[HistoryDetail, ...]], None]
 
 
 class OutlineSessionState:
@@ -546,15 +552,33 @@ class OutlineGuidePersistence:
 
 
 
-    def read_history(self, request: OutlineHistoryRequest) -> OutlineHistoryResult:
+    def read_history(
+        self, request: OutlineHistoryRequest, on_preview: OutlineHistoryPreview | None = None,
+    ) -> OutlineHistoryResult:
         """Check the attachment and perform the read without the checkpoint lock."""
         try:
             binding = self.operation_binding()
-            if not request.record_ids:
+            record_ids = request.record_ids
+            if not record_ids:
                 return OutlineHistoryResult("empty")
             pin = binding.acquire_generation_pin()
             try:
-                result = _hydrate_history(self._history, request, self._history_cache)
+                def publish_prefix(prefix: OutlineHistoryRecords) -> None:
+                    confirmed = _project_history(
+                        request, prefix, tuple(detail.entry.record_id for detail in prefix.records),
+                    ).records
+                    if confirmed and on_preview is not None:
+                        binding.require_generation_pin(pin)
+                        self.require_active()
+                        on_preview(confirmed)
+
+                if on_preview is None:
+                    read = self._history.read_outline_records(request.group_id, record_ids, self._history_cache)
+                else:
+                    read = self._history.read_outline_records(
+                        request.group_id, record_ids, self._history_cache, publish_prefix,
+                    )
+                result = _project_history(request, read, record_ids)
                 binding.require_generation_pin(pin)
             finally:
                 pin.close()
@@ -572,14 +596,13 @@ _OUTLINE_HISTORY_PURPOSES = {
 }
 
 
-def _hydrate_history(
-    history: WritingHistoryStore, request: OutlineHistoryRequest, cache: OutlineHistoryCache,
+def _project_history(
+    request: OutlineHistoryRequest, read: OutlineHistoryRecords, record_ids: tuple[str, ...],
 ) -> OutlineHistoryResult:
     """Correlate exact author input and accepted output without exposing unchecked material."""
-    read = history.read_outline_records(request.group_id, request.record_ids, cache)
     records = {detail.entry.record_id: detail for detail in read.records}
     refs = {ref.record_id: ref for ref in request.refs}
-    missing = set(request.record_ids) - records.keys()
+    missing = set(record_ids) - records.keys()
     missing.update(issue.record_id for issue in read.issues if issue.record_id is not None
                    and issue.section in ("request", "response"))
     incomplete = bool(read.issues)
@@ -587,7 +610,7 @@ def _hydrate_history(
     dialogue = []
     proposals = frozenset(request.proposal_record_ids)
     total = 0
-    for record_id in request.record_ids:
+    for record_id in record_ids:
         detail = records.get(record_id)
         if detail is None:
             continue

@@ -6915,25 +6915,45 @@ class CliTests(unittest.TestCase):
             outline("close", **revisions(resumed["outline"]))
 
             history_started, history_release = Event(), Event()
-            read_outline_records = writing_history.WritingHistoryStore.read_outline_records
+            preview_started, preview_release = Event(), Event()
+            history_store = writing_history.WritingHistoryStore
+            read_outline_records = history_store.read_outline_records
+            read_outline_record = history_store._read_outline_record
+            preview_ids = ()
+            first_later_id = None
 
-            def hold_first_outline_read(store, *args):
+            def hold_first_outline_read(store, group_id, record_ids, cache, *args, **kwargs):
+                nonlocal preview_ids, first_later_id
                 if history_reads.call_count == 1:
                     history_started.set()
                     if not history_release.wait(10):
                         raise AssertionError("The old outline restore was not released.")
                     raise OSError("The retired outline restore failed.")
-                return read_outline_records(store, *args)
+                self.assertGreaterEqual(len(record_ids), 2)
+                prefix_size = min(24, len(record_ids) // 2)
+                preview_ids = record_ids[:prefix_size]
+                first_later_id = record_ids[prefix_size]
+                return read_outline_records(store, group_id, record_ids, cache, *args, **kwargs)
+
+            def hold_later_outline_record(store, call, group_id, record_id, cache):
+                if record_id == first_later_id:
+                    preview_started.set()
+                    if not preview_release.wait(10):
+                        raise AssertionError("The later outline record was not released.")
+                return read_outline_record(store, call, group_id, record_id, cache)
 
             phase_start = len(outline_phases)
-            with mock.patch.object(writing_history.WritingHistoryStore, "read_outline_records",
-                                   autospec=True, side_effect=hold_first_outline_read) as history_reads:
+            with (
+                mock.patch.object(history_store, "read_outline_records", autospec=True,
+                                  side_effect=hold_first_outline_read) as history_reads,
+                mock.patch.object(history_store, "_read_outline_record", hold_later_outline_record),
+            ):
                 try:
                     opened = outline("start", path=path, buffer=direct, defer_history=True)["outline"]
                     self.assertEqual(outline("document", source="draft")["buffer"], direct)
                     history_reads.assert_not_called()
-                    held = outline("history", group_id=group, before=None)
-                    self.assertEqual((held["history_state"], held["turns"]), ("pending", []))
+                    held = outline("history", group_id=group, before=None, include_preview=True)
+                    self.assertEqual(held, {"history_state": "pending", "turns": [], "next_cursor": None})
                     self.assertTrue(history_started.wait(5))
                     blocked, = exchange(frame(
                         "pending-outline-message", "editor-outline", operation="guide",
@@ -6945,14 +6965,34 @@ class CliTests(unittest.TestCase):
                     outline("close", **revisions(updated))
                     reopened = outline("start", path=path, buffer=direct, defer_history=True)["outline"]
                     self.assertEqual(outline("document", source="draft")["buffer"], draft_during_restore)
+                    history_release.set()
+                    outline("history", group_id=group, before=None, include_preview=True)
+                    self.assertTrue(preview_started.wait(5), "The later outline history read did not start.")
+                    self.assertEqual(outline("history", group_id=group, before=None), held)
+                    preview_turns = [turn for turn in restored_turns if turn["id"] in preview_ids]
+                    self.assertTrue(any(turn["text"] or turn["message"] for turn in preview_turns))
+                    preview = {"history_state": "pending", "turns": preview_turns, "next_cursor": None}
+                    self.assertEqual(outline("history", group_id=group, before=None, include_preview=True), preview)
+                    preview_blocked, = exchange(frame(
+                        "preview-outline-message", "editor-outline", operation="guide",
+                        arguments={**revisions(reopened), "answer": "같은 복원 중 답변", "focus": None},
+                    ))
+                    self.assertEqual((preview_blocked["ok"], preview_blocked["error"]),
+                                     (False, "이전 대화를 불러오는 중입니다."))
+                    self.assertEqual(outline("history", group_id=group, before=None, include_preview=True), preview)
                 finally:
                     history_release.set()
+                    preview_release.set()
                 deadline = monotonic() + 5
                 while (restored := outline("history", group_id=group, before=None))["history_state"] == "pending":
                     if monotonic() >= deadline:
                         self.fail("The reopened outline history did not settle.")
                     sleep(0.01)
                 self.assertEqual(restored["history_state"], "ready")
+                ids = [turn["id"] for turn in restored["turns"]]
+                self.assertEqual(ids, [turn["id"] for turn in restored_turns])
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertIsNone(restored["next_cursor"])
                 self.assertEqual(next(turn for turn in restored["turns"] if turn["id"] == explanation["id"]), explanation)
                 self.assertEqual(outline("history", group_id=group, before=None), restored)
                 self.assertEqual(history_reads.call_count, 2)

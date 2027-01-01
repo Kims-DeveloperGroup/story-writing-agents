@@ -59,6 +59,7 @@ _MAX_CONTENT = 8 * 1024 * 1024
 _MAX_EVENT_BYTES = 64 * 1024 * 1024
 _MAX_EVENTS = 8192
 _MAX_PAGE = 200
+_OUTLINE_PREVIEW_RECORDS = 24
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,7 +419,7 @@ class WritingHistoryStore:
         return detail
 
     @contextmanager
-    def _outline_scope(self) -> Iterator[tuple[int | None, tuple[tuple[int, int], ...]]]:
+    def _outline_scope(self) -> Iterator[tuple[int | None, tuple[tuple[int, int], ...], Callable[[], None]]]:
         """Pin the read descriptor without holding the Git write lock across I/O."""
         descriptor = None
         try:
@@ -426,26 +427,33 @@ class WritingHistoryStore:
             with self._scope() as (directory, scope):
                 if directory is not None:
                     descriptor = os.dup(directory)
-            yield descriptor, scope
-            with self._scope() as (_, after):
-                if after != scope:
-                    raise AdvisoryHistoryError("The outline history scope changed.")
-            if self._advisory.scope_identity() != advisory_scope:
-                raise AdvisoryHistoryError("The common history scope changed.")
+
+            def require_scope() -> None:
+                with self._scope() as (_, after):
+                    if after != scope:
+                        raise AdvisoryHistoryError("The outline history scope changed.")
+                if self._advisory.scope_identity() != advisory_scope:
+                    raise AdvisoryHistoryError("The common history scope changed.")
+
+            yield descriptor, scope, require_scope
+            require_scope()
         finally:
             if descriptor is not None:
                 os.close(descriptor)
 
     def read_outline_records(
         self, group_id: str, record_ids: tuple[str, ...], cache: OutlineHistoryCache,
+        on_prefix: Callable[[OutlineHistoryRecords], None] | None = None,
     ) -> OutlineHistoryRecords:
         """Read only exact Plot records selected by the attached outline work."""
         if not _ID.fullmatch(group_id) or any(not _ID.fullmatch(key) for key in record_ids):
             raise ValueError("Choose exact outline history identities.")
         records = []
         issues = []
-        with self._outline_scope() as (directory, scope), cache.reading(scope):
-            for record_id in dict.fromkeys(record_ids):
+        identities = tuple(dict.fromkeys(record_ids))
+        preview_after = min(_OUTLINE_PREVIEW_RECORDS, len(identities) // 2)
+        with self._outline_scope() as (directory, scope, require_scope), cache.reading(scope):
+            for index, record_id in enumerate(identities, 1):
                 try:
                     if directory is None:
                         raise AdvisoryHistoryError("The outline history record is missing.")
@@ -458,6 +466,9 @@ class WritingHistoryStore:
                 else:
                     records.append(detail)
                     issues.extend(detail.read_issues)
+                if on_prefix is not None and index == preview_after and records:
+                    require_scope()
+                    on_prefix(OutlineHistoryRecords(tuple(records), tuple(issues)))
         return OutlineHistoryRecords(tuple(records), tuple(issues))
 
     def _read_outline_record(

@@ -70,6 +70,7 @@ class OutlineFrame:
     line_heights: dict[str, int] = field(default_factory=dict)
     line_tails: dict[str, int] = field(default_factory=dict)
     shown_response_start: str | None = None
+    guide_record_rows: dict[str, int] = field(default_factory=dict)
 
     @property
     def width(self) -> int:
