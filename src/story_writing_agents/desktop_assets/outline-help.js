@@ -72,6 +72,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const guideScroll = element("outline-guide-scroll");
   const historyLoader = element("outline-history-loader");
   const dialogueJump = element("outline-dialogue-jump");
+  const unreadBadges = [element("outline-unread-count"), element("outline-tab-unread-count")];
+  const messageNav = element("outline-message-nav");
+  const messagePosition = element("outline-message-position");
+  const dialoguePane = element("outline-plot-panel");
+  const messageControls = Object.fromEntries(["first", "prev", "next", "last"].map(action =>
+    [action, element("outline-message-" + action)]));
   const proposalCard = element("outline-edit-review");
   const proposalFallback = element("outline-proposal-fallback");
   const reviewBanner = element("outline-item-review");
@@ -1267,7 +1273,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   const dialogueScrollState = () => ({
-    follow: true, initial: true, serial: 0, direction: 0, distance: 0, arrival: false, authors: new Map()
+    follow: true, initial: true, serial: 0, authors: new Map()
   });
 
   function dialogueItems() {
@@ -1292,34 +1298,30 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return { top, edge, height, content, width: guideScroll.clientWidth, first, last };
   }
 
-  function rememberGuidePosition(scroll, view) {
+  function rememberGuidePosition(s, view) {
+    if (!view) return;
+    const scroll = s.dialogueScroll;
     scroll.viewport = view;
     const item = dialogueItems().find(card => {
       const rect = card.getBoundingClientRect();
       return dialogueKey(card) && rect.height > 0 && rect.bottom > view.edge && rect.top < view.edge + view.height;
     });
-    scroll.anchor = item && { key: dialogueKey(item), offset: item.getBoundingClientRect().top - view.edge };
-  }
-
-  function clearDialogueJump(scroll) {
-    scroll.direction = 0;
-    scroll.distance = 0;
-    scroll.arrival = false;
-  }
-
-  function showDialogueJump(scroll, view) {
-    const direction = scroll.arrival ? 1 : scroll.distance >= 64 ? scroll.direction : 0;
-    const canJump = view && view.last - view.first > 1 &&
-      (direction < 0 ? view.top - view.first > 1 : direction > 0 && view.last - view.top > 1);
-    if (!canJump) {
-      if (document.activeElement === dialogueJump && view) guideScroll.focus({ preventScroll: true });
-      dialogueJump.hidden = true;
-      return;
+    const rect = item?.getBoundingClientRect();
+    scroll.anchor = item && { key: dialogueKey(item), offset: rect.top - view.edge };
+    const group = s.reading.groups.find(message => message.parts.includes(item));
+    const content = (part) => part.getBoundingClientRect();
+    if (group) {
+      const anchor = outlineReadingAnchor(outlineReadingContent(group), view, group.key, content);
+      scroll.contentAnchor = {
+        ...(anchor || { key: group.key, offset: group.parts[0].getBoundingClientRect().top - view.edge }),
+        width: view.width
+      };
+    } else if (item) {
+      scroll.contentAnchor = {
+        key: dialogueKey(item), offset: rect.top - view.edge, width: view.width,
+        ratio: Math.max(0, (view.edge - rect.top) / Math.max(1, rect.height))
+      };
     }
-    dialogueJump.dataset.direction = direction < 0 ? "first" : "last";
-    const label = direction < 0 ? "↑ 첫 대화" : "↓ 마지막 대화";
-    if (dialogueJump.textContent !== label) dialogueJump.textContent = label;
-    dialogueJump.hidden = false;
   }
 
   function sameGuideLayout(view, previous) {
@@ -1327,29 +1329,221 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       previous.width === view.width && previous.content === view.content;
   }
 
+  function clearReadingEvidence(s) {
+    clearTimeout(s.reading.sampleTimer);
+    s.reading.sampleTimer = undefined;
+    s.reading.stable.clear();
+  }
+
   function trackDialogueScroll(s, view) {
     const scroll = s.dialogueScroll;
     const previous = scroll.viewport;
-    if (!sameGuideLayout(view, previous)) return false;
-    const withinDialogue = top => Math.max(view.first, Math.min(top, view.last));
-    const delta = withinDialogue(view.top) - withinDialogue(previous.top);
-    if (!delta) {
-      if (view.top !== previous.top) rememberGuidePosition(scroll, view);
-      return false;
+    if (!sameGuideLayout(view, previous) || Math.abs(view.top - previous.top) < 0.5) return false;
+    const limit = top => Math.max(view.first, Math.min(top, view.last));
+    if (Math.abs(limit(view.top) - limit(previous.top)) > 0.5) {
+      s.reading.touched = true;
+      if (s.reading.directWait && view.top < previous.top) s.reading.directWait = false;
+      scroll.initial = false;
+      scroll.follow = view.last - view.top <= 1;
+      scroll.messageFocus = undefined;
+      clearReadingEvidence(s);
     }
-    scroll.initial = false;
-    const direction = Math.sign(delta);
-    const atLast = view.last - view.top <= 1;
-    scroll.follow = atLast || (direction > 0 && scroll.follow);
-    if (atLast || view.top - view.first <= 1) clearDialogueJump(scroll);
-    else {
-      if (scroll.direction !== direction) scroll.distance = 0;
-      if (direction < 0) scroll.arrival = false;
-      scroll.direction = direction;
-      scroll.distance += Math.abs(delta);
-    }
-    rememberGuidePosition(scroll, view);
+    rememberGuidePosition(s, view);
+    scheduleReadingSave(s);
     return true;
+  }
+
+  function selectMessage(s, action) {
+    const view = guideGeometry(), groups = s.reading.groups;
+    if (!view || !groups.length) return;
+    const scroll = s.dialogueScroll;
+    const selected = groups.find(group => group.key === scroll.messageFocus) || outlineReadingCurrent(groups, view);
+    const index = groups.indexOf(selected);
+    const from = action === "unread" ? groups.find(group =>
+      s.reading.unread.has(group.key) && !outlineReadingStartsInView(group, view)) :
+      groups[action === "first" ? 0 : action === "last" ? groups.length - 1 : index + (action === "next" ? 1 : -1)];
+    if (!from) return;
+    if (action === "next" && selected) readMessage(s, selected.key);
+    activateReading(s, true);
+    scroll.initial = false;
+    scroll.target = undefined;
+    scroll.messageFocus = from.key;
+    const destination = action === "first" ? view.first : action === "last" ? view.last :
+      view.top + from.parts[0].getBoundingClientRect().top - view.edge;
+    guideScroll.scrollTop = Math.max(view.first, Math.min(view.last, destination));
+    scroll.follow = action === "last";
+    rememberGuidePosition(s, guideGeometry());
+    updateReading(s, guideGeometry());
+    scheduleReadingSave(s);
+  }
+
+  function setBadge(badge, count) {
+    if (!badge) return;
+    badge.hidden = count === 0;
+    const text = count ? String(count) : "";
+    if (badge.textContent !== text) badge.textContent = text;
+    const label = "미확인 메시지 " + count + "개";
+    if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
+  }
+
+  function updateReading(s, view) {
+    const reading = s.reading;
+    const groups = reading.groups;
+    const number = groups.findIndex(group => group.key === s.dialogueScroll.messageFocus);
+    const index = number < 0 ? groups.indexOf(outlineReadingCurrent(groups, view)) : number;
+    const earliest = groups.find(group => reading.unread.has(group.key));
+    for (const group of groups) {
+      const first = group.parts[0];
+      const unread = reading.unread.has(group.key);
+      if ((group === earliest) !== group.boundary) {
+        group.boundary = group === earliest;
+        first.classList.toggle("outline-new-boundary", group.boundary);
+      }
+      if (unread === group.isUnread) continue;
+      group.isUnread = unread;
+      first.classList.toggle("outline-new-message", unread);
+      if (group.control) {
+        if (unread) group.control.removeAttribute("aria-hidden");
+        else group.control.setAttribute("aria-hidden", "true");
+        group.control.tabIndex = unread ? 0 : -1;
+        group.control.disabled = !unread;
+      }
+    }
+    for (const badge of unreadBadges) setBadge(badge, reading.unread.size);
+    if (messagePosition) {
+      const position = String(index + 1) + " / " + groups.length;
+      if (messagePosition.textContent !== position) messagePosition.textContent = position;
+    }
+    if (messageNav) messageNav.hidden = !view;
+    const available = {
+      first: index > 0 || view && view.top - view.first > 1,
+      prev: index > 0,
+      next: index >= 0 && index < groups.length - 1,
+      last: index >= 0 && (index < groups.length - 1 || view && view.last - view.top > 1)
+    };
+    for (const [key, control] of Object.entries(messageControls)) {
+      if (control) control.disabled = !view || !groups.length || !available[key];
+    }
+    const offscreen = view && groups.find(group =>
+      reading.unread.has(group.key) && !outlineReadingStartsInView(group, view));
+    if (offscreen) {
+      const before = offscreen.parts[0].getBoundingClientRect().top < view.edge;
+      dialogueJump.dataset.direction = before ? "first" : "last";
+      const label = (before ? "↑ " : "↓ ") + "새 메시지로 이동";
+      if (dialogueJump.textContent !== label) dialogueJump.textContent = label;
+      dialogueJump.setAttribute("aria-label", (before ? "위쪽 " : "아래쪽 ") + "새 메시지로 이동");
+      dialogueJump.hidden = false;
+    } else {
+      if (document.activeElement === dialogueJump && view) guideScroll.focus({ preventScroll: true });
+      dialogueJump.hidden = true;
+    }
+    scheduleReadingSample(s);
+  }
+
+  function activateReading(s, direct) {
+    s.reading.intent = "dialogue";
+    if (direct) {
+      s.reading.touched = true;
+      s.dialogueScroll.initial = false;
+    }
+    scheduleReadingSample(s);
+  }
+
+  function readingContext(s) {
+    return live(s) && dialog.open && !restoringHistory(s) && !s.referencePicker &&
+      document.visibilityState === "visible" && document.hasFocus() &&
+      (s.reading.intent === "dialogue" || s.reading.directWait || dialog.hasAttribute("data-dialogue-focus"));
+  }
+
+  function scheduleReadingSample(s) {
+    if (s.reading.sampleTimer !== undefined || !s.reading.unread.size || !readingContext(s)) return;
+    const view = guideGeometry();
+    if (!view || !s.reading.groups.some(group =>
+      s.reading.unread.has(group.key) && outlineReadingVisible(group, view))) return;
+    s.reading.sampleTimer = setTimeout(() => {
+      s.reading.sampleTimer = undefined;
+      const currentView = guideGeometry();
+      if (!readingContext(s) || !currentView) {
+        s.reading.stable.clear();
+        return;
+      }
+      const { active, confirmed } = outlineReadingSample(s.reading, currentView, performance.now());
+      for (const key of confirmed) readMessage(s, key);
+      if (active) scheduleReadingSample(s);
+    }, 140);
+  }
+
+  function readMessage(s, key) {
+    const reading = s.reading;
+    if (!reading.unread.delete(key)) return;
+    reading.stable.delete(key);
+    reading.checked.delete(key);
+    const control = reading.groups.find(group => group.key === key)?.control;
+    if (control && document.activeElement === control) guideScroll.focus({ preventScroll: true });
+    updateReading(s, guideGeometry());
+    scheduleReadingSave(s);
+  }
+
+  function readingStatePayload(s) {
+    const saved = !s.reading.touched && !s.dialogueScroll.restorationDone ? s.reading.restoreAnchor : null;
+    const anchor = saved ?? s.dialogueScroll.contentAnchor;
+    const width = Number(dialog.dataset.dialogueWidth);
+    return {
+      unread: [...s.reading.unread], anchor: anchor ? {
+        key: anchor.key, offset: anchor.offset,
+        ...(anchor.section !== undefined ? { section: anchor.section } : {}),
+        ...(anchor.ratio !== undefined ? { ratio: anchor.ratio } : {})
+      } : null, width: width > 0 ? width : null
+    };
+  }
+
+  function persistReading(s) {
+    clearTimeout(s.reading.saveTimer);
+    s.reading.saveTimer = undefined;
+    if (!live(s) || !s.historyGroup || !s.reading.loaded) return Promise.resolve();
+    const state = readingStatePayload(s);
+    const key = JSON.stringify(state);
+    if (key === s.reading.saved) return s.reading.saving ?? Promise.resolve();
+    const requestState = s.reading;
+    const writing = request("editor-outline-reading", { group_id: s.historyGroup, state }).then(result => {
+      if (result?.saved) requestState.saved = key;
+    }).catch(() => { /* Keep current reading state when storage is unavailable. */ }).finally(() => {
+      if (requestState.saving === writing) requestState.saving = undefined;
+    });
+    s.reading.saving = writing;
+    return writing;
+  }
+
+  function scheduleReadingSave(s) {
+    if (!s.reading.loaded || s.reading.saveTimer !== undefined) return;
+    s.reading.saveTimer = setTimeout(() => { if (live(s)) persistReading(s); }, 180);
+  }
+
+  function loadReading(s) {
+    const group = s.historyGroup;
+    const reading = s.reading;
+    if (!group || reading.loading || reading.loaded) return;
+    reading.loading = true;
+    const restore = result => {
+      if (!live(s) || s.historyGroup !== group || s.reading !== reading) return;
+      const state = result?.state;
+      reading.loaded = true;
+      for (const key of Array.isArray(state?.unread) ? state.unread : []) {
+        if (typeof key !== "string") continue;
+        // A live result already read while this lookup waited stays read.
+        if (!reading.arrived.has(key)) {
+          reading.unread.add(key);
+          reading.restoredUnread.add(key);
+        }
+        reading.arrived.add(key);
+      }
+      reading.restoreAnchor = state?.anchor ?? null;
+      if (!dialog.dataset.dialogueWidth)
+        dialog.dispatchEvent(new CustomEvent("outline-reading-restored", { detail: { width: state?.width ?? null } }));
+      syncDialogueScroll(s);
+      if (reading.arrived.size) scheduleReadingSave(s);
+    };
+    request("editor-outline-reading", { group_id: group, state: null }).then(restore, () => restore(null));
   }
 
   function visibleDialogueItem(keys, items) {
@@ -1372,29 +1566,63 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function syncDialogueScroll(s) {
     const scroll = s.dialogueScroll;
+    const reading = s.reading;
     let view = guideGeometry();
     if (!view) {
-      showDialogueJump(scroll, null);
+      updateReading(s, null);
+      clearReadingEvidence(s);
       return;
     }
     const items = dialogueItems();
     const target = scroll.target && visibleDialogueItem(scroll.target.keys, items);
     let top = scroll.viewport?.top ?? 0;
-    if (scroll.anchor) {
-      const anchor = visibleDialogueItem([scroll.anchor.key], items);
-      if (anchor) top = view.top + anchor.getBoundingClientRect().top - view.edge - scroll.anchor.offset;
+    const position = reading.restoreAnchor && !reading.touched &&
+      (!s.historyGroup || reading.loaded) ? reading.restoreAnchor : null;
+    const restoreReady = s.historyReady && (!s.historyGroup || reading.loaded);
+    const saved = !reading.touched && !scroll.restorationDone ? position : null;
+    let candidate = saved ?? scroll.contentAnchor;
+    if (!candidate && scroll.anchor) candidate = scroll.anchor;
+    if (candidate) {
+      const message = reading.groups.find(group => group.key === candidate.key);
+      const section = message && candidate.section !== undefined ? outlineReadingContent(message)[candidate.section] : null;
+      const anchor = section?.getClientRects().length ? section : message?.parts[0] ??
+        visibleDialogueItem([candidate.key], items);
+      if (anchor) {
+        const rect = anchor.getBoundingClientRect();
+        const oldWidth = candidate.width;
+        const offset = (saved || oldWidth && oldWidth !== view.width) && candidate.offset < 0 && candidate.ratio !== undefined
+          ? -candidate.ratio * rect.height : candidate.offset;
+        top = view.top + rect.top - view.edge - offset;
+        if (saved) {
+          scroll.initial = false;
+          scroll.restorationDone = true;
+        }
+      }
+    }
+    if (!scroll.restorationDone && restoreReady && !reading.touched) {
+      // Resolve the stored position at most once, after deferred History has
+      // supplied its candidates. A position chosen locally always wins.
+      const unread = reading.groups.find(group =>
+        reading.restoredUnread.has(group.key) && reading.unread.has(group.key));
+      if (!target && unread) {
+        top = Math.min(view.last, view.top + unread.parts[0].getBoundingClientRect().top - view.edge);
+        scroll.initial = false;
+        scroll.messageFocus = unread.key;
+      }
+      scroll.restorationDone = true;
     }
     if (target) {
-      if (scroll.follow || scroll.target.kind === "author") {
-        top = Math.min(view.last, view.top + outputStart(target, view) - view.edge);
-        clearDialogueJump(scroll);
-      } else if (scroll.target.kind === "result" && view.last - top > 1) {
-        clearDialogueJump(scroll);
-        scroll.arrival = true;
+      const arrival = scroll.target.kind === "arrival";
+      if ((!arrival && (scroll.follow || scroll.target.kind === "author")) ||
+          (arrival && scroll.target.follow && !(scroll.target.hidden && reading.touched) && !saved)) {
+        top = Math.min(view.last,
+          view.top + (arrival ? target.getBoundingClientRect().top : outputStart(target, view)) - view.edge);
+        if (arrival) scroll.messageFocus = reading.groups.find(group => group.parts.includes(target))?.key;
+        clearReadingEvidence(s);
       }
       scroll.target = undefined;
       scroll.initial = false;
-    } else if (scroll.initial && (s.historyReady || (!s.historyGroup && s.view))) {
+    } else if (scroll.initial && (restoreReady || (!s.historyGroup && s.view))) {
       const latest = visibleDialogueItem(scroll.latest || [], items) ||
         visibleDialogueItem(["outline-message", "outline-question", "outline-proposal-fallback"], items);
       if (latest) {
@@ -1402,12 +1630,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         scroll.initial = false;
       }
     }
-    // Leave native momentum alone if rendering has not moved the reading anchor.
-    if (Math.abs(guideScroll.scrollTop - top) >= 0.5) guideScroll.scrollTop = top;
+    // Only restore an anchor if layout moved it. Preserve native momentum.
+    if (Math.abs(guideScroll.scrollTop - top) >= 0.5)
+      guideScroll.scrollTop = Math.max(0, Math.min(view.content - view.height, top));
     view = guideGeometry();
-    if (scroll.arrival && view.last - view.top <= 1) clearDialogueJump(scroll);
-    showDialogueJump(scroll, view);
-    rememberGuidePosition(scroll, view);
+    updateReading(s, view);
+    rememberGuidePosition(s, view);
   }
 
   function transitionWork(s, workKey) {
@@ -1542,13 +1770,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const focused = document.activeElement;
       const activeControl = focused?.dataset.outlineProposalControl;
       const detailFocus = focused?.dataset.outlineReviewDetail;
+
       const retryFocus = focused?.dataset.outlineRetryId;
+      const readingFocus = focused?.dataset.outlineReadKey;
       const staticFocused = proposalCard.contains(focused);
       if (proposalCard.parentElement !== proposalFallback) proposalFallback.append(proposalCard);
+      proposalCard.querySelector(".outline-read-actions")?.remove();
+      proposalCard.classList.remove("outline-new-message", "outline-new-boundary");
       transcript.replaceChildren();
       const seen = new Set();
+      s.reading.groups = [];
+      const messages = new Map();
       let lastWork = null;
-      function appendOutput(card, key, workKey) {
+      function appendOutput(card, key, workKey, messageKey = null) {
         const work = transitionWork(s, workKey);
         if (work) {
           if (lastWork && lastWork !== work.identity) {
@@ -1562,12 +1796,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           lastWork = work.identity;
         }
         markDialogueItem(card, key);
+        if (messageKey) {
+          if (!messages.has(messageKey)) {
+            const group = createReadingGroup(s, messageKey, card);
+            s.reading.groups.push(group);
+            messages.set(messageKey, group);
+          } else registerReadingPart(messages.get(messageKey), card);
+        }
       }
       function appendProposal(record, correlated, outputWorkKey) {
         seen.add(record.edit.id);
         const card = record.edit.id === activeId ? proposalCard : pastProposalCard(s, record, correlated);
         const key = "proposal:" + record.edit.id;
-        appendOutput(card, key, record.historical ? null : outputWorkKey || record.work_key);
+        appendOutput(card, key, record.historical ? null : outputWorkKey || record.work_key, key);
         return key;
       }
       const renderedReviews = new Set();
@@ -1581,7 +1822,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           Boolean(review.message) && review.message === storedReviewMessages.get(review.id) && !/\n\s*\n/u.test(review.message);
         const displayedReview = hasGenericCopyInHistory ? { ...review, message: null } : review;
         appendOutput(reviewCard(s, displayedReview, "item", item =>
-          itemReviewState(s, review.id, item, changed, latestCompleted)), key, review.work_key);
+          itemReviewState(s, review.id, item, changed, latestCompleted)), key, review.work_key, key);
         renderedReviews.add(review.id);
         return key;
       }
@@ -1635,6 +1876,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const scope = historical || related?.edit.section || todo?.scope || (kind === "scope" ? target : null);
         const targetLabel = [label, historical && "이전 대상", scope && sectionName(s, scope), todo?.task].filter(Boolean).join(", ");
         if (targetLabel) markDialogueItem(node("p", targetLabel, "outline-task-meta"), "context:" + key);
+        const exactProposal = (s.view?.proposal_history || []).find(record => turn.id &&
+          record.history_record_id === turn.id && (!turn.proposal_id || record.edit.id === turn.proposal_id));
+        const proposalId = exactProposal?.edit.id ?? s.reading.proposals.get(turn.id || turn.scrollId);
+        const linked = proposalId && records.find(record => record.edit.id === proposalId);
         if (turn.response) {
           let card;
           if (fullReview) {
@@ -1652,9 +1897,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           }
           const response = "reply:" + key;
           entry.push(response);
-          appendOutput(card, response, turn.state === "completed" && !historical ? turn.output_work_key : null);
+          const messageKey = proposalId ? "proposal:" + proposalId : "response:" + (turn.id || turn.scrollId);
+          appendOutput(card, response, turn.state === "completed" && !historical ? turn.output_work_key : null,
+            turn.state === "completed" ? messageKey : null);
         }
-        const linked = records.find(record => record.edit.id === turn.proposal_id && record.history_record_id === turn.id);
         if (linked && !seen.has(linked.edit.id)) entry.push(appendProposal(linked, true, turn.output_work_key));
         const failure = appendFailure(turn, key, retry);
         if (failure) entry.push(failure);
@@ -1679,10 +1925,132 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         control.dataset.outlineReviewDetail === detailFocus)?.focus({ preventScroll: true });
       else if (retryFocus) [...transcript.querySelectorAll("[data-outline-retry-id]")].find(control =>
         control.dataset.outlineRetryId === retryFocus)?.focus({ preventScroll: true });
+      else if (readingFocus) [...transcript.querySelectorAll("[data-outline-read-key]")].find(control =>
+        control.dataset.outlineReadKey === readingFocus)?.focus({ preventScroll: true });
     }
+    addFallbackReadingGroup(s);
+    materializeArrivals(s);
     for (const control of transcript.querySelectorAll("[data-outline-proposal-control], [data-outline-retry-id]")) {
       control.disabled = busy(s) || Boolean(s.pending || s.opinion) || restoringHistory(s) || conflict(s);
     }
+  }
+
+  function registerReadingPart(group, part) {
+    part.dataset.outlineReadingKey = group.key;
+    group.parts.push(part);
+  }
+
+  function readingAction(s, key) {
+    const actions = node("div", undefined, "outline-read-actions");
+    const control = button("읽음 처리", () => readMessage(s, key), "quiet");
+    control.classList.add("outline-read-message");
+    control.dataset.outlineReadKey = key;
+    actions.append(control);
+    return { actions, control };
+  }
+
+  function createReadingGroup(s, key, card) {
+    const group = { key, parts: [] };
+    registerReadingPart(group, card);
+    const host = card.querySelector(".advice-message-header");
+    const { actions, control } = readingAction(s, key);
+    if (host) host.append(actions);
+    else if (card.matches("article, section")) card.prepend(actions);
+    else return group;
+    group.control = control;
+    return group;
+  }
+
+  function addFallbackReadingGroup(s) {
+    const reading = s.reading;
+    const previous = reading.groups.filter(group => group.fallback);
+    if (previous.length) reading.groups = reading.groups.filter(group => !group.fallback);
+    const guidance = s.guidance;
+    const id = guidance?.response_record_id || guidance?.response_id;
+    const parts = ["outline-message", "outline-question", "outline-response-metadata"].map(element)
+      .filter(item => !item.hidden && item.textContent);
+    const key = id && "response:" + id;
+    const retained = [];
+    if (key && parts.length && !reading.groups.some(group => group.key === key)) {
+      let group = previous.find(group => group.key === key && group.parts[0] === parts[0]);
+      if (!group) {
+        const { actions, control } = readingAction(s, key);
+        actions.id = "outline-fallback-reading-action";
+        group = { key, parts: [], fallback: true, actions, control };
+      }
+      parts.at(-1).after(group.actions);
+      for (const part of parts) part.dataset.outlineReadingKey = key;
+      group.parts = [...parts, group.actions];
+      reading.groups.push(group);
+      retained.push(group);
+    }
+    if (proposalCard.parentElement === proposalFallback && !proposalCard.hidden && proposalCard.dataset.outlineProposalId) {
+      const key = "proposal:" + proposalCard.dataset.outlineProposalId;
+      if (!reading.groups.some(group => group.key === key)) {
+        let group = previous.find(group => group.key === key && proposalCard.contains(group.control));
+        if (!group) {
+          proposalCard.querySelector(".outline-read-actions")?.remove();
+          group = createReadingGroup(s, key, proposalCard);
+          group.fallback = true;
+        }
+        reading.groups.push(group);
+        retained.push(group);
+      }
+    }
+    for (const group of previous) if (!retained.includes(group)) group.actions?.remove();
+    const fallbackAction = document.getElementById("outline-fallback-reading-action");
+    if (fallbackAction && !reading.groups.some(group => group.actions === fallbackAction)) fallbackAction.remove();
+  }
+
+  function materializeArrivals(s) {
+    const reading = s.reading;
+    if (!reading.pending.length) return;
+    const unresolved = [];
+    const arrivals = [];
+    for (const pending of reading.pending) {
+      const fresh = reading.groups.filter(group => group.parts.some(part => pending.keys.has(dialogueKey(part))) ||
+        pending.keys.has(group.key));
+      if (!fresh.length) {
+        unresolved.push(pending);
+        continue;
+      }
+      const first = fresh.find(group => !reading.arrived.has(group.key));
+      for (const group of fresh) {
+        if (reading.arrived.has(group.key)) continue;
+        reading.arrived.add(group.key);
+        reading.unread.add(group.key);
+        arrivals.push(group);
+      }
+      if (first) {
+        s.dialogueScroll.target = {
+          kind: "arrival", keys: [dialogueKey(first.parts[0])], follow: pending.follow, hidden: pending.hidden
+        };
+      }
+      // Set aside correlation aliases whose History record is not visible yet.
+      // Known messages may already be in the DOM before their other aliases.
+      const aliases = new Set(fresh.flatMap(group => [
+        group.key, ...group.parts.map(dialogueKey),
+        ...(group.key.startsWith("response:") ?
+          ["review:" + group.key.slice(9), "reply:" + group.key.slice(9)] : [])
+      ]));
+      const missing = [...pending.keys].filter(key => !aliases.has(key));
+      if (missing.length && !s.historyReady) unresolved.push({ ...pending, follow: false, keys: new Set(missing) });
+    }
+    reading.pending = unresolved;
+    if (!arrivals.length) return;
+    const alerts = [dialogueJump, ...unreadBadges];
+    clearTimeout(reading.pulseTimer);
+    for (const target of alerts) {
+      if (!target) continue;
+      target.classList.remove("outline-unread-pulse");
+      // Restart the arrival accent without adding text or moving focus.
+      void target.offsetWidth;
+      target.classList.add("outline-unread-pulse");
+    }
+    reading.pulseTimer = setTimeout(() => {
+      for (const target of alerts) target?.classList.remove("outline-unread-pulse");
+    }, 900);
+    scheduleReadingSave(s);
   }
 
   function loadDialogue(s) {
@@ -1751,6 +2119,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           }
         }
       }
+      // A terminal history result has supplied every available correlation.
+      // Do not let unresolved aliases from a missing record block the next
+      // real arrival's follow decision.
+      if (isCurrent()) s.reading.pending = [];
       if (s.historyDeferred && isCurrent() && !s.historyInteracted) startInitialEvaluation(s);
     };
     read();
@@ -1769,6 +2141,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       clearHistoryArm(s);
       if (!live(s) || conflict(s) || s.historyArmed) return;
       s.historyArmed = true;
+      loadReading(s);
       if (s.historyState === "empty") startInitialEvaluation(s);
       else loadDialogue(s);
     };
@@ -1789,18 +2162,36 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function queueDialogueResult(s, turn, settled) {
     if (turn.scrollGroup !== s.historyGroup) return;
+    const scroll = s.dialogueScroll;
+    const reading = s.reading;
     const retryKeys = retryRequests(s).filter(retry => retryOwnedByTurn(retry, turn)).map(retry => "error:" + retry.id);
-    const keys = turn.state === "failed"
-      ? [...retryKeys, "error:" + turn.scrollId, ...(turn.recordIds || []).map(id => "error:" + id)]
-      : [
-        ...(settled?.responses || []).filter(item => item.response_id && item.response && item.response_metadata)
-          .map(item => item.record_id || item.response_id).reverse().flatMap(id => ["reply:" + id, "review:" + id]),
-        ...(turn.response ? ["reply:" + turn.scrollId] : []),
-        ...dialogueResultKeys(s.view).filter(key => !turn.resultBaseline.has(key)),
-        ...(turn.recordIds || []).flatMap(id => ["reply:" + id, "review:" + id]),
-        ...retryKeys
-      ];
-    if (keys.length) s.dialogueScroll.target = { kind: turn.state === "failed" ? "error" : "result", keys };
+    if (turn.state === "failed") {
+      scroll.target = { kind: "error", keys: [
+        ...retryKeys, "error:" + turn.scrollId, ...(turn.recordIds || []).map(id => "error:" + id)
+      ] };
+    }
+    const responseKeys = (settled?.responses || []).filter(item => item.response_id && item.response && item.response_metadata)
+      .flatMap(item => {
+        const id = item.record_id || item.response_id;
+        return ["response:" + id, "reply:" + id, "review:" + id];
+      });
+    if (turn.state === "completed") {
+      const proposal = s.view?.proposed_edit;
+      if (turn.operation === "propose" && proposal && !turn.resultBaseline.has("proposal:" + proposal.id)) {
+        const drafts = (settled?.responses || []).filter(item => item.phase === "outline_edit" && item.response_id);
+        // With no recorded join, the one edit response of this exact
+        // completed request belongs to its newly produced proposal.
+        if (drafts.length === 1) reading.proposals.set(drafts[0].record_id || drafts[0].response_id, proposal.id);
+        else if (turn.response) reading.proposals.set(turn.id || turn.scrollId, proposal.id);
+      }
+      if (turn.response) responseKeys.push("reply:" + turn.scrollId);
+      responseKeys.push(...dialogueResultKeys(s.view).filter(key => !turn.resultBaseline.has(key)));
+      responseKeys.push(...(turn.recordIds || []).flatMap(id => ["reply:" + id, "review:" + id]));
+    }
+    if (!responseKeys.length) return;
+    const blocked = reading.intent === "outside" || reading.unread.size || reading.pending.length;
+    const follow = !blocked && (reading.directWait || scroll.follow);
+    reading.pending.push({ keys: new Set(responseKeys), follow, hidden: !guideGeometry() });
   }
 
   function beginTurn(s, operation, args, options = {}) {
@@ -1819,7 +2210,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (text) {
       scroll.follow = true;
       scroll.initial = false;
-      clearDialogueJump(scroll);
+      s.reading.directWait = true;
+      s.reading.intent = "dialogue";
       scroll.target = { kind: "author", keys: ["author:" + s.currentTurn.scrollId] };
     }
   }
@@ -2585,6 +2977,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     renderSections(s, fresh);
     scheduleReviewMeasure();
     renderContext(s);
+    dialog.dispatchEvent(new Event("outline-reply-rendered"));
+    if (s.readingArmed && !s.historyDeferred && !s.opening) loadReading(s);
     syncDialogueScroll(s);
     if (wasProtected !== protectedTarget) {
       wasProtected = protectedTarget;
@@ -2654,6 +3048,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       s.historyArmed = false;
       s.historyInteracted = false;
       s.transcriptSignature = undefined;
+      clearReadingEvidence(s);
+      clearTimeout(s.reading.saveTimer);
+      clearTimeout(s.reading.pulseTimer);
+      for (const target of [dialogueJump, ...unreadBadges]) target?.classList.remove("outline-unread-pulse");
+      s.reading = outlineReadingState();
       s.dialogueScroll = dialogueScrollState();
     }
     if (s.historyDeferred && !s.historyArmed && !conflict(s) && result.history_state === "empty") {
@@ -3012,8 +3411,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     if (dialog.open && s.pane === "guide" && !reply.disabled) reply.focus();
     else if (dialog.open && s.pane === "draft") focusDraft(s);
+    s.readingArmed = true;
     if (s.historyDeferred) armDialogueAfterDraft(s);
-    else await startInitialEvaluation(s);
+    else {
+      loadReading(s);
+      await startInitialEvaluation(s);
+    }
   }
 
   async function acceptProposal(s, identity) {
@@ -3118,6 +3521,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         if (s.edit) await s.edit;
       } else if (!["discard", "cancel-queued-review"].includes(action)) await flushDraft(s);
       if (!live(s)) return;
+      if (["apply", "close", "discard", "resolve-recovery"].includes(action)) {
+        rememberGuidePosition(s, guideGeometry());
+        // Enqueue the latest presentation checkpoint before the bridge
+        // closes this group. The desktop owns the actual asynchronous write.
+        persistReading(s);
+      }
       // An ordinary Plot turn can advance review state while an action is
       // being selected. Refresh before using its expected state revision.
       if (s.pending && action !== "cancel-queued-review" &&
@@ -3422,6 +3831,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   function close(s, restore) {
     clearReviewMeasure();
     closeReferencePicker(s, false);
+    clearReadingEvidence(s);
+    clearTimeout(s.reading.saveTimer);
+    clearTimeout(s.reading.pulseTimer);
+    for (const target of [dialogueJump, ...unreadBadges]) target?.classList.remove("outline-unread-pulse");
     current = undefined;
     dialogueJump.hidden = true;
     structuredEditor.reset();
@@ -3444,6 +3857,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function suspend(s) {
     if (!dialog.open) return;
+    persistReading(s);
+    clearReadingEvidence(s);
     clearReviewMeasure();
     historyLoader.hidden = true;
     moveToolbar(false);
@@ -3468,7 +3883,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       todosOpen: true, sectionsExpanded: false, expandedSectionGroups: new Set(),
       raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], liveResponses: new Map(),
       supersededHistoryIds: new Set(), missingHistoryRecords: new Set(),
-      dialogueScroll: dialogueScrollState(),
+      dialogueScroll: dialogueScrollState(), reading: outlineReadingState(),
       ideaHistoryOpen: new Set(), failedTodoStarts: new Set(), expandedReviewItems: new Set(), expandedTodoEvidence: new Map(),
       editorNodes: new Map(), fieldEdits: new Map()
     };
@@ -3612,29 +4027,55 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const s = current;
     const view = s && guideGeometry();
     if (!view) return;
-    const scroll = s.dialogueScroll;
     // A clamp from content or viewport layout is not an author scroll.
-    if (!sameGuideLayout(view, scroll.viewport)) rememberGuidePosition(scroll, view);
-    else trackDialogueScroll(s, view);
-    showDialogueJump(scroll, view);
+    if (!sameGuideLayout(view, s.dialogueScroll.viewport)) syncDialogueScroll(s);
+    else if (trackDialogueScroll(s, view)) activateReading(s, false);
+    updateReading(s, guideGeometry());
   }, { passive: true });
   const observeDialogueLayout = new ResizeObserver(() => {
     if (current) syncDialogueScroll(current);
   });
   observeDialogueLayout.observe(guideScroll);
   observeDialogueLayout.observe(dialogue);
-  dialogueJump.addEventListener("click", () => {
+  dialogueJump.addEventListener("click", () => { if (current) selectMessage(current, "unread"); });
+  for (const [action, control] of Object.entries(messageControls)) {
+    control?.addEventListener("click", () => { if (current) selectMessage(current, action); });
+  }
+  dialoguePane.addEventListener("pointerenter", () => { if (current) activateReading(current, false); });
+  function noteReadingContext(event) {
     const s = current;
-    const view = s && guideGeometry();
-    if (!view || dialogueJump.hidden) return;
-    const scroll = s.dialogueScroll;
-    scroll.follow = dialogueJump.dataset.direction === "last";
-    scroll.initial = false;
-    clearDialogueJump(scroll);
-    guideScroll.scrollTop = scroll.follow ? view.last : view.first;
-    const position = guideGeometry();
-    showDialogueJump(scroll, position);
-    rememberGuidePosition(scroll, position);
+    if (!s) return;
+    if (dialoguePane.contains(event.target) || messageNav?.contains(event.target) || event.target === dialogueJump) {
+      if (!s.referencePicker) activateReading(s, false);
+    } else {
+      const guideTab = event.target.closest?.("[data-outline-view=guide]");
+      if (guideTab) return;
+      if (!event.isTrusted && event.type === "focusin" && event.target === dialog) return;
+      s.reading.intent = "outside";
+      s.reading.directWait = false;
+      clearReadingEvidence(s);
+    }
+  }
+  for (const type of ["pointerdown", "focusin", "input", "wheel"]) {
+    dialog.addEventListener(type, noteReadingContext, { passive: true });
+  }
+  for (const type of ["blur", "focus"]) {
+    window.addEventListener(type, () => {
+      if (!current) return;
+      if (type === "blur") clearReadingEvidence(current);
+      else scheduleReadingSample(current);
+    });
+  }
+  dialog.addEventListener("outline-layout-will-change", () => {
+    if (current) rememberGuidePosition(current, guideGeometry());
+  });
+  dialog.addEventListener("outline-layout-change", event => {
+    if (!current) return;
+    if (current.reading.intent === "outside" && dialog.hasAttribute("data-dialogue-focus")) {
+      activateReading(current, false);
+    }
+    syncDialogueScroll(current);
+    if (event.detail?.persist) scheduleReadingSave(current);
   });
   sectionList.addEventListener("scroll", () => {
     // Keep intentional browsing away from the focused row intact. A scroll
@@ -3938,6 +4379,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   compact.addEventListener("change", () => { if (current) render(current); });
   document.addEventListener("visibilitychange", () => {
     const s = current;
+    if (s) {
+      if (document.visibilityState === "hidden") clearReadingEvidence(s);
+      else scheduleReadingSample(s);
+    }
     if (s && (s.historyFrame !== undefined || s.historyArmTimer !== undefined)) {
       clearHistoryArm(s);
       armDialogueAfterDraft(s);

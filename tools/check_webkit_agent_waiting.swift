@@ -376,8 +376,27 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "original":"The harbour keeper makes a concrete choice.", "replacement":"The keeper chooses loyalty."]
     }
     var heldHistoryReply: [String: Any]?
+    var didHoldDialogueHistory = false
     var dialogueAccepted = false
     var checkingDialogueOrder: Bool { scenario.hasPrefix("outline-dialogue-order") }
+    var checkingMessageReading: Bool { scenario == "outline-message-reading" }
+    var checkingDialogue: Bool { checkingDialogueOrder || checkingMessageReading }
+    var readingState: [String: Any]?
+    var readingHistory = false
+    var readingQuestion = ""
+    var readingResponses: [[String: Any]] {
+        (1...3).map { index in
+            let title = ["Item review", "Overall review", "Next work guide"][index - 1]
+            let paragraphs = (1...12).map {
+                "Paragraph \($0): Compare Mara’s choice with the consequences and the stakes for the harbour."
+            }
+            return ["record_id": "reading-\(index)", "response_id": "live-reading-\(index)",
+                    "phase": index == 2 ? "outline_review" : "outline_guide",
+                    "response": ([title] + paragraphs).joined(separator: "\n\n"),
+                    "response_metadata": ["model": "Fixture", "effort": "Low", "elapsed": "1s",
+                                          "input_tokens": "100", "output_tokens": "50"]]
+        }
+    }
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
         if ["outline-structured-editor", "outline-structured-small", "outline-work-selection"].contains(scenario) {
@@ -412,7 +431,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.contentView = web
         web.autoresizingMask = [.width, .height]
         if scenario != "outline-work-selection" { window.orderFront(nil) }
-        if sectionFixture || inlineRetryFixture || shortcutFixture || archiveFixture || (author != nil && scenario != "outline-work-selection") {
+        if sectionFixture || inlineRetryFixture || shortcutFixture || archiveFixture || checkingMessageReading ||
+            (author != nil && scenario != "outline-work-selection") {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(web)
@@ -426,11 +446,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         app.run()
     }
     func state() -> [String: Any] {
-        let startsCurrent = sectionFixture || author != nil || checkingDialogueOrder || inlineRetryFixture ||
+        let startsCurrent = sectionFixture || author != nil || checkingDialogue || inlineRetryFixture ||
             ["outline-current", "outline-proposal", "outline-reassess", "outline-guide"].contains(scenario)
         let requestCount = ["guide", "reevaluate", "start-todo", "discuss", "reject-edit", "review-items", "apply-edit"]
             .reduce(0) { $0 + keys["outline." + $1, default: 0] }
-        let requestID = checkingDialogueOrder || author != nil ? "plot-fixture-request-\(requestCount)" : "plot-fixture-request"
+        let requestID = checkingDialogue || author != nil ? "plot-fixture-request-\(requestCount)" : "plot-fixture-request"
         let finished = phase != "pending" || (startsCurrent && pending == nil)
         let evaluating = !finished && (pending == "reevaluate" ||
             (pending == "guide" && scenario != "outline-work-selection" && !inlineRetryFixture))
@@ -439,7 +459,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             "history_group_id": "plot-fixture-group",
             "pending": active as Any? ?? NSNull(),
             "request_id": active == nil ? NSNull() as Any : requestID,
-            "accepted": active != nil && (!checkingDialogueOrder || dialogueAccepted),
+            "accepted": active != nil && (!checkingDialogue || dialogueAccepted),
             "settled_request": finished && pending != nil ? ["request_id":requestID, "operation":pending!, "accepted":true, "progress":["elapsed_seconds":tick,"reasoning_observed":true], "error":phase == "failed" ? "Fixture evaluation timed out" : NSNull() as Any] as [String:Any] : NSNull() as Any,
             "progress": active == nil ? NSNull() as Any : ["elapsed_seconds": tick, "reasoning_observed": tick > 0,
                 "activity":tick > 0 ? "Reasoning observed" as Any : NSNull(),
@@ -468,6 +488,19 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 "has_conversion_original": false, "notice": NSNull()
             ] as [String:Any]
         ]
+        if checkingMessageReading, var outlineState = snapshot["outline"] as? [String: Any] {
+            outlineState["guidance"] = NSNull()
+            let oldRecords = (1...9).map { "history-\($0)" }
+            let newRecords = readingHistory ? (1...3).map { "reading-\($0)" } : []
+            outlineState["history_refs"] = (oldRecords + newRecords).map {
+                ["record_id": $0, "work_key": "scope:overall", "plot_accepted": true] as [String: Any]
+            }
+            snapshot["outline"] = outlineState
+            if phase == "complete", var settled = snapshot["settled_request"] as? [String: Any] {
+                settled["responses"] = readingResponses
+                snapshot["settled_request"] = settled
+            }
+        }
         if let author, var state = snapshot["outline"] as? [String: Any] {
             let document = author.document()
             let known = document.nodes.filter { $0["kind"] as? String != "unclassified" }
@@ -752,8 +785,10 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture || archiveFixture { fixtureCommand(data) }
+            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture || archiveFixture ||
+                        checkingMessageReading { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
+            if data["publishReadingHistory"] as? Bool == true { readingHistory = true }
             if data["releaseHistory"] as? Bool == true {
                 guard let reply = heldHistoryReply else { print("No held history page"); exit(2) }
                 heldHistoryReply = nil
@@ -965,7 +1000,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 phase = "pending"
                 reply["result"] = state()
             case "reevaluate", "guide", "propose":
-                if checkingDialogueOrder || author != nil { phase = "pending"; tick = 0; dialogueAccepted = false }
+                if checkingMessageReading {
+                    let arguments = args["arguments"] as? [String: Any]
+                    readingQuestion = arguments?["answer"] as? String ?? ""
+                }
+                if checkingDialogue || author != nil { phase = "pending"; tick = 0; dialogueAccepted = false }
                 pending = args["operation"] as? String
                 reply["result"] = state()
             case "view":
@@ -984,6 +1023,22 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 reply["result"] = ["closed":true]
             default: print("unhandled outline request", args); exit(2)
             }
+        case "editor-outline-reading":
+            guard args["group_id"] as? String == "plot-fixture-group", let incoming = args["state"] else {
+                print("invalid fixture reading state request", args); exit(2)
+            }
+            if incoming is NSNull {
+                keys["outline-reading.load", default: 0] += 1
+                reply["result"] = ["state": readingState as Any? ?? NSNull()]
+            } else if let snapshot = incoming as? [String: Any],
+                      Set(snapshot.keys) == ["unread", "anchor", "width"],
+                      snapshot["unread"] is [String] {
+                keys["outline-reading.save", default: 0] += 1
+                readingState = snapshot
+                reply["result"] = ["saved": true]
+            } else {
+                print("invalid fixture reading snapshot", args); exit(2)
+            }
         case "editor-outline-dialogue":
             if inlineRetryFixture {
                 var turns: [[String: Any]] = [
@@ -997,17 +1052,32 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                                   "work_key": "scope:overall"], at: 0)
                 }
                 reply["result"] = ["turns": turns, "next_cursor": NSNull()]
-            } else if checkingDialogueOrder && !scenario.hasSuffix("-empty") && !scenario.hasSuffix("-history-error") {
+            } else if checkingDialogue && !scenario.hasSuffix("-empty") && !scenario.hasSuffix("-history-error") {
                 guard args["group_id"] as? String == "plot-fixture-group" else { print("wrong history group", args); exit(2) }
                 let olderPage = args["before"] as? String == "older-page"
                 let numbers = olderPage ? [4, 3, 2, 1] : [9, 8, 7, 6, 5]
-                let turns: [[String:Any]] = numbers.map { number in
+                var turns: [[String:Any]] = numbers.map { number in
                     ["id":"history-\(number)", "text":number == 6 ? NSNull() as Any : "History question \(number)",
                      "response":number == 2 ? NSNull() as Any : "History answer \(number)",
                      "accepted":true, "state":number == 2 ? "failed" : "completed"]
                 }
+                if checkingMessageReading && readingHistory && !olderPage {
+                    let restored = readingResponses.reversed().map { response -> [String: Any] in
+                        let record = response["record_id"] as! String
+                        return ["id": record, "phase": response["phase"]!, "response": response["response"]!,
+                                "response_metadata": response["response_metadata"]!,
+                                "text": record == "reading-1" ? readingQuestion as Any : NSNull(),
+                                "accepted": true, "state": "completed", "plot_accepted": true]
+                    }
+                    turns.insert(contentsOf: restored, at: 0)
+                    keys["outline-reading.history-merge", default: 0] += 1
+                }
                 reply["result"] = ["turns":turns, "next_cursor":olderPage ? NSNull() as Any : "older-page"]
-                if olderPage && scenario.hasSuffix("-late") { heldHistoryReply = reply; return }
+                if olderPage && scenario.hasSuffix("-late") && !didHoldDialogueHistory {
+                    didHoldDialogueHistory = true
+                    heldHistoryReply = reply
+                    return
+                }
             } else if scenario.hasSuffix("-history-error") {
                 reply["ok"] = false
                 reply["error"] = "Fixture history unavailable"
@@ -3240,6 +3310,158 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 return {scenario, retryID, mode:keyboard ? "keyboard" : "pointer", events,
                         completed:true, draftPreserved:true, composerPreserved:true};
             }
+            if (scenario === "outline-message-reading") {
+                const dialog=q('#outline-help'), scroll=q('#outline-guide-scroll'), transcript=q('#outline-transcript');
+                const tab=q('[data-outline-view=guide]'), jump=q('#outline-dialogue-jump'), focus=q('#outline-dialogue-focus');
+                const count=q('#outline-unread-count'), tabCount=q('#outline-tab-unread-count');
+                const nav=name=>q('#outline-message-'+name);
+                const compact=visible(tab);
+                const checks=[];
+                const card=id=>transcript.querySelector('[data-outline-history-id="'+id+'"]');
+                const startVisible=item=>{
+                    if (!item || !visible(scroll)) return false;
+                    const box=item.getBoundingClientRect(), view=scroll.getBoundingClientRect();
+                    return box.top>=view.top-2 && box.top<view.bottom-24;
+                };
+                const selectGuide=async ()=>{
+                    if (!visible(scroll)) tab.click();
+                    await waitFor(()=>visible(scroll));
+                };
+                const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                const stable=top=>Math.abs(scroll.scrollTop-top)<=2;
+                const readingCards=()=>[...transcript.querySelectorAll('[data-outline-history-id^="reading-"]')];
+                const number=()=>nav('position').textContent.split(' ').join('');
+                await selectGuide();
+                await waitFor(()=>!reply.disabled && card('history-9'));
+                assert(count.hidden && tabCount.hidden, 'Previous history changed the unread count');
+                const previousTotal=Number(number().split('/')[1]);
+                assert(previousTotal===8, 'Historical results were not separated from author messages and errors');
+
+                reply.value='Review the choices Mara can make at the harbour.';
+                reply.dispatchEvent(new Event('input',{bubbles:true}));
+                await waitFor(()=>!q('[data-outline-action=guide]').disabled);
+                q('[data-outline-action=guide]').click();
+                await waitFor(()=>reply.disabled && transcript.querySelector('[data-state=sending]'));
+                window.webkit.messageHandlers.fixture.postMessage({acceptDialogue:true});
+                await waitFor(()=>transcript.querySelector('[data-state=waiting]'));
+                scroll.scrollTop=0;
+                await waitFor(()=>number().startsWith('1/'));
+                await paint();
+                const oldPosition=scroll.scrollTop;
+                if (compact) {
+                    q('[data-outline-view=draft]').click();
+                    await waitFor(()=>!visible(scroll) && visible(pane));
+                }
+                window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
+                await waitFor(()=>readingCards().length===3 && count.textContent==='3');
+                if (compact) {
+                    assert(visible(tabCount) && tabCount.textContent==='3' && visible(pane) && !visible(scroll),
+                           'Hidden dialogue did not report three arrivals without opening the tab');
+                    checks.push('hidden tab retains draft and reports unread 3');
+                    await selectGuide();
+                }
+                await paint();
+                assert(stable(oldPosition), 'Arrival moved away from the earlier dialogue: '+oldPosition+' to '+scroll.scrollTop);
+                assert(readingCards().map(item=>item.dataset.outlineHistoryId).join() === 'reading-1,reading-2,reading-3',
+                       'Batch responses are not in chronological order');
+                assert(number().endsWith('/'+(previousTotal+3)), 'Live responses not counted exactly once');
+                checks.push('stored messages read, three chronological live responses unread, prior position retained');
+
+                assert(visible(jump) && jump.textContent.includes('새 메시지'), 'No unread jump from earlier dialogue');
+                jump.click();
+                await waitFor(()=>startVisible(card('reading-1')));
+                assert(count.textContent==='3' && number()===(previousTotal+1)+'/'+(previousTotal+3),
+                       'Unread jump should select the first unseen response without marking it read');
+                nav('last').click();
+                await waitFor(()=>number()===(previousTotal+3)+'/'+(previousTotal+3));
+                assert(count.textContent==='3', 'Last changed unread state');
+                nav('prev').click();
+                await waitFor(()=>startVisible(card('reading-2')));
+                assert(count.textContent==='3', 'Previous changed unread state');
+                nav('prev').click();
+                await waitFor(()=>startVisible(card('reading-1')));
+                nav('next').click();
+                await waitFor(()=>startVisible(card('reading-2')) && count.textContent==='2');
+                assert(card('reading-1').querySelector('.outline-read-message').disabled &&
+                    !card('reading-2').querySelector('.outline-read-message').disabled, 'Next marked the wrong response');
+                const beforeMark=scroll.scrollTop;
+                card('reading-2').querySelector('.outline-read-message').click();
+                await waitFor(()=>count.textContent==='1');
+                await paint();
+                assert(stable(beforeMark), 'Marking one response read moved the visible message');
+                checks.push('unread jump and end/previous are passive, next and manual read affect only one message');
+
+                window.webkit.messageHandlers.fixture.postMessage({publishReadingHistory:true});
+                q('[data-outline-action=preview]').click();
+                await waitFor(()=>!q('[data-outline-action=preview]').disabled);
+                await selectGuide();
+                await paint();
+                assert(readingCards().length===3 && count.textContent==='1',
+                       'Repeated settlement or History merge changed the unread count');
+                assert(card('reading-3').querySelector('.outline-read-message') &&
+                    !card('reading-3').querySelector('.outline-read-message').disabled,
+                    'Unread mark was lost at History merge');
+                checks.push('repeated settlement and History merge preserve single-copy unread state');
+
+                let splitWidth=null;
+                if (!compact) {
+                    const divider=q('#outline-dialogue-divider');
+                    assert(visible(divider) && divider.getAttribute('role')==='separator' && divider.tabIndex===0,
+                           'Wide split control is not reachable');
+                    const original=Number(divider.getAttribute('aria-valuenow'));
+                    divider.focus();
+                    divider.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'ArrowLeft'}));
+                    splitWidth=await waitFor(()=>{
+                        const width=Number(divider.getAttribute('aria-valuenow'));
+                        return width>original && width;
+                    });
+                }
+                const viewport=scroll.getBoundingClientRect(), controls=q('#outline-message-nav').getBoundingClientRect();
+                assert(scroll.scrollHeight>scroll.clientHeight && scroll.clientWidth>=scroll.scrollWidth-1 &&
+                    viewport.height>0 && controls.bottom<=innerHeight+1 && controls.top>=viewport.bottom-2,
+                    'Long content or navigation is clipped by the dialogue layout');
+                const input='Unsent first line.\\nUnsent second line.\\nUnsent third line.';
+                reply.value=input;
+                reply.dispatchEvent(new Event('input',{bubbles:true}));
+                const toggle=q('#outline-reply-toggle');
+                await waitFor(()=>visible(toggle));
+                toggle.click();
+                await waitFor(()=>toggle.getAttribute('aria-expanded')==='false');
+                focus.click();
+                await waitFor(()=>focus.getAttribute('aria-pressed')==='true');
+                focus.click();
+                await waitFor(()=>focus.getAttribute('aria-pressed')==='false');
+                toggle.click();
+                await waitFor(()=>visible(reply));
+                assert(reply.value===input && count.textContent==='1', 'Layout changed draft reply or unread result');
+                checks.push('scroll and navigation fit, collapsed reply and unread state survive focus mode');
+
+                nav('last').click();
+                await waitFor(()=>number()===(previousTotal+3)+'/'+(previousTotal+3));
+                nav('prev').click();
+                await waitFor(()=>startVisible(card('reading-2')));
+                await paint();
+                const savedOffset=card('reading-2').getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+                q('[data-outline-action=close]').click();
+                await waitFor(()=>!dialog.open);
+                q('#editor-tools').click();
+                const reopen=await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('전체 개요 작성')));
+                reopen.click();
+                await waitFor(()=>dialog.open && !reply.disabled);
+                await selectGuide();
+                await waitFor(()=>readingCards().length===3 && count.textContent==='1');
+                await waitFor(()=>Math.abs(card('reading-2').getBoundingClientRect().top-
+                    scroll.getBoundingClientRect().top-savedOffset)<=2);
+                assert(!card('reading-3').querySelector('.outline-read-message').disabled,
+                       'Unread record did not survive reopening the dialogue');
+                if (splitWidth!==null) {
+                    assert(Number(q('#outline-dialogue-divider').getAttribute('aria-valuenow'))===splitWidth,
+                           'Explicit reopen did not restore the preferred split width');
+                }
+                checks.push('explicit reopen reloads unread, reading anchor and preferred split through the fixture bridge');
+                return {scenario, checks, compact, splitWidth, position:number(), unread:Number(count.textContent),
+                        dimensions:[innerWidth,innerHeight], theme:expectedTheme};
+            }
             if (scenario.startsWith("outline-dialogue-order")) {
                 await waitFor(()=>!draft.hidden && draft.value.length>0 && !reply.disabled);
                 if (!visible(q('#outline-guide-scroll'))) {
@@ -3247,16 +3469,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     await waitFor(()=>visible(q('#outline-guide-scroll')));
                 }
                 const scroll=q('#outline-guide-scroll'), transcript=q('#outline-transcript');
-                const messages=()=>Array.from(transcript.children, e=>{
-                    const author=e.querySelector('strong'), copy=e.querySelector('.advice-copy');
-                    return author ? author.textContent+': '+copy.textContent : 'Error: '+e.textContent;
+                const cards=()=>[...transcript.children].filter(item=>
+                    item.querySelector('.advice-copy') || item.dataset.outlineDialogueKey?.startsWith('error:'));
+                const messages=()=>cards().map(item=>{
+                    const author=item.querySelector('strong'), copy=item.querySelector('.advice-copy');
+                    return copy ? author.textContent+': '+copy.textContent : 'Error: '+item.textContent;
                 });
                 const hasHistory=!scenario.endsWith("-empty") && !scenario.endsWith("-history-error");
                 const late=scenario.endsWith("-late");
                 const history=[];
-                for(let n=hasHistory?9:0;n>=1;n--) {
+                for(let n=1;n<=(hasHistory?9:0);n++) {
                     if(n!==6) history.push('나: History question '+n);
-                    if(n!==2) history.push('플롯 및 구성 설계: History answer '+n);
+                    history.push(n===2 ? 'Error: 요청 미완료' : '플롯 및 구성 설계: History answer '+n);
                 }
                 const shortText=text=>text.length>100 ? text.slice(0,100)+'…' : text;
                 const assertMessages=(expected,label)=>assert(JSON.stringify(messages())===JSON.stringify(expected),label+': '+JSON.stringify(messages().map(shortText)));
@@ -3267,77 +3491,83 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 };
                 const assertStart=(card,label)=>assert(startVisible(card),label+': card top '+card.getBoundingClientRect().top+', viewport '+scroll.getBoundingClientRect().top+'…'+scroll.getBoundingClientRect().bottom+', offset '+scroll.scrollTop);
                 const exactTop=(expected,label)=>assert(Math.abs(scroll.scrollTop-expected)<=1,label+': '+scroll.scrollTop+' instead of '+expected);
+                const paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                const move=async top=>{
+                    await paint();
+                    scroll.scrollTop=top;
+                    await paint();
+                };
                 await waitFor(()=>messages().length===(late?0:history.length));
                 assertMessages(late?[]:history,'Restored paginated dialogue order');
-                assert(scroll.scrollTop===0,'Initial history does not start at top');
+                if (!late && hasHistory) await waitFor(()=>startVisible(cards().at(-2)));
                 if (hasHistory && !late) assert(scroll.scrollHeight>scroll.clientHeight,'History cannot scroll');
                 const longQuestion='New question: '+('Where should the central choice become clear? ').repeat(220);
                 const failingQuestion='Failing question: '+('What risks should Mara consider? ').repeat(220);
                 const submit=async (text,scrollable)=>{
-                    scroll.scrollTop=scroll.scrollHeight;
-                    if (scrollable) assert(scroll.scrollTop>0,'Cannot reach earlier dialogue');
+                    await move(0);
+                    if (scrollable) assert(scroll.scrollHeight>scroll.clientHeight,'Cannot scroll prior dialogue');
                     reply.value=text;
                     reply.dispatchEvent(new Event('input',{bubbles:true}));
                     q('[data-outline-action=guide]').click();
-                    await waitFor(()=>transcript.firstElementChild?.dataset.state==='sending' && messages()[0]==='나: '+text);
-                    assertStart(transcript.firstElementChild,'New authored message start not visible');
-                    assert(transcript.firstElementChild.clientHeight>scroll.clientHeight,'Long question fixture did not exceed viewport');
+                    await waitFor(()=>cards().at(-1)?.dataset.state==='sending' && messages().at(-1)==='나: '+text);
+                    assertStart(cards().at(-1),'New authored message start not visible');
+                    assert(cards().at(-1).clientHeight>scroll.clientHeight,'Long question fixture did not exceed viewport');
                     await waitFor(()=>reply.disabled && q('[data-outline-action=guide]').disabled);
-                    scroll.scrollTop=160;
+                    await move(160);
                     const readingTop=scroll.scrollTop;
                     assert(readingTop>0,'Pending state fixture cannot scroll');
                     window.webkit.messageHandlers.fixture.postMessage({acceptDialogue:true});
-                    await waitFor(()=>transcript.firstElementChild?.dataset.state==='waiting');
+                    await waitFor(()=>cards().at(-1)?.dataset.state==='waiting');
                     exactTop(readingTop,'Acceptance-only refresh moved the reading position');
                 };
                 await submit(longQuestion,hasHistory && !late);
                 if (late) {
                     assertMessages(['나: '+longQuestion],'Live question before history restoration');
-                    const beforeHistory=scroll.scrollTop;
+                    const authoredOffset=()=>cards().at(-1).getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+                    const beforeHistory=authoredOffset();
                     window.webkit.messageHandlers.fixture.postMessage({releaseHistory:true});
                     await waitFor(()=>messages().length===history.length+1);
-                    exactTop(beforeHistory,'Late history restoration moved reading position');
+                    assert(Math.abs(authoredOffset()-beforeHistory)<=2,'Late history moved the visible text of the live question');
                 }
-                assertMessages(['나: '+longQuestion,...history],'Live question order');
-                scroll.scrollTop=scroll.scrollHeight;
-                const beforeResponse=scroll.scrollTop;
+                assertMessages([...history,'나: '+longQuestion],'Live question order');
+                await move(scroll.scrollHeight);
                 const hideGuide=scenario.endsWith('-hidden');
                 if (hideGuide) {
                     q('[data-outline-view=draft]').click();
                     await waitFor(()=>!visible(scroll));
                 }
                 window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
-                await waitFor(()=>!reply.disabled && messages()[1]?.startsWith('플롯 및 구성 설계: The goal'));
+                await waitFor(()=>!reply.disabled && messages().at(-1)?.startsWith('플롯 및 구성 설계: The goal'));
                 if (hideGuide) {
                     assert(!visible(scroll),'Plot result unexpectedly navigated from the draft');
                     q('[data-outline-view=guide]').click();
                     await waitFor(()=>visible(scroll));
                 }
                 const response='플롯 및 구성 설계: The goal and stakes are clear.\\nWhat does Mara fear losing?';
-                assertMessages(['나: '+longQuestion,response,...history],'Completed question and response order');
-                assertStart(transcript.children[1],'New response start not visible');
-                if (hasHistory) assert(scroll.scrollTop<beforeResponse,'Response did not return from older history');
+                assertMessages([...history,'나: '+longQuestion,response],'Completed question and response order');
+                if (!hideGuide) assertStart(cards().at(-1),'Following the latest result did not show its start');
                 const responseTop=scroll.scrollTop;
-                scroll.scrollTop=160;
-                assert(!startVisible(transcript.children[1]),'Manual scrolling did not leave new response');
+                q('#outline-message-first').click();
+                await waitFor(()=>!startVisible(cards().at(-1)));
+                await paint();
                 const userTop=scroll.scrollTop;
                 q('[data-outline-action=preview]').click();
                 q('[data-outline-action=more]').click();
                 q('[data-outline-action=more]').click();
                 await new Promise(r=>setTimeout(r,350));
                 exactTop(userTop,'Repeated completed snapshot or render moved reading position');
-                const completed=['나: '+longQuestion,response,...history];
+                const completed=[...history,'나: '+longQuestion,response];
                 await submit(failingQuestion,true);
-                scroll.scrollTop=scroll.scrollHeight;
+                const beforeFailure=scroll.scrollTop;
                 window.webkit.messageHandlers.fixture.postMessage({phase:'failed'});
-                await waitFor(()=>!reply.disabled && messages()[1]==='Error: Fixture evaluation timed out');
-                const failed=['나: '+failingQuestion,'Error: Fixture evaluation timed out',...completed];
-                assertStart(transcript.children[1],'New error start not visible');
+                await waitFor(()=>!reply.disabled && messages().at(-1)==='Error: Fixture evaluation timed out');
+                const failed=[...completed,'나: '+failingQuestion,'Error: Fixture evaluation timed out'];
+                exactTop(beforeFailure,'An error interrupted the earlier reading position');
                 const errorTop=scroll.scrollTop;
                 assert(draft.value.includes("A lighthouse keeper finds a ledger"),'History availability changed the working draft');
                 assertMessages(failed,'Failed question and error order');
                 assert(reply.value===failingQuestion,'Failed request did not restore submitted input');
-                scroll.scrollTop=160;
+                await move(160);
                 const beforeReassess=scroll.scrollTop;
                 const reassess=q('[data-outline-action=reevaluate]');
                 if (visible(reassess)) reassess.click();
@@ -3347,15 +3577,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 window.webkit.messageHandlers.fixture.postMessage({acceptDialogue:true});
                 window.webkit.messageHandlers.fixture.postMessage({phase:'complete'});
                 await waitFor(()=>!reply.disabled && messages().length===failed.length+1);
-                const reassessed=[response,...failed];
+                const reassessed=[...failed,response];
                 assertMessages(reassessed,'New response-only result order');
-                assertStart(transcript.firstElementChild,'New response-only result start not visible');
+                exactTop(beforeReassess,'Response-only result interrupted the earlier reading position');
                 const responseOnlyTop=scroll.scrollTop;
-                scroll.scrollTop=160;
+                await move(160);
                 const afterReassess=scroll.scrollTop;
                 q('[data-outline-action=more]').click(); q('[data-outline-action=more]').click();
                 exactTop(afterReassess,'Rerender moved from the user-selected reading position');
-                scroll.scrollTop=scroll.scrollHeight;
+                await move(scroll.scrollHeight);
                 q('[data-outline-action=close]').click();
                 await waitFor(()=>!q('#outline-help').open && visible(q('#editor-tools')));
                 q('#editor-tools').click();
@@ -3366,8 +3596,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     q('[data-outline-view=guide]').click();
                     await waitFor(()=>visible(scroll));
                 }
-                assertMessages(reassessed,'Reopened dialogue order');
-                assert(scroll.scrollTop===0,'Fresh reentry does not start at top');
+                await waitFor(()=>messages().length>=history.length);
+                assertMessages(history,'Reopened stored dialogue order');
                 return {scenario, restoredCards:history.length, finalCards:reassessed.length, responseTop, errorTop, responseOnlyTop, retainedScroll:userTop, reopenedScroll:scroll.scrollTop, order:messages().map(shortText)};
             }
             if (scenario === "outline-current") {
@@ -3491,6 +3721,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             switch result {
             case .success(let value):
                 print("observations:", value)
+                if self.checkingMessageReading {
+                    guard self.keys["outline.guide"] == 1, self.keys["outline.start"] == 2,
+                          self.keys["outline-reading.load"] == 2,
+                          (self.keys["outline-reading.save"] ?? 0) > 0,
+                          (self.keys["outline-reading.history-merge"] ?? 0) > 0 else {
+                        print("unexpected message reading bridge requests", self.keys); exit(2)
+                    }
+                    self.finishObservations(value)
+                    return
+                }
                 if self.author != nil || self.inlineRetryFixture || self.shortcutFixture || self.archiveFixture {
                     self.finishObservations(value)
                     return
@@ -3520,7 +3760,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 self.capture(to:self.output) {
                     if self.checkingDialogueOrder {
                         let historyPages = self.scenario.hasSuffix("-empty") || self.scenario.hasSuffix("-history-error") ? 1 : 2
-                        if self.keys["editor-outline-dialogue", default: 0] != historyPages || self.keys["outline.guide", default: 0] != 2 || self.keys["outline.reevaluate", default: 0] != 1 || self.keys["outline.start", default: 0] != 2 {
+                        if self.keys["editor-outline-dialogue", default: 0] < historyPages || self.keys["outline.guide", default: 0] != 2 || self.keys["outline.reevaluate", default: 0] != 1 || self.keys["outline.start", default: 0] != 2 {
                             print("Unexpected dialogue requests", self.keys); exit(2)
                         }
                         exit(0)

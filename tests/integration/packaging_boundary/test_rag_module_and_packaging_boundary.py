@@ -448,8 +448,8 @@ class RagModuleBoundaryTests(unittest.TestCase):
         invocation_owner_modules = {
             "story_writing_agents.agent_context.invocation.context_execution",
             "story_writing_agents.agent_context.invocation.invocation_session"}
-        self.assertEqual(len(modules), 565)
-        self.assertEqual(len(edges), 3554)
+        self.assertEqual(len(modules), 566)
+        self.assertEqual(len(edges), 3556)
         assessment_owner = "story_writing_agents.synchronization_assessment"
         obligations_owner = "story_writing_agents.synchronization_obligations"
         semantic_dependencies = {
@@ -2453,6 +2453,7 @@ class RagModuleBoundaryTests(unittest.TestCase):
             "story_writing_agents.provider_adapter",
         })
         advisory_dependencies = {
+            'writing_desktop_reading_state': ((), ('writing_desktop_editor',)),
             'provider_execution_profile_observations': (
                 ('agents', 'debug_log', 'errors', 'provider_adapter', 'provider_adapter_generations'),
                 ('backend', 'provider_configuration_activation'),

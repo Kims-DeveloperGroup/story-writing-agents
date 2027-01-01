@@ -41,7 +41,9 @@ from .writing_commands import (
     SaveDocument,
     WritingArguments,
 )
+from .writing_cli_appearance import appearance_path
 from .writing_desktop_outline import OUTLINE_ACTION, OUTLINE_ACTION_FIELDS, DesktopOutline
+from .writing_desktop_reading_state import DesktopOutlineReadingState
 from .writing_history import HistoryWarning
 from .writing_history_presentation import (
     ACTIVITY_LABELS, AGENT_LABELS, EvidenceByRead, ReadIdentity, advisory_read_evidence, detail_payload, event_payload,
@@ -63,12 +65,14 @@ BACKGROUND_ADVICE_ACTIONS = frozenset({
     "editor-command-poll", "editor-command-sign-in", "editor-command-sign-in-code", "editor-command-cancel",
 })
 OUTLINE_DIALOGUE_ACTION = "editor-outline-dialogue"
+OUTLINE_READING_ACTION = "editor-outline-reading"
 _ADVICE_ACTIONS = frozenset({"editor-ask", "editor-review"}) | RETRY_ACTIONS
 
 EDITOR_ACTION_FIELDS = {
     PREVIEW_ACTION: {"text"},
     OUTLINE_ACTION: OUTLINE_ACTION_FIELDS,
     OUTLINE_DIALOGUE_ACTION: {"group_id", "before"},
+    OUTLINE_READING_ACTION: {"group_id", "state"},
     "editor-open": {"mode", "path"},
     "editor-save": {"path", "expected_sha256", "buffer"},
     "editor-new": {"path"},
@@ -128,6 +132,9 @@ class DesktopEditor:
         self._file_arguments: WritingArguments | None = None
         self._file_completed: tuple[str, dict[str, object]] | None = None
         self._outline = DesktopOutline(session.open_outline_help, session.restore_outline_history)
+        self._outline_reading = DesktopOutlineReadingState(
+            appearance_path().with_name("outline-reading"), session.root, session.session_id,
+        )
         self._pending: tuple[str, WritingArguments, str | None] | None = None
 
     def cancel_pending_file_command(self) -> None:
@@ -140,7 +147,10 @@ class DesktopEditor:
         try:
             self._outline.close()
         finally:
-            self._runner.close()
+            try:
+                self._outline_reading.close()
+            finally:
+                self._runner.close()
 
     def dispatch(self, action: str, data: dict[str, object]) -> dict[str, object]:
         try:
@@ -155,6 +165,8 @@ class DesktopEditor:
             return self._outline.dispatch(data)
         if action == OUTLINE_DIALOGUE_ACTION:
             return self._outline_dialogue(_text(data["group_id"]), _optional_text(data["before"]))
+        if action == OUTLINE_READING_ACTION:
+            return self._outline_reading_state(_text(data["group_id"]), data["state"])
         match action:
             case "editor-command-poll":
                 operation_id = _text(data["operation_id"])
@@ -408,6 +420,12 @@ class DesktopEditor:
                 "provider": snapshot.authentication.provider, "status": snapshot.authentication.status,
             }
         return result
+
+    def _outline_reading_state(self, group_id: str, value: object) -> dict[str, object]:
+        active = self._outline.active_guide(group_id) is not None
+        if value is None:
+            return {"state": self._outline_reading.load(group_id) if active else None}
+        return {"saved": active and self._outline_reading.save(group_id, value)}
 
     def _outline_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
         active = self._outline.legacy_dialogue(group_id, before)
