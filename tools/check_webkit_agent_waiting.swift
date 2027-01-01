@@ -666,7 +666,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 app.postEvent(event,atStart:false)
             }
             done()
-        case "inline-retry-pointer" where inlineRetryFixture || sectionFixture:
+        case "inline-retry-pointer" where inlineRetryFixture || sectionFixture || checkingMessageReading:
             guard window.isKeyWindow, let x = data["x"] as? Double, let y = data["y"] as? Double,
                   x.isFinite, y.isFinite, x > 0, y > 0, x < web.bounds.width, y < web.bounds.height else {
                 print("invalid fixture pointer"); exit(2)
@@ -3357,13 +3357,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const previousTotal=Number(number().split('/')[1]);
                 assert(previousTotal===8, 'Historical results were not separated from author messages and errors');
 
-                reply.value='Review the choices Mara can make at the harbour.';
-                reply.dispatchEvent(new Event('input',{bubbles:true}));
-                await waitFor(()=>!q('[data-outline-action=guide]').disabled);
+                const idleReplyHeight = reply.clientHeight;
+                reply.value = Array.from({length:8}, (_,i) => 'Review choice ' + (i + 1) + ' at the harbour.').join(String.fromCharCode(10));
+                reply.dispatchEvent(new InputEvent('input', {bubbles:true,inputType:'insertText'}));
+                await waitFor(()=>!q('[data-outline-action=guide]').disabled && reply.clientHeight>idleReplyHeight*2);
                 q('[data-outline-action=guide]').click();
                 await waitFor(()=>reply.disabled && transcript.querySelector('[data-state=sending]'));
                 window.webkit.messageHandlers.fixture.postMessage({acceptDialogue:true});
                 await waitFor(()=>transcript.querySelector('[data-state=waiting]'));
+                assert(visible(reply) && reply.disabled && reply.value==='' &&
+                    Math.abs(reply.clientHeight-idleReplyHeight)<=2,
+                    'Accepted answer did not reveal the blank one-line composer while waiting');
+                checks.push('accepted multi-line answer resets to a visible blank one-line field');
                 scroll.scrollTop=0;
                 await waitFor(()=>number().startsWith('1/'));
                 await paint();
@@ -3406,11 +3411,37 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>startVisible(card('reading-2')) && count.textContent==='2');
                 assert(card('reading-1').querySelector('.outline-read-message').disabled &&
                     !card('reading-2').querySelector('.outline-read-message').disabled, 'Next marked the wrong response');
+                const mark=card('reading-2').querySelector('.outline-read-message');
                 const beforeMark=scroll.scrollTop;
-                card('reading-2').querySelector('.outline-read-message').click();
+                if (compact) mark.click();
+                else {
+                    draft.focus({preventScroll:true});
+                    draft.setSelectionRange(3,9);
+                    const bounds=mark.getBoundingClientRect();
+                    const x=bounds.x+bounds.width/2, y=bounds.y+bounds.height/2;
+                    assert(document.activeElement===draft && mark.contains(document.elementFromPoint(x,y)),
+                           'Native mark target or draft focus unavailable');
+                    const serial=++screenshot;
+                    const events=[];
+                    const recordPointer=event=>{
+                        if (event.target.closest('[data-outline-read-key]')?.dataset.outlineReadKey===mark.dataset.outlineReadKey)
+                            events.push([event.type,event.isTrusted]);
+                    };
+                    const inputEvents=['mousedown','mouseup','click'];
+                    for (const type of inputEvents) document.addEventListener(type,recordPointer,true);
+                    window.webkit.messageHandlers.fixture.postMessage({command:'inline-retry-pointer',serial,x,y});
+                    await waitFor(()=>window.fixtureDone===serial);
+                    for (const type of inputEvents) document.removeEventListener(type,recordPointer,true);
+                    assert(JSON.stringify(events)===JSON.stringify([['mousedown',true],['mouseup',true],['click',true]]),
+                           'Expected one trusted native pointer activation for mark read');
+                    assert(document.activeElement===draft && draft.selectionStart===3 && draft.selectionEnd===9 &&
+                        visible(pane) && visible(scroll), 'Marking read moved the draft focus, selection, or visible pane');
+                    checks.push('native mark read keeps the open draft and its active selection');
+                }
                 await waitFor(()=>count.textContent==='1');
                 await paint();
-                assert(stable(beforeMark), 'Marking one response read moved the visible message');
+                assert(stable(beforeMark) && !card('reading-3').querySelector('.outline-read-message').disabled,
+                       'Marking one response read moved the message or marked the subsequent response');
                 checks.push('unread jump and end/previous are passive, next and manual read affect only one message');
 
                 window.webkit.messageHandlers.fixture.postMessage({publishReadingHistory:true});
