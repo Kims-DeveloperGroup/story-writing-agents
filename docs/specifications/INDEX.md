@@ -35,6 +35,11 @@ or subsystem. Register durable documents in this index. The
 - [Active Story CLI reference](../reference/cli.md)
 - [Figma design workflow](../design/figma-workflow.md)
 
+## 공급자별 연동 프로파일
+
+- [Codex App Server 연동 요구사항 및 기술 명세](writing-providers/codex.md)
+- [AGY ACP 연동 요구사항 및 기술 명세](writing-providers/antigravity.md)
+
 Use a Git permalink to cite a particular version. Keep the documentation index and
 canonical document paths navigable as current references. Distinguish implemented
 behavior, accepted future behavior, proposals, and superseded decisions.
