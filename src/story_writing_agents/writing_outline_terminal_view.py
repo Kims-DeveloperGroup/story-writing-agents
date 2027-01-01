@@ -183,7 +183,9 @@ class OutlinePresentation:
         top = 4
         warnings = self.warnings
         history = history_warning_lines(self.history_warning, width, max_rows=1)
-        reserved = 7 if self.history_pending and not wide else 6
+        compact_history = self.history_pending and not wide and self.tab == "guide" and self.picker is None
+        # Keep room for the history status, a confirmed line, and the motion band.
+        reserved = 8 if compact_history else 7 if self.history_pending and not wide else 6
         maximum = max(top, frame.bounds[1] - reserved)
         if top < maximum and (wide or view.restored_work or view.recovery != "ready"):
             label = work_label(view, compact=not wide)
@@ -422,7 +424,7 @@ class OutlinePresentation:
         history_status = "이전 대화를 불러오는 중" if self.history_pending else self.history_problem
         title, _ = self._current_work_title(pane, current.task) if current else ([], False)
         wide = frame.width >= 97 and frame.bounds[1] >= 20
-        reserved = 2 + bool(lines) if self.history_pending else 1 + bool(self.history_problem)
+        reserved = 2 + (not wide or bool(lines)) if self.history_pending else 1 + bool(self.history_problem)
         task_in_heading = (
             current is not None and not wide and not self.pending
             and (not title or field_row - pane.top - 1 - len(title) < reserved)
@@ -487,7 +489,7 @@ class OutlinePresentation:
                 shapes = _history_shapes(self.history_phase, wide=wide)
                 space = max(0, body_bottom - body_top - bool(lines))
                 skeleton = shapes[:space]
-                skeleton_top = body_bottom - len(skeleton) if lines else body_top
+                skeleton_top = body_bottom - len(skeleton) if lines or not wide else body_top
                 for row, line in enumerate(skeleton, skeleton_top):
                     frame.canvas.put(row, pane.left, line.text, pane.width, ink=line.ink)
                 body_bottom = skeleton_top
