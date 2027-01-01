@@ -7257,8 +7257,17 @@ class CliTests(unittest.TestCase):
             self.assertEqual((rejected["current_section"], rejected["guidance"]["question"]),
                              ("experience", prior_question))
             self.assertEqual(outline("document", source="draft")["buffer"], semantic_text)
+            reading_state = {
+                "unread": [f"response:{group}"],
+                "anchor": {"key": f"response:{group}", "offset": -8, "section": 1, "ratio": 0.25},
+                "width": 512,
+            }
+            self.assertEqual(request("editor-outline-reading", group_id=group, state=reading_state), {"saved": True})
+            self.assertEqual(request("editor-outline-reading", group_id="stale", state=reading_state), {"saved": False})
+            self.assertEqual(request("editor-outline-reading", group_id="stale", state=None), {"state": None})
             outline("close", **revisions(rejected))
             rejected = outline("start", path=path, buffer=semantic_text)["outline"]
+            self.assertEqual(request("editor-outline-reading", group_id=group, state=None), {"state": reading_state})
             self.assertTrue(rejected["restored_work"])
             self.assertTrue(rejected["discussion_restored"])
             self.assertEqual((rejected["current_section"], rejected["guidance"]["question"]),

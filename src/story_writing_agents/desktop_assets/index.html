@@ -16,6 +16,8 @@
   <script src="advice.js" defer></script>
   <script src="editor-flows.js" defer></script>
   <script src="outline-editor.js" defer></script>
+  <script src="outline-reading.js" defer></script>
+  <script src="outline-dialogue-layout.js" defer></script>
   <script src="outline-help.js" defer></script>
   <script src="editor.js" defer></script>
   <script src="workspace-flows.js" defer></script>
@@ -208,7 +210,7 @@
               aria-controls="outline-todo-panel" aria-expanded="true" aria-keyshortcuts="F6">할 일 숨기기</button>
       <nav class="outline-pane-tabs" aria-label="개요 작성 지원 보기">
         <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">개요</button>
-        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">플롯 및 구성 설계</button>
+        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">플롯 및 구성 설계<span id="outline-tab-unread-count" class="outline-unread-count" hidden></span></button>
         <button type="button" class="quiet" data-outline-view="todo" aria-keyshortcuts="F6">할 일</button>
         <button type="button" class="quiet" data-outline-view="context">맥락</button>
       </nav>
@@ -345,8 +347,16 @@
         </div>
       </section>
       <section id="outline-plot-panel" class="outline-guide" aria-labelledby="outline-guide">
+        <div id="outline-dialogue-divider" role="separator" tabindex="0" aria-orientation="vertical"
+             aria-controls="outline-plot-panel" aria-label="대화 영역 너비 조절"></div>
         <div class="outline-guide-header">
-        <h3 id="outline-guide">플롯 및 구성 설계</h3>
+        <div class="outline-guide-title-row">
+          <div class="outline-guide-title-label">
+            <h3 id="outline-guide">플롯 및 구성 설계</h3>
+            <span id="outline-unread-count" class="outline-unread-count" hidden></span>
+          </div>
+          <button id="outline-dialogue-focus" type="button" class="quiet" aria-pressed="false">집중 모드</button>
+        </div>
         <div class="outline-work-heading">
           <p class="eyebrow" id="outline-focus" hidden></p>
           <p id="outline-selected-target" hidden></p>
@@ -418,8 +428,19 @@
           <button type="button" data-outline-action="add">선택한 답변 추가</button>
         </fieldset>
         </div>
-          <button type="button" id="outline-dialogue-jump" aria-controls="outline-dialogue" hidden></button>
         </div>
+        <nav id="outline-message-nav" aria-label="메시지 이동">
+          <div class="outline-message-jump">
+            <button type="button" id="outline-dialogue-jump" aria-controls="outline-dialogue" hidden></button>
+          </div>
+          <div class="outline-message-steps">
+            <button type="button" class="quiet" id="outline-message-first" aria-label="첫 대화" disabled>처음</button>
+            <button type="button" class="quiet" id="outline-message-prev" aria-label="이전 메시지" disabled>↑ 이전</button>
+            <span id="outline-message-position" aria-label="메시지 위치">0 / 0</span>
+            <button type="button" class="quiet" id="outline-message-next" aria-label="다음 메시지" disabled>다음 ↓</button>
+            <button type="button" class="quiet" id="outline-message-last" aria-label="마지막 대화 끝" disabled>끝</button>
+          </div>
+        </nav>
         <div class="outline-composer">
           <p id="outline-queued-review" role="status" hidden></p>
           <button type="button" class="quiet" data-outline-action="cancel-queued-review" hidden>예약 평가 취소</button>
@@ -457,8 +478,11 @@
             <div class="outline-reply-heading">
               <label class="eyebrow" id="outline-reply-label" for="outline-reply">내 답변</label>
               <span id="outline-reply-shortcuts">Enter 줄바꿈</span>
+              <button type="button" class="quiet" id="outline-reply-toggle" aria-controls="outline-reply"
+                      aria-expanded="true" hidden>접기</button>
             </div>
-            <textarea id="outline-reply" aria-describedby="outline-reply-shortcuts" rows="2" maxlength="32768"></textarea>
+            <textarea id="outline-reply" aria-describedby="outline-reply-shortcuts" rows="1"
+                      placeholder="답변을 입력하세요" maxlength="32768"></textarea>
           </div>
           <div class="outline-composer-tools">
             <button type="button" class="quiet" id="outline-reference-picker-open" aria-expanded="false"

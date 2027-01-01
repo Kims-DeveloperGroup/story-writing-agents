@@ -273,6 +273,18 @@ jobs:
             echo '::error::outline-structured-editor failed or produced invalid evidence'
             failed=1
           fi
+          if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+            "$report/outline-message-reading.png" outline-message-reading "$THEME" "$WIDTH" "$HEIGHT" &&
+            test -s "$report/outline-message-reading.png" &&
+            jq -e --arg theme "$THEME" --argjson width "$WIDTH" --argjson height "$HEIGHT" \
+              '.observations.scenario == "outline-message-reading" and .observations.theme == $theme and
+               .observations.dimensions == [$width,$height] and .observations.unread == 1' \
+              "$report/outline-message-reading.json" >/dev/null; then
+            echo 'outline-message-reading passed'
+          else
+            echo '::error::outline-message-reading failed or produced invalid evidence'
+            failed=1
+          fi
           if [[ "$WIDTH" == 1360 ]]; then
             if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
               "$report/outline-structured-small.png" outline-structured-small "$THEME" 420 300 &&
