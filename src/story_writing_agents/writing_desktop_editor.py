@@ -131,7 +131,10 @@ class DesktopEditor:
         self._file_requests = WritingCommandRequests(self._runner)
         self._file_arguments: WritingArguments | None = None
         self._file_completed: tuple[str, dict[str, object]] | None = None
-        self._outline = DesktopOutline(session.open_outline_help, session.restore_outline_history)
+        self._outline = DesktopOutline(
+            session.open_outline_help, session.restore_outline_history,
+            restore_history_with_preview=session.restore_outline_history,
+        )
         self._outline_reading = DesktopOutlineReadingState(
             appearance_path().with_name("outline-reading"), session.root, session.session_id,
         )

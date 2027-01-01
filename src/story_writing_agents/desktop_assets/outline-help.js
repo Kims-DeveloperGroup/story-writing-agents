@@ -1579,7 +1579,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const position = reading.restoreAnchor && !reading.touched &&
       (!s.historyGroup || reading.loaded) ? reading.restoreAnchor : null;
     const restoreReady = s.historyReady && (!s.historyGroup || reading.loaded);
-    const saved = !reading.touched && !scroll.restorationDone ? position : null;
+    const saved = restoreReady && !reading.touched && !scroll.restorationDone ? position : null;
     let candidate = saved ?? scroll.contentAnchor;
     if (!candidate && scroll.anchor) candidate = scroll.anchor;
     if (candidate) {
@@ -1700,7 +1700,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const changed = s.view?.item_review?.changed || [];
     const latestCompleted = new Map([...itemReviews.values()].flatMap(result => result.items
       .filter(item => item.coverage === "complete").map(item => [item.scope, result.id])));
-    const visibleTurns = s.turns.filter(turn => !s.supersededHistoryIds.has(turn.id));
+    const visibleTurns = (s.historyPreview ?? s.turns).filter(turn => !s.supersededHistoryIds.has(turn.id));
     const storedReviewMessages = new Map(s.historyUnavailable ? [] : visibleTurns
       .filter(turn => turn.work_key === "item-review" && turn.state === "completed" && turn.plot_accepted === true &&
         turn.message && turn.response_metadata)
@@ -2063,6 +2063,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (key === s.historyLoadKey) return;
     clearTimeout(s.historyPoll);
     s.historyLoadKey = key;
+    if (s.historyPreview) {
+      s.historyPreview = undefined;
+      render(s);
+    }
     const group = s.historyGroup;
     const previous = [];
     let before = null;
@@ -2073,11 +2077,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       let outcome;
       try {
         do {
-          const data = s.historyDeferred ? await call("history", { group_id: group, before }) :
+          const data = s.historyDeferred ? await call("history", {
+            group_id: group, before, include_preview: !s.historyReady && !s.historyPreview
+          }) :
             await request("editor-outline-dialogue", { group_id: group, before });
           if (!isCurrent()) return;
           outcome = data.history_state;
           if (outcome === "pending") {
+            if (!s.historyReady && !s.historyPreview && data.turns?.length) {
+              const active = historyRecordIds(s.view);
+              s.historyPreview = data.turns.filter(turn => active.has(turn.id)).reverse();
+              render(s);
+            }
             s.historyPoll = setTimeout(read, 80);
             return;
           }
@@ -2094,6 +2105,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         outcome = "unavailable";
       }
       if (!isCurrent()) return;
+      s.historyPreview = undefined;
       s.historyState = outcome || "ready";
       s.historyUnavailable = outcome === "unavailable";
       s.historyReady = true;
@@ -3050,6 +3062,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       clearTimeout(s.historyPoll);
       s.historyGroup = result.history_group_id;
       s.turns = [];
+      s.historyPreview = undefined;
       s.localTurns = [];
       s.liveResponses.clear();
       s.supersededHistoryIds.clear();

@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from .advisory_native_read import NativeReadReceipt
     from .writing_advisory_history import AdvisoryConversation, AdvisoryHistoryTurn, AdvisoryPendingTurn
     from .writing_advisory_host import WritingAdvisoryHost
+    from .writing_history import HistoryDetail
     from .writing_lobby_view import WritingWaitScreen
 
 
@@ -380,17 +381,18 @@ class WritingEditor:
             return None
         return screen.status()
 
-    def _outline_transcript(self, help_: OutlineHelp) -> tuple[dict[str, object], ...]:
+    def _outline_transcript(
+        self, help_: OutlineHelp, on_preview: Callable[[tuple[dict[str, object], ...]], None] | None = None,
+    ) -> tuple[dict[str, object], ...]:
         if not isinstance(self._commands, HistoryQuery):
             return ()
-        restore = getattr(self._commands, "restore_outline_history", None)
-        restored = restore(help_) if callable(restore) else None
-        view = help_.view()
-        refs = {ref.record_id: ref for ref in view.history_refs}
-        proposals = {record.history_record_id: record for record in view.proposal_history if record.history_record_id}
-        if restored is not None:
+
+        def project(details: tuple[HistoryDetail, ...]) -> tuple[dict[str, object], ...]:
+            view = help_.view()
+            refs = {ref.record_id: ref for ref in view.history_refs}
+            proposals = {row.history_record_id: row for row in view.proposal_history if row.history_record_id}
             rows = []
-            for item in restored.records:
+            for item in details:
                 ref = refs.get(item.entry.record_id)
                 proposal = proposals.get(item.entry.record_id)
                 if ref is not None or proposal is not None:
@@ -401,6 +403,18 @@ class WritingEditor:
                         repeat_author=bool(ref and ref.repeat_author),
                     ))
             return tuple(rows)
+
+        restore_with_preview = getattr(self._commands, "restore_outline_history_with_preview", None)
+        if on_preview is not None and callable(restore_with_preview):
+            restored = restore_with_preview(help_, lambda details: on_preview(project(details)))
+        else:
+            restore = getattr(self._commands, "restore_outline_history", None)
+            restored = restore(help_) if callable(restore) else None
+        if restored is not None:
+            return project(restored.records)
+        view = help_.view()
+        refs = {ref.record_id: ref for ref in view.history_refs}
+        proposals = {record.history_record_id: record for record in view.proposal_history if record.history_record_id}
         identities = refs.keys() | proposals.keys()
         if not identities:
             return ()
@@ -733,6 +747,7 @@ class WritingEditor:
                 screen = OutlineTerminalSession(
                     help_, lambda: self._state.buffer.text, self._set_history_warning,
                     history_reader=lambda: self._outline_transcript(help_),
+                    history_reader_with_preview=lambda publish: self._outline_transcript(help_, publish),
                     defer_history=deferred,
                     reference_inventory=self._workspace.available_references,
                 )

@@ -24,7 +24,8 @@ from .writing_request_progress import RequestProgress
 from .writing_ui_text import display_notice, idea_author_evidence, response_metadata_payload
 
 if TYPE_CHECKING:
-    from .writing_outline_session_state import OutlineHistoryResult
+    from .writing_history import HistoryDetail
+    from .writing_outline_session_state import OutlineHistoryPreview, OutlineHistoryResult
 
 OUTLINE_ACTION = "editor-outline"
 OUTLINE_ACTION_FIELDS = {"operation", "arguments"}
@@ -138,6 +139,7 @@ class _DialogueJob:
     guide: OutlineHelp
     selection: OutlineHistoryRequest
     future: Future[OutlineHistoryResult]
+    preview: Future[tuple[HistoryDetail, ...]]
 
 
 class DesktopOutline:
@@ -145,10 +147,12 @@ class DesktopOutline:
 
     def __init__(
         self, open_help: Callable[..., OutlineHelp],
-        restore_history: Callable[[OutlineHelp], OutlineHistoryResult] | None = None,
+        restore_history: Callable[[OutlineHelp], OutlineHistoryResult] | None = None, *,
+        restore_history_with_preview: Callable[[OutlineHelp, OutlineHistoryPreview], OutlineHistoryResult] | None = None,
     ) -> None:
         self._open_help = open_help
         self._restore_history = restore_history
+        self._restore_history_with_preview = restore_history_with_preview
         self._dialogue_worker = ThreadPoolExecutor(max_workers=2, thread_name_prefix="story-outline-history")
         self._dialogue_job: _DialogueJob | None = None
         self._defer_history = False
@@ -197,7 +201,7 @@ class DesktopOutline:
             job.future.cancel()
         self._history_waiting = False
 
-    def _poll_dialogue(self, group_id: str, before: str | None) -> dict[str, object]:
+    def _poll_dialogue(self, group_id: str, before: str | None, *, include_preview: bool = False) -> dict[str, object]:
         guide = self.active_guide(group_id)
         restore = self._restore_history
         if guide is None or restore is None or not self._defer_history:
@@ -212,9 +216,17 @@ class DesktopOutline:
         if job is None or job.guide is not guide or job.selection != selection:
             if job is not None:
                 job.future.cancel()
-            job = _DialogueJob(guide, selection, self._dialogue_worker.submit(restore, guide))
+            preview: Future[tuple[HistoryDetail, ...]] = Future()
+            read_with_preview = self._restore_history_with_preview
+            if self._history_waiting and read_with_preview is not None:
+                future = self._dialogue_worker.submit(read_with_preview, guide, preview.set_result)
+            else:
+                future = self._dialogue_worker.submit(restore, guide)
+            job = _DialogueJob(guide, selection, future, preview)
             self._dialogue_job = job
         if not job.future.done():
+            if include_preview and before is None and job.preview.done():
+                return {"history_state": "pending", **self._dialogue_records_page(group_id, job.preview.result(), None)}
             return {"history_state": "pending", "turns": [], "next_cursor": None}
 
         result = job.future.result()
@@ -240,10 +252,17 @@ class DesktopOutline:
     def _dialogue_page(
         self, group_id: str, result: OutlineHistoryResult, before: str | None,
     ) -> dict[str, object]:
-        active = self.dialogue_records(group_id)
-        if active is None or result.state in ("pending", "retired", "unavailable"):
+        if result.state in ("pending", "retired", "unavailable"):
             return {"turns": [], "next_cursor": None}
-        records = [item for item in reversed(result.records) if item.entry.record_id in active]
+        return self._dialogue_records_page(group_id, result.records, before)
+
+    def _dialogue_records_page(
+        self, group_id: str, details: tuple[HistoryDetail, ...], before: str | None,
+    ) -> dict[str, object]:
+        active = self.dialogue_records(group_id)
+        if active is None:
+            return {"turns": [], "next_cursor": None}
+        records = [item for item in reversed(details) if item.entry.record_id in active]
         start = 0
         if before is not None:
             for index, item in enumerate(records):
@@ -266,6 +285,8 @@ class DesktopOutline:
         optional = {"state_revision"} if "revision" in required else set()
         if action == "start":
             optional.update(("auto_continue", "item_review", "defer_history"))
+        if action == "history":
+            optional.add("include_preview")
         if action == "apply-edit":
             optional.add("review_items")
         if action == "propose":
@@ -300,7 +321,12 @@ class DesktopOutline:
             self._settled_request = None
             return self._state(self._help, include_references=True)
         if action == "history":
-            return self._poll_dialogue(_text(args["group_id"]), _optional_text(args["before"]))
+            include_preview = args.get("include_preview", False)
+            if type(include_preview) is not bool:
+                raise OutlineError("개요 대화 미리보기 설정을 확인하세요.")
+            return self._poll_dialogue(
+                _text(args["group_id"]), _optional_text(args["before"]), include_preview=include_preview,
+            )
         help_session = self._help
         if help_session is None:
             raise OutlineError("먼저 개요 작성 지원을 여세요.")

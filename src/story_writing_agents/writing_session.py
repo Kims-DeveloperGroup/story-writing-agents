@@ -85,7 +85,9 @@ from .writing_outline import (
     OutlineUnavailable,
 )
 from .writing_outline.transport import PlotConversation, run_plot_outline
-from .writing_outline_session_state import OutlineGuidePersistence, OutlineHistoryResult, OutlineSessionState
+from .writing_outline_session_state import (
+    OutlineGuidePersistence, OutlineHistoryPreview, OutlineHistoryResult, OutlineSessionState,
+)
 
 if TYPE_CHECKING:
     from .writing_editor_view import WritingEditorView
@@ -550,7 +552,9 @@ class WritingSession:
         self._outline_history = self._outline_help, persistence
         return self._outline_help
 
-    def restore_outline_history(self, guide: OutlineHelp) -> OutlineHistoryResult:
+    def restore_outline_history(
+        self, guide: OutlineHelp, on_preview: OutlineHistoryPreview | None = None,
+    ) -> OutlineHistoryResult:
         """Load the current guide's exact dialogue; call from the client's read worker."""
         active = self._outline_history
         if self._closed or active is None or active[0] is not guide or guide.closed:
@@ -558,7 +562,17 @@ class WritingSession:
         request = guide.history_request()
         if request is None:
             return OutlineHistoryResult("retired" if guide.closed else "pending")
-        result = active[1].read_history(request)
+        if on_preview is None or guide.history_state != "pending":
+            result = active[1].read_history(request)
+        else:
+            def publish_prefix(records: tuple[HistoryDetail, ...]) -> None:
+                if self._closed or self._outline_history is not active or guide.history_state != "pending":
+                    return
+                current = guide.history_request()
+                if current is not None and replace(current, draft_revision=request.draft_revision) == request:
+                    on_preview(records)
+
+            result = active[1].read_history(request, publish_prefix)
         if self._closed or self._outline_history is not active or result.state == "retired":
             return OutlineHistoryResult("retired")
         if not guide.publish_history(request, result.state, result.turns, result.missing):
@@ -1372,6 +1386,11 @@ class _EditorCommands:
 
     def restore_outline_history(self, guide: OutlineHelp) -> OutlineHistoryResult:
         return self._session.restore_outline_history(guide)
+
+    def restore_outline_history_with_preview(
+        self, guide: OutlineHelp, on_preview: OutlineHistoryPreview,
+    ) -> OutlineHistoryResult:
+        return self._session.restore_outline_history(guide, on_preview)
 
 
     def submit(self, arguments: WritingArguments) -> AdvisoryCommandOutcome:
