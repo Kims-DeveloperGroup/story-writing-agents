@@ -6586,16 +6586,18 @@ class CliTests(unittest.TestCase):
                     structure = inspect_outline(payload["draft"])
                     reply.update(question=None, focus=None, suggested_preset=None, switch=None, proposal=None)
                     reply["dependencies"] = [{"effect": "message", "requires": []}]
-                    reply["scope_assessments"] = []
-                    for key in dict.fromkeys(key for scopes in action["assessment_scopes"].values() for key in scopes):
-                        source = structure.scope_text(key) or ""
+                    reply["scope_assessments"] = {}
+                    assessments = {key: scope for offered in action["assessment_scopes"].values()
+                                   for key, scope in offered.items()}
+                    for key, scope in assessments.items():
+                        source = structure.scope_text(scope) or ""
                         quote = next((line[:140] for raw in source.splitlines()
                                       if (line := raw.strip().removeprefix("- "))
                                       and substantive_evidence(source, line[:140])), None)
-                        reply["scope_assessments"].append({
-                            "section": key, "satisfied": quote is not None, "evidence": quote,
+                        reply["scope_assessments"][key] = {
+                            "satisfied": quote is not None, "evidence": quote,
                             "reason": "The current item was inspected.", "related_evidence": [],
-                        })
+                        }
                     reply["item_reviews"] = {key: {"coverage": "complete", "summary": "Checked the current item."}
                                              for key in action["required_scopes"]}
                     reply["relationship_review"] = ({"coverage": "complete", "summary": "Checked the relationship."}

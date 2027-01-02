@@ -127,11 +127,18 @@ def plot_fixture_reply(turn, reply):
         if "quality_review" not in evaluation:
             evaluation["quality_review"] = plot_fixture_quality(turn, assessments)
     else:
-        scopes = turn.output_schema["$defs"].get("assessmentScope", {}).get("enum", ())
         assessment = result.pop("assessment")
         result.pop("evaluation")
-        result.setdefault("scope_assessments", [dict(row, section=key, related_evidence=[])
-                                                for key, row in assessment.items() if key in scopes])
+        action = getattr(turn, "payload", {}).get("action", {})
+        if action.get("kind") == "review_items":
+            result.setdefault("scope_assessments", {
+                key: dict(assessment[scope], related_evidence=[]) if scope in assessment else None
+                for offered in action["assessment_scopes"].values() for key, scope in offered.items()
+            })
+        else:
+            scopes = turn.output_schema["$defs"].get("assessmentScope", {}).get("enum", ())
+            result.setdefault("scope_assessments", [dict(row, section=key, related_evidence=[])
+                                                    for key, row in assessment.items() if key in scopes])
         result.setdefault("affected_scopes", [])
         result.setdefault("review_recommendation", None)
         result.setdefault("evaluation_request", {"kind": "none", "author_evidence": ""})
