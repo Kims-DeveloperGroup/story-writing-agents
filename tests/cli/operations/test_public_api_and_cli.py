@@ -6351,6 +6351,9 @@ class CliTests(unittest.TestCase):
                                 "value": structured_value, "reason": "Draft the author's requested intention."}
         routed_work = f"scope:{structured_scope}"
         second_scope, second_draft = "intent/f:message", "도움은 작은 인사에서 시작한다."
+        revised_second_draft = "이웃에게 건네는 작은 인사가 도움의 시작이다."
+        misrouted_revision = "전달 메시지를 이웃의 인사가 강조되도록 고쳐 주세요."
+        replace_second_request = f"전달 메시지를 ‘{revised_second_draft}’로 고쳐 주세요."
         third_scope, third_draft = "intent/f:reader_experience", "독자는 익숙한 골목을 다시 살펴보게 된다."
         draft_values = {structured_scope: structured_value, second_scope: second_draft, third_scope: third_draft}
         draft_labels = {structured_scope: "창작 의도", second_scope: "전달 메시지", third_scope: "독자 경험"}
@@ -6587,6 +6590,17 @@ class CliTests(unittest.TestCase):
                                 reply["requested_drafts"].append({"scope": scope, "author_evidence": quote})
                     if author_input == withdraw_message:
                         continuity_turns.append(("guide", author_input))
+                    if author_input in (misrouted_revision, replace_second_request):
+                        self.assertEqual((payload["waiting_draft_scope"], payload["waiting_draft_proposal_id"]),
+                                         (second_scope, old_proposal["id"]))
+                        continuity_turns.append(("guide", author_input))
+                        if author_input == misrouted_revision:
+                            reply["requested_drafts"] = [{"scope": second_scope, "author_evidence": author_input}]
+                            reply["work_transition"] = {"work_key": f"scope:{second_scope}",
+                                                        "author_evidence": author_input, "continuation_input": None}
+                        else:
+                            reply["proposal"] = {"operation": "set_field", "target": second_scope, "value": revised_second_draft,
+                                                 "reason": "Use the author's revised wording.", "author_evidence": author_input}
                     if author_input == writer_reply:
                         self.assertTrue((focused_review_stopped if hold_focused_review else focused_review_committed).is_set())
                         continuity_turns.append(("guide", writer_reply))
@@ -8226,6 +8240,36 @@ class CliTests(unittest.TestCase):
                 self.assertEqual([row["scope"] for row in result["findings"]], list(scopes))
                 self.assertEqual([written.count(value) for value in draft_values.values()], [1, 0, 0] if withdraw else [1, 1, 1])
                 outline("discard", **revisions(active))
+
+            author = f"{routed_draft_request} {first_draft_request} {second_draft_request}"
+            _, active = begin_draft_chain(author)
+            applied = outline("apply-edit", **revisions(active), proposal_id=active["proposed_edit"]["id"], review_items=True)
+            review_id = applied["applied_review"]["active"]["id"]
+            active = settled()
+            old_proposal = active["proposed_edit"]
+            before = outline("document", source="draft")["buffer"]
+            expected = [("guide", author), ("routed_start", None), ("continue_applied", second_scope)]
+            for submission_id, message in (("misrouted-revision", misrouted_revision), ("replace-second", replace_second_request)):
+                outline("submit-reply", **revisions(active), work_key=routed_work, submission_id=submission_id,
+                        answer=message, focus=None)
+                active = settled()
+                current = outline("view")
+                expected.append(("guide", message))
+                self.assertEqual(continuity_turns, expected)
+                self.assertEqual(applied_review_inputs, [])
+                self.assertEqual((current["work_key"], active["current_section"]), (routed_work, structured_scope))
+                waiting = current["applied_review"]["active"]
+                self.assertEqual((waiting["id"], waiting["state"], waiting["awaited_scope"], waiting["can_start"]),
+                                 (review_id, "waiting-for-proposal", second_scope, True))
+                self.assertEqual(current["applied_review"]["results"], [])
+                self.assertEqual(outline("document", source="draft")["buffer"], before)
+                if message == misrouted_revision:
+                    self.assertEqual(active["proposed_edit"], old_proposal)
+            replacement = active["proposed_edit"]
+            self.assertNotEqual(replacement["id"], old_proposal["id"])
+            self.assertEqual((replacement["section"], replacement["replacement"]),
+                             (second_scope, f"- {draft_labels[second_scope]}: {revised_second_draft}\n"))
+            outline("discard", **revisions(active))
 
             hold_continuation = True
             author = f"{first_draft_request} {second_draft_request}"

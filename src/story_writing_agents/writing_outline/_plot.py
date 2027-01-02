@@ -520,9 +520,15 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "no authorized draft work remains in this turn, including withdrawal. Do not infer draft requests "
             "from prior Plot wording, task labels, open questions, or vague approval. requested_drafts is author context "
             "for a possible later turn after this proposal is admitted, never an effect or prerequisite in dependencies. "
+            "waiting_draft_scope and waiting_draft_proposal_id identify one pending proposal in the active work, "
+            "even if its field lies outside the current focus. When the author asks for revised wording of this pending "
+            "proposal, give the replacement as proposal for that exact scope in this same response. Put the literal "
+            "revision request in the proposal's author_evidence. Use requested_drafts for any other requested scope. "
+            "Retain the active work focus. The revised proposal stays unapplied until the author's separate Apply action. "
             "When withdraw_draft_request is offered, report only an explicit author withdrawal of that exact pending "
             "scope and quote the author's words. A question, a request to see reasons, or revised wording is not a "
-            "withdrawal. Use null without a withdrawal. This contextual metadata is never part of dependencies. "
+            "withdrawal. If the author changes their mind within the turn, return only their final operative intent for "
+            "the pending scope. Use null without a withdrawal. This contextual metadata is never part of dependencies. "
             "For action.kind "
             "continue_applied, the recorded author excerpt already authorizes one proposed edit of action.scope. "
             "Offer only that edit; it still requires separately applying the proposal. If needed facts are absent, "
@@ -598,7 +604,11 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "Use a scope when the writer selects that outline target generally without naming a specific task. "
             "inspection_scope is the item the writer is viewing and may give meaning to 'this item'; it does not select work. "
             "An explicit request to draft another identified target offered in work_transition can select that work now. "
-            "Route to it before proposing its wording. For a named absent optional section allowed only as a proposal, use "
+            "Route to it before proposing its wording, except when the author asks to revise the proposal identified by "
+            "waiting_draft_scope. Keep that replacement in the active work with work_transition null. A separate "
+            "instruction such as 'Make the pending field the active work' does select that work. If the author asks for "
+            "both actions, quote only the independent work selection clause in work_transition.author_evidence. "
+            "For a named absent optional section allowed only as a proposal, use "
             "the existing create_section path. Asking when another target will be ready or why it was suggested does not select it. "
             "Answer the question from the current work. If the other target is ready to write, tell the writer to use "
             "the Start action for that task or explicitly ask to draft it now. Merely selecting the row opens its details. "
@@ -886,7 +896,7 @@ def _creation_values(
 
 def _structured_choices(
     preset: OutlinePreset, structure: OutlineStructure, focus: str | None, definitions: dict[str, object], *,
-    foreign_sections: tuple[str, ...], author_sections: tuple[str, ...] = (),
+    foreign_sections: tuple[str, ...], author_sections: tuple[str, ...] = (), waiting_draft_scope: str | None = None,
 ) -> list[dict[str, object]]:
     """One closed variant per target shape; IDs are scoped by the admitted draft."""
     present = tuple(section.key for section in structure.sections) if structure.structured else ()
@@ -896,23 +906,32 @@ def _structured_choices(
         return focus is None or within_scope(key, focus) or any(within_scope(key, section) for section in author_sections)
 
     targets = tuple(
-        target.key for target in structure.targets if target.kind == "field" and selected(target.key)
+        target.key for target in structure.targets if target.kind == "field"
+        and (selected(target.key) or target.key == waiting_draft_scope)
     ) if structure.structured else tuple(
         field_scope(rule.key, field.key) for rule in active for field in rule.fields
         if rule.key in PRESET_SECTIONS[preset] and selected(field_scope(rule.key, field.key))
     )
     by_shape: dict[tuple[str, bool], list[str]] = {}
+    choices = []
     for key in targets:
         _, rule = field_rule_for_scope(key)
         target = structure.target(key)
-        by_shape.setdefault((_field_value_kind(rule), target is not None and target.start is not None), []).append(key)
-    choices = [
+        kind, exists = _field_value_kind(rule), target is not None and target.start is not None
+        if key == waiting_draft_scope:
+            choices.append(_object(
+                operation=_enum(("set_field",)), target=_enum((key,)), value=_value_ref(kind, nullable=exists),
+                reason=_guide_text(), author_evidence=_guide_text(MAX_EFFECT_QUOTE),
+            ))
+        else:
+            by_shape.setdefault((kind, exists), []).append(key)
+    choices.extend(
         _object(
             operation=_enum(("set_field",)), target=_enum(keys),
             value=_value_ref(kind, nullable=exists), reason=_guide_text(),
         )
         for (kind, exists), keys in by_shape.items()
-    ]
+    )
     for rule in active:
         if rule.fields and selected(rule.key) and not any(
             item.key.startswith(rule.key + "/f:") and item.start is not None for item in structure.targets
@@ -1121,6 +1140,7 @@ def _guide_schema(
     author_transition: bool = False, basis_ideas: tuple[str, ...] = (),
     basis_references: tuple[str, ...] = (), basis_unavailable: tuple[str, ...] = (),
     item_action: dict[str, object] | None = None, compact_item_scopes: bool = False,
+    waiting_draft_scope: str | None = None,
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
@@ -1293,10 +1313,14 @@ def _guide_schema(
     scoped_continuation = author_transition and not structure.structured and focus not in (None, "overall")
     selectable = tuple(
         unit.id for unit in units if unit.section is not None and unit.kind != "heading"
+        and unit.section != waiting_draft_scope
         and (not (structure.structured or scoped_continuation) or focus is None or within_scope(unit.section, focus))
     )
+    waiting_sources = tuple(unit.id for unit in units if waiting_draft_scope is not None
+                            and unit.section == waiting_draft_scope and unit.kind != "heading")
+    append_sections = (focus,) if scoped_continuation else tuple(key for key in SECTION_TITLES if key != waiting_draft_scope)
     append = _object(
-        operation=_enum(("append",)), section=_enum((focus,) if scoped_continuation else SECTION_TITLES), detail=_detail(),
+        operation=_enum(("append",)), section=_enum(append_sections), detail=_detail(),
         replacement=_guide_text(8192), reason=_guide_text(),
     )
     if structure.preset is None and structure.blank:
@@ -1316,21 +1340,32 @@ def _guide_schema(
     if structure.preset is not None and not structure.problems:
         if structure.structured:
             proposals.extend(_structured_choices(
-                structure.preset, structure, focus, definitions, foreign_sections=foreign_sections, author_sections=author_sections,
+                structure.preset, structure, focus, definitions,
+                foreign_sections=foreign_sections, author_sections=author_sections, waiting_draft_scope=waiting_draft_scope,
             ))
         elif structure.blank:
             proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions,
                                                           foreign_sections=foreign_sections, author_sections=author_sections)))
         else:
             proposals.append(append)
+            if waiting_draft_scope in SECTION_TITLES:
+                proposals.append(_object(
+                    operation=_enum(("append",)), section=_enum((waiting_draft_scope,)), detail=_detail(),
+                    replacement=_guide_text(8192), reason=_guide_text(), author_evidence=_guide_text(MAX_EFFECT_QUOTE),
+                ))
             if focus in (None, "overall"):
                 proposals.append(_object(operation=_enum(("upgrade_structure",)), reason=_guide_text()))
-        if selectable:
-            proposals.append(_object(
-                operation=_enum(("replace",)), source_id=_enum(selectable),
+        for source_ids, needs_author_evidence in ((selectable, False), (waiting_sources, True)):
+            if not source_ids:
+                continue
+            replace_source = dict(
+                operation=_enum(("replace",)), source_id=_enum(source_ids),
                 replacement={"anyOf": [_guide_text(8192), {"type": "string", "maxLength": 0}]},
                 reason=_guide_text(),
-            ))
+            )
+            if needs_author_evidence:
+                replace_source["author_evidence"] = _guide_text(MAX_EFFECT_QUOTE)
+            proposals.append(_object(**replace_source))
     proposal = {"anyOf": [*proposals, _NULL]} if proposals else _NULL
     scope_schema = {"$ref": "#/$defs/outlineScope"} if structure.structured else _enum(("overall", *legacy_scopes))
     assessment_scopes = tuple(key for key in (scopes if local or structure.structured else keys) if (not local or key in relevant) and (
@@ -1694,7 +1729,8 @@ def guide_request(
     continuation: dict[str, object] | None = None,
     continuity_references: tuple[dict[str, str], ...] = (),
     inspection_scope: str | None = None, collect_requested_drafts: bool = False,
-    waiting_draft_scope: str | None = None, isolate_review: bool = False,
+    waiting_draft_scope: str | None = None, waiting_draft_proposal_id: str | None = None,
+    isolate_review: bool = False,
 ) -> OutlineRequest:
     current_focus = focus or (review.current_section if review else None)
     foreign_sections = _foreign_section_candidates(structure, focus, answer)
@@ -1742,6 +1778,8 @@ def guide_request(
         key for scopes in item_action["assessment_scopes"].values() for key in scopes
     )
     collect_requested_drafts = collect_requested_drafts and answer is not None and not continued and not reevaluate
+    if not collect_requested_drafts:
+        waiting_draft_scope = None
 
     def response_schema(*, compact: bool = False) -> dict[str, object]:
         return _guide_schema(
@@ -1749,6 +1787,7 @@ def guide_request(
             local=not reevaluate, allowed=assessed, author_sections=author_sections,
             author_transition=continued, basis_ideas=basis_ideas, basis_references=basis_references,
             basis_unavailable=basis_unavailable, item_action=item_action, compact_item_scopes=compact,
+            waiting_draft_scope=waiting_draft_scope,
         )
 
     schema = response_schema()
@@ -1761,8 +1800,10 @@ def guide_request(
                 MAX_DRAFT_REQUESTS,
             )
             schema["required"].append("requested_drafts")
-    if waiting_draft_scope is not None and collect_requested_drafts:
+    if waiting_draft_scope is not None:
         payload["waiting_draft_scope"] = waiting_draft_scope
+        if waiting_draft_proposal_id is not None:
+            payload["waiting_draft_proposal_id"] = waiting_draft_proposal_id
         schema["properties"]["withdraw_draft_request"] = _nullable(_object(
             scope=_enum((waiting_draft_scope,)), author_evidence=_guide_text(MAX_EFFECT_QUOTE),
         ))
