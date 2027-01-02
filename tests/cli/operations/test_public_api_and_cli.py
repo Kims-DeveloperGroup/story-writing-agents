@@ -8265,7 +8265,9 @@ class CliTests(unittest.TestCase):
                 waiting = current["applied_review"]["active"]
                 self.assertEqual((waiting["id"], waiting["state"], waiting["awaited_scope"], waiting["can_start"]),
                                  (review_id, "waiting-for-proposal", second_scope, True))
-                self.assertEqual(current["applied_review"]["results"], [])
+                queued, = current["applied_review"]["results"]
+                self.assertEqual((queued["id"], queued["status"], queued["record_id"], queued["attempt_id"], queued["findings"]),
+                                 (review_id, "queued", None, None, []))
                 self.assertEqual(outline("document", source="draft")["buffer"], before)
                 if message != replace_second_request:
                     self.assertEqual(active["proposed_edit"], old_proposal)
