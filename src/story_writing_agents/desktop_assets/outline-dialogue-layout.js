@@ -14,7 +14,7 @@ function installOutlineDialogueLayout() {
   const opinion = find("outline-opinion-context");
   const replyTools = dialog.querySelector(".outline-composer-tools");
   const compact = window.matchMedia("(max-width: 900px)");
-  const initialWidth = 343;
+  const initialWidth = 414;
   const minimumWidth = 292;
   const minimumDraft = 300;
   const maximumWidth = 760;

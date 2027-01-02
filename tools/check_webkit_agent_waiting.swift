@@ -140,7 +140,7 @@ private struct ReviewContinuityFixture {
     let work = "todo:fixture-review-work"
     let id = "fixture-focused-review"
     let scopes = ["intent", "characters", "plot"]
-    let labels = ["창작 의도", "인물", "전개"]
+    let labels = ["주제 및 기획 의도", "주요 인물", "줄거리 전개"]
     let values = ["A keeper protects the harbour record.", "Mara risks losing the ledger.", "The storm blocks the only exit."]
     var applications: [[String: Any]] = []
     var pending: String?
@@ -3459,14 +3459,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(q('#outline-area-tabs').getAttribute('role')==='tablist'&&conversation.parentElement===review.parentElement,
                        'The conversation and review are not independently selectable sibling areas');
                 let serial = 0;
-                const command = async name => {
+                const command = async (name, details = {}) => {
                     const id = ++serial;
-                    window.webkit.messageHandlers.fixture.postMessage({command:name,serial:id});
+                    window.webkit.messageHandlers.fixture.postMessage({command:name,serial:id,...details});
                     await waitFor(()=>window.fixtureDone===id);
                     return window.fixtureReview;
                 };
                 const observe = () => command('review-continuity-observe');
                 const advance = () => command('review-continuity-advance');
+                const capture = suffix => command('snapshot',{suffix});
                 const area = async purpose => {
                     const compact = q('[data-outline-view="'+(purpose==='review'?'review':'guide')+'"]');
                     const control = visible(compact) ? compact : q('#outline-'+purpose+'-tab');
@@ -3479,7 +3480,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     await area('conversation');
                     pointer(await waitFor(()=>ready(action('apply-edit')) && action('apply-edit')), 'Apply');
                 };
-                const reviewLabels = () => q('#outline-review-applications').textContent;
+                const scopeLabels = ['주제 및 기획 의도','주요 인물','줄거리 전개'];
+                const lineage = (owner, count) => {
+                    const items = [...owner.querySelectorAll('[data-outline-applied-proposal]')];
+                    return items.length===count && items.every((item,index)=>
+                        item.dataset.outlineAppliedProposal==='fixture-proposal-'+(index+1) &&
+                        item.textContent===scopeLabels[index]+' · 초안 '+(index+2));
+                };
+                const reservationLineage = q('#outline-review-applications');
                 const count = selector => q(selector).textContent.trim();
                 const unread = () => ['#outline-unread-count','#outline-tab-unread-count'].map(count).join('/');
                 const reviewUnread = () => ['#outline-review-unread-count','#outline-tab-review-unread-count'].some(id=>count(id)==='1');
@@ -3491,13 +3499,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 }
                 await apply();
                 await area('review');
-                await waitFor(()=>visible(now)&&now.disabled&&reviewLabels().includes('창작 의도'));
+                await waitFor(()=>visible(now)&&now.disabled&&lineage(reservationLineage,1));
                 assert(action('review-current-items').disabled,'Manual review was selectable during the continuing Guide');
                 assert(!(await observe()).focusedRuns, 'The continuing Guide started a focused review');
                 if (!three) {
                     pointer(action('review-full-outline'), 'Queue whole evaluation');
                     await waitFor(()=>ready(action('cancel-queued-review')));
                     assert(now.disabled, 'A queued evaluation changed Review now eligibility during Guide');
+                    await capture('dual-reservations');
                     pointer(action('cancel-queued-review'), 'Cancel the whole evaluation only');
                     await waitFor(()=>!visible(action('cancel-queued-review'))&&visible(now));
                     assert(!(await observe()).wholeRuns, 'A canceled queue entry executed a whole evaluation');
@@ -3506,17 +3515,20 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 await waitFor(()=>ready(now));
                 await apply();
                 await area('review');
-                await waitFor(()=>visible(now)&&now.disabled&&reviewLabels().includes('인물'));
+                await waitFor(()=>visible(now)&&now.disabled&&lineage(reservationLineage,2));
                 await advance();
                 await waitFor(()=>ready(now));
-                assert(reviewLabels().includes('창작 의도')&&!reviewLabels().includes('전개'),
+                assert(lineage(reservationLineage,2),
                        'The pending third proposal was counted as an application');
                 assert(!(await observe()).focusedRuns, 'Two applications started review before the next selection');
                 assert(ready(action('review-current-items'))&&!visible(action('review-changed-items')),
                        'The matching manual review scope did not offer exactly one independent action');
+                await capture('selection-wait');
                 if (three) await apply();
                 else pointer(now, 'Review now');
                 await waitFor(()=>now.hidden&&q('#outline-review-reservation-status').textContent.includes('진행 중'));
+                await area('review');
+                await capture('focused-running');
                 await area('conversation');
                 assert((await observe()).focusedRuns===1,'Expected one focused review after the trigger');
                 if (!three) assert(visible(action('apply-edit')), 'Review now removed the pending third proposal');
@@ -3554,11 +3566,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 assert(Math.abs(scroll.scrollTop-conversationTop)<2,'Late review changed the conversation reading position');
                 assert(unread()===conversationUnread&&!q('#outline-transcript').textContent.includes('Fixture focused finding'),
                        'Focused review entered the conversation or changed its unread count');
+                await capture('result-during-composition');
                 reply.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:unsent}));
                 await area('review');
                 await waitFor(()=>results.querySelectorAll('.outline-review-entry').length===1);
-                assert(!visible(now)&&results.textContent.includes('Fixture focused finding')&&
-                       results.textContent.includes('전개')===three,'Accepted review displayed the wrong included applications');
+                assert(!visible(now)&&results.textContent.includes('Fixture focused finding')&&lineage(results,three?3:2),
+                       'Accepted review displayed the wrong included applications');
                 const observed = await observe();
                 return {scenario,theme:expectedTheme,dimensions:[innerWidth,innerHeight],applications:three?3:2,
                         focusedRuns:observed.focusedRuns,wholeRuns:observed.wholeRuns,composerPreserved:true,

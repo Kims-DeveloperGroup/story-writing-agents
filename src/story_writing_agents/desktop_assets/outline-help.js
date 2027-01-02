@@ -1064,7 +1064,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const inspectedTodo = s.todoSelectionSerial === s.targetSerial && s.directTarget?.todoId === s.selectedTodoId &&
       s.view.todos.find(todo => todo.id === s.selectedTodoId);
     const focus = s.view.structured ? inspectedTodo?.scope || localFocus(s) || null : null;
-    s.writerDraft = { id, answer, workKey };
+    s.writerDraft = { id, answer, workKey, targetSerial: s.targetSerial };
     s.action = "submit-reply";
     s.error = "";
     render(s);
@@ -1312,8 +1312,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     changedButton.hidden = !ready || !changed.length || sameRange || active && mode !== "current";
     reviewBanner.hidden = currentButton.hidden && changedButton.hidden && !retry;
     currentButton.disabled = changedButton.disabled = disabled;
-    currentButton.textContent = current.length > 1 ? "현재 작업 관련 항목 검토" : "현재 작업 항목 검토";
-    changedButton.textContent = "변경 항목 모두 검토";
+    currentButton.textContent = "현재 항목 검토";
+    changedButton.textContent = "변경 항목 전체";
     for (const [control, scopes] of [[currentButton, current], [changedButton, changed]]) {
       control.title = scopes.map(scope => sectionName(s, scope)).join(", ");
     }
@@ -1645,9 +1645,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     s.reviewReading.wasVisible = Boolean(reviewGeometry());
     const state = s.appliedReview?.active;
     const kind = activeReviewKind(s);
+    const reviewTabLabel = s.queuedReview || (state && state.state !== "running") ? "검토 대기" : "검토";
+    put("outline-review-tab-label", reviewTabLabel);
+    put("outline-tab-review-label", reviewTabLabel);
     const restriction = s.writerSubmission?.state === "waiting" || s.action === "submit-reply" ?
       "작가 발언을 보내기 위해 이전 요청을 마무리하고 있습니다." :
-      kind ? `${reviewNames[kind]}이 진행 중입니다.` :
+      kind ? `${reviewNames[kind]} 진행 중입니다.` :
         s.pending === "continue-applied-edit" ? "다음 문안을 작성하고 있습니다." :
           s.pending ? "창작 요청이 끝난 뒤 검토할 수 있습니다." :
             s.action ? "현재 작업을 마치고 있습니다." : hasLocal(s) ? "초안 변경 사항을 확인하고 있습니다." : "";
@@ -1677,8 +1680,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       cancel.disabled = Boolean(s.action || conflict(s));
     }
     element("outline-review-evaluation-reservation").hidden = !s.queuedReview;
+    const reservedEvaluation = s.queuedReview === "confirm-completion" ? "완성 확인" : "전체 평가";
+    put("outline-queued-review-title", reservedEvaluation + " 예약");
+    put("outline-queued-review", s.queuedReview ? "현재 요청이 끝난 뒤 진행합니다." : "");
+    controls["cancel-queued-review"].textContent = reservedEvaluation + " 예약 취소";
     put("outline-review-controls-reason", restriction);
-    controls["review-full-outline"].disabled = !s.view || conflict(s) || busy(s) ||
+    const wholeReview = controls["review-full-outline"];
+    wholeReview.textContent = s.pending && !protectedDraft(s) && kind !== "full-review" ? "전체 평가 예약" : "전체 평가";
+    wholeReview.setAttribute("aria-describedby", "outline-review-controls-reason");
+    wholeReview.hidden = element("outline-review-full-action").hidden = Boolean(s.queuedReview);
+    wholeReview.disabled = !s.view || conflict(s) || busy(s) ||
       restoringHistory(s) || Boolean(s.queuedReview || kind === "full-review" || draftComposition(s) || s.composingReply);
     renderReviewResults(s, disabled);
     restoreReviewPosition(s);
@@ -3280,7 +3291,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       controls[action].hidden = !view?.work_paused;
       controls[action].disabled = locked || recovering || restoring || Boolean(s.pending);
     }
-    put("outline-queued-review", s.queuedReview ? (s.queuedReview === "confirm-completion" ? "완성 확인 예약됨" : "전체 평가 예약됨") : "");
     controls["cancel-queued-review"].hidden = !s.queuedReview;
     controls["cancel-queued-review"].disabled = Boolean(s.action) || recovering;
     controls["choose-preset"].disabled = locked || recovering || (!view?.can_preview && view?.blank);
@@ -3535,9 +3545,15 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         beginTurn(s, "guide", { answer: writerDraft.answer }, { keepReply: true, previousView: old });
         if (s.currentTurn) s.currentTurn.id = writer.request_id;
       }
-      if (writer.state === "sent" && !s.composingReply && reply.value === writerDraft.answer) {
-        reply.value = "";
-        s.replyWorkKey = null;
+      if (writer.state === "sent") {
+        if (writerDraft.targetSerial === s.targetSerial) {
+          s.requestedSection = undefined;
+          s.caretRequested = false;
+        }
+        if (!s.composingReply && reply.value === writerDraft.answer) {
+          reply.value = "";
+          s.replyWorkKey = null;
+        }
       }
       if (writer.state === "failed" && writer.error) s.error = writer.error;
       if (["sent", "failed"].includes(writer.state)) s.writerDraft = undefined;
@@ -3863,6 +3879,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function opened(s) {
     if (!live(s)) return;
+    const originalPane = s.pane, originalReader = s.reader;
     s.opening = true;
     render(s);
     try {
@@ -3877,8 +3894,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           await openPreview(s, null);
         } else if (s.view.preview_open) await loadDraft(s);
         if (!live(s)) return;
-        s.reader = "draft";
-        s.pane = s.view.blank && !s.view.preview_open ? "guide" : "draft";
+        if (s.pane === originalPane && s.reader === originalReader) {
+          s.reader = "draft";
+          s.pane = s.view.blank && !s.view.preview_open ? (s.area === "review" ? "review" : "guide") : "draft";
+        }
       }
     } finally {
       s.opening = false;
@@ -3917,8 +3936,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     if (!snapshot(s, result)) return;
     s.lastProposalState = "적용된 제안";
-    s.reader = "draft";
-    s.pane = "guide";
     await loadDraft(s);
     render(s);
   }
@@ -3978,6 +3995,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     if (options.opinion && (s.opinion !== options.opinion || !opinionAvailable(s))) return;
     const record = action === "edit-structured" ? s.record : null;
+    const originalPane = s.pane, originalArea = s.area;
     const focused = document.activeElement;
     if (retrying && (focused === reply || focused?.dataset?.outlineRetryId === retrying.id)) {
       s.focusReplyAfterTurn = {
@@ -4161,13 +4179,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           decisionReason.value = "";
         }
         if (action === "start-todo") {
-          s.focusReplyAfterTurn = true;
+          const followSelection = s.pane === originalPane && s.area === originalArea;
+          s.focusReplyAfterTurn = followSelection;
           if (s.targetSerial === targetSerial) {
             s.requestedSection = undefined;
             s.caretRequested = false;
           }
           if (s.view.structured) s.pendingFocus = s.pending ? chosenTodo?.scope : undefined;
-          select("guide");
+          if (followSelection) select("guide");
         }
         if (action === "resolve-recovery") {
           s.draftLoaded = false;

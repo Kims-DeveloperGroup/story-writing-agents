@@ -211,7 +211,7 @@
       <nav class="outline-pane-tabs" aria-label="개요 작성 지원 보기">
         <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">개요</button>
         <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2" aria-controls="outline-conversation-panel">대화<span id="outline-tab-unread-count" class="outline-unread-count" hidden></span></button>
-        <button type="button" class="quiet" data-outline-view="review" aria-controls="outline-review-panel">검토<span id="outline-tab-review-unread-count" class="outline-unread-count" hidden></span></button>
+        <button type="button" class="quiet" data-outline-view="review" aria-controls="outline-review-panel"><span id="outline-tab-review-label">검토</span><span id="outline-tab-review-unread-count" class="outline-unread-count" hidden></span></button>
         <button type="button" class="quiet" data-outline-view="todo" aria-keyshortcuts="F6">할 일</button>
         <button type="button" class="quiet" data-outline-view="context">맥락</button>
       </nav>
@@ -360,7 +360,7 @@
         </div>
         <div id="outline-area-tabs" class="outline-area-tabs" role="tablist" aria-label="플롯 및 구성 설계 보기">
           <button type="button" class="quiet" role="tab" id="outline-conversation-tab" aria-selected="true" aria-controls="outline-conversation-panel">대화</button>
-          <button type="button" class="quiet" role="tab" id="outline-review-tab" aria-selected="false" aria-controls="outline-review-panel" tabindex="-1">검토<span id="outline-review-unread-count" class="outline-unread-count" hidden></span></button>
+          <button type="button" class="quiet" role="tab" id="outline-review-tab" aria-selected="false" aria-controls="outline-review-panel" tabindex="-1"><span id="outline-review-tab-label">검토</span><span id="outline-review-unread-count" class="outline-unread-count" hidden></span></button>
         </div>
         </div>
         <div id="outline-conversation-panel" class="outline-conversation-panel" role="tabpanel" aria-labelledby="outline-conversation-tab">
@@ -517,10 +517,14 @@
                   <button type="button" class="quiet" data-outline-action="cancel-applied-review">이 예약 취소</button>
                 </div>
               </section>
-              <section id="outline-review-evaluation-reservation" class="outline-review-reservation" aria-label="전체 평가 예약" hidden>
-                <h5>전체 평가 예약</h5>
-          <p id="outline-queued-review" role="status" hidden></p>
-          <button type="button" class="quiet" data-outline-action="cancel-queued-review" hidden>전체 평가 예약 취소</button>
+              <section id="outline-review-evaluation-reservation" class="outline-review-reservation"
+                       aria-labelledby="outline-queued-review-title" hidden>
+                <h5 id="outline-queued-review-title">전체 평가 예약</h5>
+                <span class="outline-review-state">예약</span>
+                <p id="outline-queued-review" class="outline-review-reason" role="status" hidden></p>
+                <div class="outline-actions">
+                  <button type="button" class="quiet" data-outline-action="cancel-queued-review" hidden>전체 평가 예약 취소</button>
+                </div>
               </section>
             </div>
             <div id="outline-review-controls" class="outline-review-controls">
@@ -539,7 +543,7 @@
             </div>
             <div id="outline-applied-review-retries"></div>
           </section>
-              <div class="outline-actions">
+              <div id="outline-review-full-action" class="outline-actions">
                 <button type="button" class="quiet" data-outline-action="review-full-outline">전체 평가</button>
               </div>
               <p id="outline-review-controls-reason" class="outline-task-meta" role="status" hidden></p>
