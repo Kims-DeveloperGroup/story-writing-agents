@@ -750,6 +750,8 @@ class DesktopOutline:
             raise OutlineError("보낼 개요 답변을 확인하세요.")
         if submission_id in self._seen_submissions:
             return self._state(session)
+        if self._writer_submission is not None and self._writer_submission.state in ("waiting", "sending"):
+            raise OutlineBusy("앞선 개요 답변의 전송이 끝난 뒤 다시 보내세요.")
 
         view = session.view()
         active, job = self._active_applied_review, self._job

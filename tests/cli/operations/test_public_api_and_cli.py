@@ -8163,11 +8163,19 @@ class CliTests(unittest.TestCase):
                                          (submission["submission_id"], "waiting", None))
                         repeated = outline("submit-reply", **revisions(working["outline"]), **submission)
                         self.assertEqual(repeated["writer_submission"], sent)
+                        competing, = exchange(frame(
+                            "competing-outline-reply", "editor-outline", operation="submit-reply",
+                            arguments={**revisions(working["outline"]), **submission,
+                                       "submission_id": "graphical-competing-author", "answer": "다른 답변을 보냅니다."},
+                        ))
+                        self.assertFalse(competing["ok"], competing)
+                        self.assertEqual(outline("view")["writer_submission"], sent)
                         self.assertEqual(continuity_turns, [("guide", author), ("applied-review", proposal_id)])
                     finally:
                         focused_review_release.set()
                     active = settled()
                     final = outline("view")
+                    self.assertEqual(final["writer_submission"]["submission_id"], submission["submission_id"])
                     self.assertEqual((final["writer_submission"]["state"], final["writer_submission"]["work_key"]),
                                      ("sent", submission["work_key"]))
                     self.assertEqual(continuity_turns, [
