@@ -3156,6 +3156,22 @@ class OutlineHelp:
                         response = dict(response)
                         if request.phase is OutlinePhase.GUIDE:
                             response["continuity_basis"] = continuity_keys(response["continuity_basis"])
+                            action = request.payload["action"]
+                            if action["kind"] == "review_items":
+                                scopes = {key: scope for item in action["assessment_scopes"].values()
+                                          for key, scope in item.items()}
+                                assessments = [dict(row, section=scopes[key])
+                                               for key, row in response["scope_assessments"].items() if row is not None]
+                                effects = {f"assessment:{key}": f"assessment:{scope}" for key, scope in scopes.items()}
+                                dependencies = [
+                                    {"effect": effects.get(row["effect"], row["effect"]),
+                                     "requires": [effects.get(key, key) for key in row["requires"]]}
+                                    for row in response["dependencies"]
+                                ]
+                                response.update(scope_assessments=assessments, dependencies=dependencies)
+                                # The provider event retains the keyed JSON. History keeps its published format.
+                                wire_response = {**wire_response, "scope_assessments": assessments,
+                                                 "dependencies": dependencies}
                         else:
                             evaluation = dict(response["evaluation"])
                             assessments = evaluation.pop("scope_assessments")

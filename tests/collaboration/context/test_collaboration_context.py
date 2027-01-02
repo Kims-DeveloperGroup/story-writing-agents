@@ -4425,6 +4425,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.writing_outline import (
             OutlineHelp, OutlineRestore, OutlineStale, decode_checkpoint, encode_checkpoint, encode_saved_review, transport,
         )
+        from story_writing_agents.structured_output_validation import diagnose_json_text, schema_fragment_findings
         from story_writing_agents.writing_response_metadata import ResponseMetadata
         from story_writing_agents.writing_outline._plot import plot_session_instructions
 
@@ -4481,6 +4482,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(set(action["required_scopes"]), set(expected))
             self.assertEqual(action["relationship_required"], relation_complete is not None)
             self.assertEqual(set(request.output_schema["properties"]["item_reviews"]["required"]), set(expected))
+            slots = {key: scope for offered in action["assessment_scopes"].values() for key, scope in offered.items()}
+            self.assertEqual(list(slots), [str(index) for index in range(1, len(slots) + 1)])
+            self.assertEqual(set(slots.values()), set(expected))
             dispositions = dict.fromkeys(request.output_schema["properties"]["todo_dispositions"]["properties"])
             if not omit:
                 for identity in (*action["relationship_todo_checks"],
@@ -4511,8 +4515,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             quote = quotes["intent"] + "\n\n" + proposed_line
             self.assertIn(quote, plot_fixture_source(request, "outline/draft"))
             reply["assessment"]["intent"]["evidence"] = quote
-            reply["dependencies"] = [{"effect": "assessment:reflection", "requires": []},
-                                     {"effect": "item_review:reflection", "requires": ["assessment:reflection"]}]
+            slot, = request.payload["action"]["assessment_scopes"]["reflection"]
+            assessment = f"assessment:{slot}"
+            reply["dependencies"] = [{"effect": assessment, "requires": []},
+                                     {"effect": "item_review:reflection", "requires": [assessment]}]
             return reply
 
         responses.append(cross_paragraph_quote)
@@ -4568,8 +4574,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         async def relationship_only(request):
             self.assertEqual(request.payload["action"]["current_todo_id"], todo.id)
             self.assertEqual(request.payload["previous_review"]["current_todo_id"], other.id)
-            self.assertEqual(request.output_schema["properties"]["scope_assessments"]["maxItems"], 0)
-            return scoped(request, (), covered=(), relation_complete=True)
+            reply = scoped(request, (), covered=(), relation_complete=True)
+            self.assertEqual(plot_fixture_reply(request, reply)["scope_assessments"], {})
+            return reply
 
         responses.append(relationship_only)
         view = await helper.review_items(view.revision, view.state_revision, mode="changed", proposal_id=proposal_id)
@@ -4586,8 +4593,19 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertFalse(view.item_review_source_current()[(first_result, "intent")])
 
         async def partial(request):
-            # A completion claim needs a valid assessment for every applicable scope.
-            return scoped(request, relation, covered=("intent",), relation_complete=True, resolution=True)
+            reply = scoped(request, relation, covered=("intent",), relation_complete=True, resolution=True)
+            wire = plot_fixture_reply(request, reply)
+            rows = wire["scope_assessments"]
+            unchecked = request.payload["action"]["assessment_scopes"]["reflection"]
+            self.assertEqual({key for key, value in rows.items() if value is None}, set(unchecked))
+            schema_path = ("properties", "scope_assessments")
+            self.assertFalse(schema_fragment_findings(rows, request.output_schema, schema_path))
+            for invalid in ({key: value for key, value in rows.items() if key not in unchecked},
+                            {**rows, "unexpected": None}, []):
+                self.assertTrue(schema_fragment_findings(invalid, request.output_schema, schema_path))
+            duplicate = '{"scope_assessments":{"1":null,"1":null}}'
+            self.assertEqual(diagnose_json_text(duplicate, request.output_schema), ("$: duplicate object key",))
+            return reply
 
         before_partial = helper._frame()
         responses.append(partial)
@@ -4725,6 +4743,10 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         recorded = recording.finish.call_args.kwargs["response"]
         self.assertIs(recorded["displayed_local_notice"], False)
         self.assertIn("항목 판정", recorded["displayed"]["message"])
+        raw = next(json.loads(args[1]["text"]) for args, _ in reversed(recording.observe.call_args_list)
+                   if args[0] == "raw_response")
+        self.assertEqual(set(raw["scope_assessments"]), {"1"})
+        self.assertEqual([row["section"] for row in recorded["scope_assessments"]], ["experience"])
         self.assertEqual(view.review.item_review_results[-1].response_metadata, usage)
         experience = next(item for item in view.review.scope_reviews if item.assessment.section == "experience")
         self.assertFalse(experience.assessment.satisfied)
@@ -4792,18 +4814,17 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             action = request.payload["action"]
             self.assertEqual(set(action["required_scopes"]), {group, genre})
             self.assertGreater(len(action["assessment_scopes"][group]), 334)
-            from story_writing_agents.structured_output_validation import diagnose_value
+            from story_writing_agents.structured_output_validation import schema_fragment_findings
 
-            wire_defs = request.output_schema["$defs"]
-            for field in ("itemScopeKey", "assessmentScope", "itemEvidenceKey", "scopeExcessField"):
-                self.assertTrue(diagnose_value(unrelated, wire_defs[field]))
-                self.assertFalse(diagnose_value(genre, wire_defs[field]))
-            return guide(item_reviews={
+            for field in ("itemScopeKey", "itemEvidenceKey", "scopeExcessField"):
+                path = ("$defs", field)
+                self.assertTrue(schema_fragment_findings(unrelated, request.output_schema, path))
+                self.assertFalse(schema_fragment_findings(genre, request.output_schema, path))
+            self.assertTrue(all(unrelated not in offered.values() for offered in action["assessment_scopes"].values()))
+            return guide({genre: judgment("모험 이야기")}, item_reviews={
                 group: {"coverage": "complete", "summary": "모든 구성원을 검토했다고 주장합니다."},
                 genre: {"coverage": "complete", "summary": "현재 장르를 검토했습니다."},
-            }, scope_assessments=[
-                dict(judgment("모험 이야기"), section=genre, related_evidence=[]),
-            ], relationship_review=None)
+            }, relationship_review=None)
 
         responses.append(large_group)
         view = await structured.review_items(view.revision, view.state_revision, mode="changed")
