@@ -4128,10 +4128,13 @@ class OutlineHelp:
                 # active work's selection, even when it has no selected scope.
                 raw = {**raw, "focus": previous.current_section, "detail": None}
             withdrawal = raw.get("withdraw_draft_request")
-            if (scoped_replacement and withdrawal is not None and not valid_current_author_quote(
-                    withdrawal["author_evidence"], author_input, independent_of=(replacement_evidence,),
-            )):
+            if scoped_replacement and withdrawal is not None:
                 raw = {**raw, "withdraw_draft_request": None}
+                if withdrawal["scope"] == waiting_scope and valid_current_author_quote(
+                    withdrawal["author_evidence"], author_input, independent_of=(replacement_evidence,),
+                ):
+                    # Independent evidence for both actions leaves their final intent unresolved.
+                    refused.add(effect)
             if (not scoped_replacement and requested_focus is not None and (self._structure.structured
                     or request.payload["action"].get("source") == "author_transition"
                     or request.payload["action"].get("kind") == "continue_applied"
