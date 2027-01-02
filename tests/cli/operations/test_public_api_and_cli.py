@@ -8330,6 +8330,22 @@ class CliTests(unittest.TestCase):
                 expected = [("guide", author), ("continue_applied", second_scope)]
                 self.assertEqual(continuity_turns, expected if remove_evaluation else [*expected, ("review", None)])
                 self.assertEqual(applied_review_inputs, [])
+                if remove_evaluation:
+                    before_evaluation = outline("view")
+                    waiting = before_evaluation["applied_review"]["active"]
+                    self.assertEqual((waiting["id"], waiting["state"]), (review_id, "waiting-for-proposal"))
+                    for _ in range(2):
+                        evaluation = outline("reevaluate", **revisions(active))
+                        self.assertEqual(evaluation["pending"], "reevaluate")
+                        active = settled()
+                        current = outline("view")
+                        expected.append(("review", None))
+                        self.assertEqual(continuity_turns, expected)
+                        self.assertEqual(applied_review_inputs, [])
+                        self.assertEqual((active["evaluation_state"], active["evaluated_sha256"]), ("current", active["draft_sha256"]))
+                        self.assertEqual(current["work_key"], before_evaluation["work_key"])
+                        self.assertEqual(current["applied_review"], before_evaluation["applied_review"])
+                        self.assertEqual(active["proposed_edit"], pending_proposal)
                 outline("discard", **revisions(active))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
