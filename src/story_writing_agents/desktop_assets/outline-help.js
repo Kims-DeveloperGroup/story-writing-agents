@@ -3236,10 +3236,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const autoReview = interruptibleReview(s);
     const sending = s.action === "submit-reply" || writerBusy(s);
     const canSend = !locked && !restoring && !sending && (!s.pending || (!opinion && !editRequest && autoReview));
-    reply.disabled = !view || recovering || restoring;
+    const completed = s.heldCompletionWorkKey && s.heldCompletionWorkKey === protectedReplyWork(s);
+    const blockedInput = sending || (waiting && !autoReview && !completed);
+    reply.disabled = !view || recovering || restoring || (blockedInput && !s.composingReply);
     reply.parentElement.hidden = false;
     reply.readOnly = Boolean((opinion || editRequest) && reviewing);
-    const completed = s.heldCompletionWorkKey && s.heldCompletionWorkKey === protectedReplyWork(s);
     const replyState = s.writerSubmission?.state === "waiting" && sending ?
       "이전 검토 종료를 확인한 뒤 원래 작업으로 보냅니다." :
       sending ? "원래 작업으로 메시지를 보내는 중입니다." :
