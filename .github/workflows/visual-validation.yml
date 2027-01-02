@@ -297,7 +297,8 @@ jobs:
                 --argjson height "$HEIGHT" --argjson applications "$applications" '
                 .observations | .scenario == $scenario and .theme == $theme and
                 .dimensions == [$width,$height] and .applications == $applications and .focusedRuns == 1 and
-                .composerPreserved and .readingPreserved and .conversationUnreadPreserved
+                .composerPreserved and .readingPreserved and .conversationUnreadPreserved and
+                (.composerGeometry | type == "object")
               ' "$report/$scenario.json" >/dev/null; then
               echo "$scenario passed"
             else

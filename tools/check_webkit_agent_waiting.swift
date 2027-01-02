@@ -3583,6 +3583,21 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const completion = q('#outline-reply-state').textContent;
                 assert(completion.includes('현재 작업 완료')&&completion.includes('다음 작업 이동을 보류'),
                        'The held completion did not explain why the next work would wait');
+                const bounds = element => element.getBoundingClientRect().toJSON();
+                const composer = bounds(q('#outline-conversation-panel .outline-composer'));
+                const footer = q('#outline-help .outline-footer');
+                const footerTop = visible(footer) ? bounds(footer).top : bounds(q('#outline-help')).bottom;
+                const composerGeometry = {composer,footerTop,transcript:bounds(scroll),scrollHeight:scroll.scrollHeight};
+                for (const [key, control] of [['notice',q('#outline-reply-state')],['input',reply],['send',action('guide')]]) {
+                    const rect = composerGeometry[key] = bounds(control);
+                    const hit = document.elementFromPoint((rect.left+rect.right)/2,(rect.top+rect.bottom)/2);
+                    assert(visible(control)&&control.contains(hit)&&rect.left>=composer.left-1&&rect.right<=composer.right+1&&
+                           rect.top>=composer.top-1&&rect.bottom<=Math.min(composer.bottom,footerTop)+1,
+                           'Held composer '+key+' is clipped or obscured: '+JSON.stringify(composerGeometry));
+                }
+                assert(composerGeometry.transcript.height>0&&composerGeometry.transcript.bottom<=composer.top+1&&
+                       scroll.scrollHeight>scroll.clientHeight&&/^(auto|scroll)$/.test(getComputedStyle(scroll).overflowY),
+                       'Held composer prevented independent transcript scrolling: '+JSON.stringify(composerGeometry));
                 assert(Math.abs(scroll.scrollTop-conversationTop)<2,'Late review changed the conversation reading position');
                 assert(unread()===conversationUnread&&!q('#outline-transcript').textContent.includes('Fixture focused finding'),
                        'Focused review entered the conversation or changed its unread count');
@@ -3595,7 +3610,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 const observed = await observe();
                 return {scenario,theme:expectedTheme,dimensions:[innerWidth,innerHeight],applications:three?3:2,
                         focusedRuns:observed.focusedRuns,wholeRuns:observed.wholeRuns,composerPreserved:true,
-                        readingPreserved:true,conversationUnreadPreserved:true,protectedWork,syntheticComposition:true};
+                        readingPreserved:true,conversationUnreadPreserved:true,protectedWork,composerGeometry,syntheticComposition:true};
             }
             if (scenario.startsWith("outline-sections")) {
                 await waitFor(()=>q('#outline-help').open&&!q('[data-outline-action=close]').disabled);
