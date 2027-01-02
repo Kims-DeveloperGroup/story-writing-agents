@@ -700,18 +700,26 @@ class DesktopOutline:
         else:
             self._start_reserved_review(session)
 
-    def _cancel_reserved_review(self, session: OutlineHelp) -> None:
+    def _cancel_reserved_review(self, session: OutlineHelp, *, expired: bool = False) -> None:
         reservation, self._applied_review = self._applied_review, None
         if reservation is not None:
-            session.cancel_queued_applied_review(reservation.proposal_id)
+            session.cancel_queued_applied_review(reservation.proposal_id, expired=expired)
+
+    def _expire_reserved_review(self, session: OutlineHelp, view: OutlineView) -> bool:
+        reservation = self._applied_review
+        if reservation is None or (
+            (reservation.revision, reservation.work_key) == (view.revision, view.work_key) and not view.work_paused
+        ):
+            return False
+        self._cancel_reserved_review(session, expired=True)
+        return True
 
     def _start_reserved_review(self, session: OutlineHelp, *, force: bool = False) -> bool:
         reservation = self._applied_review
         if reservation is None or session.closed:
             return False
         view = session.view()
-        if (reservation.revision, reservation.work_key) != (view.revision, view.work_key) or view.work_paused:
-            self._cancel_reserved_review(session)
+        if self._expire_reserved_review(session, view):
             return False
         if not force and session.applied_review_waiting_for_proposal(reservation.proposal_id) is not None:
             return False
@@ -1012,6 +1020,8 @@ class DesktopOutline:
         self, session: OutlineHelp, error: str | None = None, *, include_references: bool = False,
     ) -> dict[str, object]:
         view = session.view()
+        if self._expire_reserved_review(session, view):
+            view = session.view()
         todo_statuses = dict(view.todo_statuses)
         changed, current = view.item_review_scopes()
         review_sources = view.item_review_source_current()

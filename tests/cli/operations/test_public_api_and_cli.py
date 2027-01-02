@@ -8283,6 +8283,22 @@ class CliTests(unittest.TestCase):
             self.assertNotEqual(replacement["id"], old_proposal["id"])
             self.assertEqual((replacement["section"], replacement["replacement"]),
                              (second_scope, f"- {draft_labels[second_scope]}: {revised_second_draft}\n"))
+            revised = before.replace(structured_value, "산책에서 본 장면을 작가가 직접 정리한다.", 1)
+            edited = outline("edit", **revisions(active), buffer=revised)
+            self.assertGreater(edited["outline"]["revision"], active["revision"])
+            self.assertIsNone(edited["applied_review"]["active"])
+            interrupted, = edited["applied_review"]["results"]
+            self.assertEqual((interrupted["id"], interrupted["status"], interrupted["applications"]),
+                             (review_id, "interrupted", queued["applications"]))
+            self.assertTrue(interrupted["reason"])
+            obsolete, = exchange(frame("obsolete-applied-review", "editor-outline", operation="start-applied-review",
+                                       arguments={**revisions(edited["outline"]), "review_id": review_id}))
+            self.assertFalse(obsolete["ok"], obsolete)
+            self.assertEqual(outline("view")["applied_review"], edited["applied_review"])
+            self.assertEqual(continuity_turns, expected)
+            self.assertEqual(applied_review_inputs, [])
+            self.assertEqual(outline("document", source="draft")["buffer"], revised)
+            active = edited["outline"]
             outline("discard", **revisions(active))
 
             hold_continuation = True

@@ -2426,15 +2426,17 @@ class OutlineHelp:
                 self._checkpoint_if_open()
         return self.view()
 
-    def cancel_queued_applied_review(self, proposal_id: str) -> None:
+    def cancel_queued_applied_review(self, proposal_id: str, *, expired: bool = False) -> None:
         """Cancel a dormant reservation without altering an unrelated creative lease."""
         with self._guard:
             row = self._applied_reviews.get(proposal_id)
             if row is None or row.status != "queued":
                 return
-            self._applied_reviews[proposal_id] = replace(
-                row, status="interrupted", reason="작가의 다음 요청에 따라 대기 중인 검토를 중단했습니다.",
+            reason = (
+                "현재 초안이나 작업이 바뀌어 이전 변경 효과 검토 대기를 종료했습니다." if expired
+                else "작가의 다음 요청에 따라 대기 중인 검토를 중단했습니다."
             )
+            self._applied_reviews[proposal_id] = replace(row, status="interrupted", reason=reason)
         self._checkpoint_if_open()
 
     def fence_applied_review(self, revision: int, state_revision: int, proposal_id: str) -> int | None:
