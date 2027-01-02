@@ -16,6 +16,7 @@ from ..writing_artifacts.outline_review import OutlineReviewError, validate_outl
 from ._applied_review import (
     MAX_APPLIED_REVIEWS, MAX_CHANGE_SOURCE, MAX_DRAFT_REQUESTS, MAX_EFFECT_CONNECTIONS, MAX_EFFECT_QUOTE,
     AppliedApplication, AppliedConnection, AppliedEffect, AppliedReview, AppliedSource, PendingConnection, RequestedDraft,
+    RevertedAssessment,
 )
 from ._document import (
     ALL_SECTION_TITLES, REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text,
@@ -867,7 +868,7 @@ def _applied_application(value: object) -> AppliedApplication:
 
 
 def _applied_review(value: object) -> AppliedReview:
-    additive = ("applications", "awaited_scope", "awaited_proposal_id", "reverted_scopes")
+    additive = ("applications", "awaited_scope", "awaited_proposal_id", "reverted_scopes", "reverted_assessment")
     row = _object(value, *(key for key in AppliedReview.__dataclass_fields__
                            if key not in additive or isinstance(value, dict) and key in value))
     proposal_id, revision, digest = _id(row["proposal_id"]), _number(row["draft_revision"]), _digest(row["draft_sha256"])
@@ -899,16 +900,26 @@ def _applied_review(value: object) -> AppliedReview:
     awaited_proposal_id = None if row.get("awaited_proposal_id") is None else _id(row["awaited_proposal_id"])
     if (awaited_scope is None) != (awaited_proposal_id is None):
         raise ValueError("Incomplete applied review wait authority.")
+    status = _choice(row["status"], ("queued", "running", "complete", "partial", "failed", "interrupted"))
+    current = None
+    if row.get("reverted_assessment") is not None:
+        assessment = _object(row["reverted_assessment"], *RevertedAssessment.__dataclass_fields__)
+        scope = None if assessment["scope"] is None else _scope(assessment["scope"], overall=True)
+        quote = None if assessment["quote"] is None else _text(assessment["quote"], limit=MAX_EFFECT_QUOTE * 4)
+        kind = _choice(assessment["assessment"], ("no_material_change", "insufficient"))
+        if (changes != reverted or (scope is None) != (quote is None) or scope is not None and scope not in reverted
+                or kind == "insufficient" and scope is not None or (status == "complete") != (kind == "no_material_change")):
+            raise ValueError("Invalid reverted review assessment.")
+        current = RevertedAssessment(kind, _text(assessment["reason"]), scope, quote)
     return AppliedReview(
-        _id(row["id"]), proposal_id, _work_key(row["work_key"]), revision, digest, changes,
-        _choice(row["status"], ("queued", "running", "complete", "partial", "failed", "interrupted")),
+        _id(row["id"]), proposal_id, _work_key(row["work_key"]), revision, digest, changes, status,
         None if row["record_id"] is None else _id(row["record_id"]),
         None if row["attempt_id"] is None else _id(row["attempt_id"]),
         _optional_text(row["reason"]), findings, unresolved,
         None if row["completed_todo_id"] is None else _todo_id(row["completed_todo_id"]),
         None if row["decision_version"] is None else _digest(row["decision_version"]), sources,
         _choice(row["continuation_state"], ("ready", "running", "complete", "failed")),
-        _bool(row["originally_open_todo"]), applications, awaited_scope, awaited_proposal_id, reverted,
+        _bool(row["originally_open_todo"]), applications, awaited_scope, awaited_proposal_id, reverted, current,
     )
 
 

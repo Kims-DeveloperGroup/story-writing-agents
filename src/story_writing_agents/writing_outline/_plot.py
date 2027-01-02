@@ -405,7 +405,12 @@ def _phase_instructions(phase: OutlinePhase) -> str:
         return (
             "Review only the net edits in action.change_sources. Applications are historical lineage, not other "
             "effects to assess. The host identified action.reverted_scopes as exact returns to the original text. "
-            "Do not make an effect or task judgment from reverted material. Read the current draft, relevant "
+            "Do not make an effect or task judgment from reverted material. When current_check is required, "
+            "state whether the latest valid draft and confirmed decisions reveal any remaining material impact of "
+            "the returned scopes. Use no_material_change with a concrete reason when those current sources support "
+            "that conclusion, or insufficient with a specific missing basis and no evidence. An optional evidence "
+            "quote must be copied strictly from the current draft body of its exact offered scope. "
+            "Read the current draft, relevant "
             "author history and decisions. Report the intended effect and directly dependent links; do not assess "
             "whole items, invent new tasks, draft another proposal or continue the dialogue. Pending proposals in "
             "history were not applied. For each listed changed scope classify effect, no_change (same meaning), or "
@@ -1807,6 +1812,13 @@ def applied_review_request(
         "effects": _object(**dict.fromkeys(action["effect_scopes"], {"$ref": "#/$defs/effect"})),
         "task_check": task_check,
     }
+    if "current_check_scopes" in action:
+        current = tuple(scope for scope in action["current_check_scopes"] if structure.scope_text(scope))
+        evidence = _nullable(_object(scope=_exact_scope_pattern(current), quote=quote)) if current else _NULL
+        properties["current_check"] = {"anyOf": [
+            _object(assessment=_enum(("no_material_change",)), reason=_guide_text(1024), evidence=evidence),
+            _object(assessment=_enum(("insufficient",)), reason=_guide_text(1024), evidence=_NULL),
+        ]}
     if action["pending_connections"]:
         properties["pending_connections"] = _object(**{
             scope: _object(**dict.fromkeys(needed, _object(quote=_nullable(quote), reason=_guide_text(1024))))

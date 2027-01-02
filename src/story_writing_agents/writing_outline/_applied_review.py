@@ -81,6 +81,14 @@ class AppliedApplication:
 
 
 @dataclass(frozen=True, slots=True)
+class RevertedAssessment:
+    assessment: str
+    reason: str
+    scope: str | None
+    quote: str | None = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class AppliedReview:
     id: str
     proposal_id: str
@@ -103,6 +111,7 @@ class AppliedReview:
     awaited_scope: str | None = None
     awaited_proposal_id: str | None = None
     reverted_scopes: tuple[str, ...] = ()
+    reverted_assessment: RevertedAssessment | None = None
 
     @property
     def fully_reverted(self) -> bool:
@@ -145,6 +154,22 @@ def combined_applied_sources(
         else:
             return None
     return tuple(merged.values())
+
+
+def assess_reverted_scope(
+    structure: OutlineStructure, scopes: tuple[str, ...], check: Mapping[str, object],
+) -> RevertedAssessment:
+    """Evaluate the current observation separately from actual edit findings."""
+    assessment, reason = check["assessment"], check["reason"]
+    evidence = check["evidence"]
+    if evidence is None:
+        return RevertedAssessment(assessment, reason, None, None)
+    scope, quote = evidence["scope"], evidence["quote"]
+    if scope in scopes and substantive_evidence(structure.scope_text(scope) or "", quote):
+        return RevertedAssessment(assessment, reason, scope, quote)
+    return RevertedAssessment(
+        "insufficient", "원복한 범위의 현재 원문에서 인용을 확인하지 못했습니다.", None, None,
+    )
 
 
 def _qualified_changed_quotes(

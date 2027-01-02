@@ -6352,6 +6352,7 @@ class CliTests(unittest.TestCase):
         second_scope, second_draft = "intent/f:message", "도움은 작은 인사에서 시작한다."
         third_scope, third_draft = "intent/f:reader_experience", "독자는 익숙한 골목을 다시 살펴보게 된다."
         draft_values = {structured_scope: structured_value, second_scope: second_draft, third_scope: third_draft}
+        draft_labels = {structured_scope: "창작 의도", second_scope: "전달 메시지", third_scope: "독자 경험"}
         writer_reply = "적용한 부분을 바탕으로 예시를 더 생각하겠습니다."
         focused_review_ready, focused_review_release, focused_review_stopped = Event(), Event(), Event()
         focused_review_committed = Event()
@@ -8190,7 +8191,8 @@ class CliTests(unittest.TestCase):
                 review_id = None
                 for index, scope in enumerate(scopes):
                     proposal = active["proposed_edit"]
-                    self.assertEqual(proposal["replacement"], draft_values[scope])
+                    self.assertEqual((proposal["section"], proposal["replacement"]),
+                                     (scope, f"- {draft_labels[scope]}: {draft_values[scope]}\n"))
                     applying = outline("apply-edit", **revisions(active), proposal_id=proposal["id"], review_items=True)
                     reservation = applying["applied_review"]["active"]
                     if review_id is None:
@@ -8247,7 +8249,9 @@ class CliTests(unittest.TestCase):
                 finally:
                     continuation_release.set()
                 active = settled()
-                self.assertEqual(active["proposed_edit"]["replacement"], second_draft)
+                pending_proposal = active["proposed_edit"]
+                self.assertEqual((pending_proposal["section"], pending_proposal["replacement"]),
+                                 (second_scope, f"- {draft_labels[second_scope]}: {second_draft}\n"))
                 expected = [("guide", author), ("continue_applied", second_scope)]
                 self.assertEqual(continuity_turns, expected if remove_evaluation else [*expected, ("review", None)])
                 self.assertEqual(applied_review_inputs, [])

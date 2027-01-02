@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 from ._applied_review import (
     MAX_APPLIED_REVIEWS, MAX_DRAFT_REQUESTS, AppliedApplication, AppliedEffect, AppliedReview, AppliedSource,
     PendingConnection, RequestedDraft, accept_applied_connections, accepted_applied_effect,
-    applied_task_evidence, bounded_applied_source, captured_applied_sources, combined_applied_sources,
+    applied_task_evidence, assess_reverted_scope, bounded_applied_source, captured_applied_sources, combined_applied_sources,
     covered_applied_relationship,
 )
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS
@@ -1398,6 +1398,7 @@ class OutlineHelp:
         return replace(
             row, findings=tuple(findings), status="partial" if findings else "failed",
             unresolved=tuple(key for key in row.changes if key in unresolved), completed_todo_id=None, reason=reason,
+            reverted_assessment=None,
         )
 
     def _frame(self) -> OutlineCheckpointFrame:
@@ -1605,9 +1606,11 @@ class OutlineHelp:
                 selected_references, selection_notices = self._selected_reference_snapshots()
                 if inspection_scope is not None and not is_current_scope(inspection_scope, self._structure):
                     inspection_scope = None
+                # A replayed author turn has no captured pending-proposal
+                # identity. Only a new author turn may withdraw that proposal.
                 waiting_review = self._waiting_applied_review() if (
                     self._applied_review_enabled and transition is None and answer is not None and not reevaluate
-                    and action_kind not in ("applied", "rejected")
+                    and original_answer_id is None and action_kind not in ("applied", "rejected")
                 ) else None
                 request = guide_request(
                     self._structure, self._text, related,
@@ -2434,11 +2437,15 @@ class OutlineHelp:
                     reservation = self._current_applied_review(proposal_id)
                     retry = _retry_source.get()
                     retrying = retry is not None and retry[0] is self
+                    if retrying:
+                        source = self._get_retry(revision, state_revision, retry[1])
+                        if (source.operation, source.proposal_id) != ("review-applied-edit", proposal_id):
+                            raise OutlineStale("재시도할 변경 효과 검토의 대상이 바뀌었습니다.")
                     allowed = ("failed", "partial", "interrupted") if retrying else ("queued",)
                     if (reservation is None or reservation.status not in allowed
                             or not (reservation.unresolved or reservation.fully_reverted)):
                         raise OutlineStale("현재 변경 효과 검토의 대상을 다시 확인하세요.")
-                    if not force and self._awaited_proposal(reservation) is not None:
+                    if not (force or retrying) and self._awaited_proposal(reservation) is not None:
                         raise OutlineBusy("다음 작성안을 반영하거나 거절할 때까지 변경 효과 검토가 대기합니다.")
                     for application in reservation.applications:
                         self._require_proposal_history(application.proposal_id)
@@ -2466,6 +2473,8 @@ class OutlineHelp:
                         "reverted_scopes": reservation.reverted_scopes,
                         "change_sources": tuple(asdict(row) for row in bounded_sources if row.scope in effect_scopes),
                     }
+                    if reservation.fully_reverted:
+                        action["current_check_scopes"] = reservation.reverted_scopes
                     history, proposals = self._history_for_request(None, action)
                     selected_references, selection_notices = self._selected_reference_snapshots()
                     request = applied_review_request(
@@ -2477,6 +2486,7 @@ class OutlineHelp:
                     running = replace(
                         reservation, status="running", record_id=None, reason=None,
                         attempt_id=attempt_id, decision_version=self._decision_digest(None), change_sources=bounded_sources,
+                        reverted_assessment=None,
                     )
                     self._applied_reviews[proposal_id] = running
                     self._state_revision += 1
@@ -2531,14 +2541,19 @@ class OutlineHelp:
                             if scope in reply["effects"] and reply["effects"][scope]["assessment"] == "insufficient"
                         )
                         reason = " ".join(explanations) if explanations else "원문 근거나 직접 영향이 아직 확인되지 않았습니다."
+                        reverted = assess_reverted_scope(
+                            self._structure, running.reverted_scopes, reply["current_check"],
+                        ) if running.fully_reverted else None
+                        reverted_accepted = reverted is not None and reverted.assessment == "no_material_change"
+                        incomplete = bool(unresolved) or (running.fully_reverted and not reverted_accepted)
                         result = replace(
-                            current, status="partial" if unresolved else "complete", findings=ordered,
+                            current, status="partial" if incomplete else "complete", findings=ordered,
                             unresolved=unresolved, completed_todo_id=task.id if completed else None,
-                            reason=(reason if unresolved else "적용한 변경은 원래 문안으로 돌아왔습니다."
-                                    if running.fully_reverted else None),
+                            reason=reverted.reason if reverted is not None else reason if unresolved else None,
+                            reverted_assessment=reverted,
                         )
                         self._applied_reviews[proposal_id] = result
-                        if admitted_record is not None and (accepted or accepted_links or running.fully_reverted):
+                        if admitted_record is not None and (accepted or accepted_links or reverted_accepted):
                             self._history_refs = [
                                 replace(ref, plot_accepted=True) if ref.record_id == admitted_record else ref
                                 for ref in self._history_refs
@@ -2548,7 +2563,7 @@ class OutlineHelp:
                         self._state_revision += 1
                         if completed:
                             self._record_auto_completion(task, advance=self._auto_continue)
-                        self._finish_retry(retry_id, None, incomplete=bool(unresolved))
+                        self._finish_retry(retry_id, None, incomplete=incomplete)
                         retry_id = None
                         captured = self._state_revision
                 if completed and before == 1 and self.view().required_remaining == 0:

@@ -819,6 +819,7 @@ class DesktopOutline:
                      "status": row.status, "record_id": row.record_id, "attempt_id": row.attempt_id,
                      "changes": list(row.changes), "findings": [asdict(finding) for finding in row.findings],
                      "reverted_scopes": list(row.reverted_scopes),
+                     "reverted_assessment": asdict(row.reverted_assessment) if row.reverted_assessment else None,
                      "applications": [
                          {"proposal_id": applied.proposal_id, "draft_revision": applied.draft_revision,
                           "draft_sha256": applied.draft_sha256, "changes": list(applied.changes)}

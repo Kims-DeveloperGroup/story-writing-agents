@@ -4893,8 +4893,8 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
     def _assert_focused_review_retry_history(self, frame, result, quotes) -> None:
         from story_writing_agents.agents import PLOT_ARCHITECT
         from story_writing_agents.writing_history import HistoryDetail, HistoryEntry, OutlineHistoryRecords
-        from story_writing_agents.writing_outline import OutlineHistoryRef, OutlineHistoryRequest
-        from story_writing_agents.writing_outline._applied_review import AppliedConnection
+        from story_writing_agents.writing_outline import OutlineHistoryRef, OutlineHistoryRequest, inspect_outline
+        from story_writing_agents.writing_outline._applied_review import AppliedConnection, assess_reverted_scope
         from story_writing_agents.writing_outline_session_state import _project_history
 
         first_id, retry_id = "1" * 32, "2" * 32
@@ -4918,6 +4918,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                       "draft_revision": row.draft_revision, "draft_sha256": row.draft_sha256}
             applications = json.loads(json.dumps([application.lineage() for application in row.applications]))
             action["applications"] = applications
+            action["reverted_scopes"] = list(row.reverted_scopes)
             response = json.loads(json.dumps(dataclasses.asdict(row)))
             response["applications"] = applications
             return HistoryDetail(entry, {"purpose": "applied-review", "action": action},
@@ -4936,6 +4937,27 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(retry_card["findings"], [])
         self.assertEqual(retry_card["connection_updates"],
                          [{"scope": finding.scope, "connections": [dataclasses.asdict(new)]}])
+
+        original_text = inspect_outline(frame.original_utf8.decode("utf-8"))
+        verdict = assess_reverted_scope(original_text, ("intent",), {
+            "assessment": "no_material_change", "reason": "The original intention was restored.",
+            "evidence": {"scope": "intent", "quote": quotes["intent"]},
+        })
+        self.assertEqual((verdict.assessment, verdict.scope, verdict.quote),
+                         ("no_material_change", "intent", quotes["intent"]))
+        reverted_edit = replace(retry.applications[-1], proposal_id="5" * 32,
+                                draft_revision=retry.draft_revision + 1, draft_sha256=frame.original_sha256)
+        reverted = replace(retry, proposal_id=reverted_edit.proposal_id, draft_revision=reverted_edit.draft_revision,
+                           draft_sha256=reverted_edit.draft_sha256, reverted_scopes=("intent",),
+                           findings=(), unresolved=(), reverted_assessment=verdict,
+                           applications=(*retry.applications, reverted_edit))
+        selection = replace(request, draft_revision=reverted.draft_revision, refs=(refs[-1],))
+        restored = _project_history(selection, OutlineHistoryRecords((recorded(reverted, 2),), ()), selection.record_ids)
+        card = restored.records[0].response["outline_applied_review"]
+        self.assertEqual((card["findings"], card["reverted_assessment"]), ([], dataclasses.asdict(verdict)))
+        false_completion = recorded(replace(reverted, completed_todo_id="unqualified"), 2)
+        withheld = _project_history(selection, OutlineHistoryRecords((false_completion,), ()), selection.record_ids)
+        self.assertEqual((withheld.state, withheld.records, withheld.missing), ("partial", (), frozenset((retry_id,))))
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio

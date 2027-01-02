@@ -623,7 +623,7 @@ def _focused_review_matches(
                for source, target in fields):
         return False
     applications = action.get("applications")
-    if applications is not None or result.get("applications") is not None:
+    if applications not in (None, []) or result.get("applications") not in (None, []):
         if not _focused_applications_match(action, result):
             return False
     reverted = action.get("reverted_scopes", [])
@@ -631,7 +631,22 @@ def _focused_review_matches(
         return False
     if reverted != result.get("reverted_scopes", []):
         return False
-    return bool(result["findings"]) or _only_reverted_scopes(result)
+    changes = result.get("changes")
+    if (
+        type(changes) is not list or not changes or not all(isinstance(scope, str) for scope in changes)
+        or len(set(changes)) != len(changes) or len(set(reverted)) != len(reverted)
+        or not set(reverted) <= set(changes)
+    ):
+        return False
+    if applications and set(changes) != {scope for member in applications for scope in member["changes"]}:
+        return False
+    eligible = set(changes) - set(reverted)
+    findings = result["findings"]
+    if not eligible:
+        return _only_reverted_scopes(result)
+    if not all(type(row) is dict and isinstance(row.get("scope"), str) and row["scope"] in eligible for row in findings):
+        return False
+    return bool(findings) and len({row["scope"] for row in findings}) == len(findings)
 
 
 def _focused_applications_match(action: dict[str, object], result: dict[str, object]) -> bool:
@@ -660,11 +675,19 @@ def _focused_applications_match(action: dict[str, object], result: dict[str, obj
 
 def _only_reverted_scopes(result: dict[str, object]) -> bool:
     changes, reverted = result.get("changes"), result.get("reverted_scopes")
-    return (
-        result.get("status") == "complete" and type(reverted) is list and type(changes) is list
-        and bool(changes) and all(isinstance(scope, str) for scope in (*changes, *reverted))
-        and set(reverted) == set(changes) and not result.get("completed_todo_id")
-    )
+    assessment = result.get("reverted_assessment")
+    if (
+        result.get("status") != "complete" or type(reverted) is not list or type(changes) is not list
+        or not changes or not all(isinstance(scope, str) for scope in (*changes, *reverted))
+        or set(reverted) != set(changes) or result.get("completed_todo_id") is not None
+        or result.get("findings") != [] or not isinstance(assessment, dict)
+        or assessment.keys() != {"assessment", "reason", "scope", "quote"}
+        or assessment["assessment"] != "no_material_change"
+        or not isinstance(assessment["reason"], str) or not assessment["reason"].strip()
+    ):
+        return False
+    scope, quote = assessment["scope"], assessment["quote"]
+    return scope is None and quote is None or scope in reverted and isinstance(quote, str) and bool(quote.strip())
 
 
 def _project_history(
@@ -792,7 +815,7 @@ def _dialogue_detail(
         accepted = {key: deepcopy(focused[key]) for key in (
             "id", "proposal_id", "work_key", "draft_revision", "draft_sha256", "status", "reason",
             "attempt_id", "record_id", "changes", "unresolved", "completed_todo_id",
-            "unresolved_connections", "applications", "reverted_scopes",
+            "unresolved_connections", "applications", "reverted_scopes", "reverted_assessment",
         ) if key in focused}
         effects = []
         links = []
