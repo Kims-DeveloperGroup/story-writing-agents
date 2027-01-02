@@ -1664,7 +1664,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       const report = s.appliedReview.results.find(row => row.id === state.id);
       put("outline-review-reservation-status", running ? "검토 진행 중" : "대기");
       element("outline-review-reservation-status").dataset.state = state.state;
-      put("outline-review-reservation-reason", running ? progressTime(s) : restriction ||
+      put("outline-review-reservation-reason", running ?
+        "반영한 내용과 직접 영향을 받은 연결을 확인합니다. " + progressTime(s) : restriction ||
         (waiting ? `${sectionName(s, state.awaited_scope)} 문안을 반영하거나 거절할 때까지 기다립니다.` : "반영한 내용을 검토할 예정입니다."));
       const list = element("outline-review-applications");
       const signature = JSON.stringify([report?.applications, s.labelSignature]);
@@ -1688,7 +1689,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const wholeReview = controls["review-full-outline"];
     wholeReview.textContent = s.pending && !protectedDraft(s) && kind !== "full-review" ? "전체 평가 예약" : "전체 평가";
     wholeReview.setAttribute("aria-describedby", "outline-review-controls-reason");
-    wholeReview.hidden = element("outline-review-full-action").hidden = Boolean(s.queuedReview);
+    wholeReview.hidden = Boolean(s.queuedReview);
     wholeReview.disabled = !s.view || conflict(s) || busy(s) ||
       restoringHistory(s) || Boolean(s.queuedReview || kind === "full-review" || draftComposition(s) || s.composingReply);
     renderReviewResults(s, disabled);

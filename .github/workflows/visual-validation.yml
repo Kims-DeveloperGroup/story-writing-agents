@@ -305,6 +305,19 @@ jobs:
               failed=1
             fi
           done
+          if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
+            "$report/outline-review-continuity-cancel.png" outline-review-continuity-cancel "$THEME" "$WIDTH" "$HEIGHT" &&
+            test -s "$report/outline-review-continuity-cancel.png" &&
+            jq -e --arg theme "$THEME" --argjson width "$WIDTH" --argjson height "$HEIGHT" '
+              .observations | .scenario == "outline-review-continuity-cancel" and .theme == $theme and
+              .dimensions == [$width,$height] and .applications == 1 and .focusedRuns == 0 and
+              .wholeRuns == 0 and .wholeReservationPreserved and .appliedReservationCanceled
+            ' "$report/outline-review-continuity-cancel.json" >/dev/null; then
+            echo 'outline-review-continuity-cancel passed'
+          else
+            echo '::error::outline-review-continuity-cancel failed or produced invalid evidence'
+            failed=1
+          fi
           if [[ "$WIDTH" == 1360 ]]; then
             if swift tools/check_webkit_agent_waiting.swift src/story_writing_agents/desktop_assets/index.html \
               "$report/outline-structured-small.png" outline-structured-small "$THEME" 420 300 &&

@@ -1361,6 +1361,8 @@ button.outline-read-message[aria-hidden="true"] { visibility: hidden; }
   padding-block-start: 12px;
   border-block-start: 1px solid var(--line);
 }
+.outline-review-panel:has(#outline-review-reservation:not([hidden])):has(#outline-review-evaluation-reservation:not([hidden]))
+  .outline-review-controls:not(:has(button:not([hidden], :disabled))) { display: none; }
 .outline-review-controls #outline-item-review {
   padding: 0;
   border: 0;
@@ -1388,7 +1390,7 @@ button.outline-read-message[aria-hidden="true"] { visibility: hidden; }
   background: var(--accent-soft);
   font: 600 13px / 18px Inter, system-ui, sans-serif;
 }
-.outline-review-reservation .outline-review-state {
+.outline-review-reservation .outline-review-state:not([data-state="running"]) {
   color: var(--warning);
   background: var(--warning-soft);
 }
@@ -2234,12 +2236,6 @@ summary.outline-review-item-heading {
 .outline-review-heading details { color: var(--muted); }
 .outline-review-heading summary { cursor: pointer; white-space: nowrap; }
 .outline-review-heading details p { margin-top: 4px; }
-#outline-item-review .outline-actions:has(> button:not([hidden]) + button:not([hidden])) {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 218px));
-  align-items: stretch;
-}
-#outline-item-review .outline-actions button { min-width: 0; padding-inline: 7px; white-space: normal; }
 .outline-opinion-quote {
   max-height: 74px;
   padding-inline-start: 8px;

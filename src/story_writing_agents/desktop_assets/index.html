@@ -520,7 +520,6 @@
               <section id="outline-review-evaluation-reservation" class="outline-review-reservation"
                        aria-labelledby="outline-queued-review-title" hidden>
                 <h5 id="outline-queued-review-title">전체 평가 예약</h5>
-                <span class="outline-review-state">예약</span>
                 <p id="outline-queued-review" class="outline-review-reason" role="status" hidden></p>
                 <div class="outline-actions">
                   <button type="button" class="quiet" data-outline-action="cancel-queued-review" hidden>전체 평가 예약 취소</button>
@@ -528,24 +527,22 @@
               </section>
             </div>
             <div id="outline-review-controls" class="outline-review-controls">
-          <section id="outline-item-review" class="outline-composer-context" aria-label="작성안 검토" hidden>
-            <div class="outline-review-heading">
-              <p id="outline-item-review-targets" role="status"></p>
-              <details id="outline-item-review-scopes" hidden>
-                <summary>범위 보기</summary>
-                <p id="outline-item-review-current-scope" hidden></p>
-                <p id="outline-item-review-changed-scope" hidden></p>
-              </details>
-            </div>
-            <div class="outline-actions">
-              <button type="button" data-outline-action="review-current-items" hidden>현재 항목 검토</button>
-              <button type="button" data-outline-action="review-changed-items" hidden>변경 항목 모두 검토</button>
-            </div>
-            <div id="outline-applied-review-retries"></div>
-          </section>
-              <div id="outline-review-full-action" class="outline-actions">
+              <div class="outline-actions">
+                <button type="button" data-outline-action="review-current-items" hidden>현재 항목 검토</button>
+                <button type="button" data-outline-action="review-changed-items" hidden>변경 항목 전체</button>
                 <button type="button" class="quiet" data-outline-action="review-full-outline">전체 평가</button>
               </div>
+              <section id="outline-item-review" class="outline-composer-context" aria-label="작성안 검토" hidden>
+                <div class="outline-review-heading">
+                  <p id="outline-item-review-targets" role="status"></p>
+                  <details id="outline-item-review-scopes" hidden>
+                    <summary>범위 보기</summary>
+                    <p id="outline-item-review-current-scope" hidden></p>
+                    <p id="outline-item-review-changed-scope" hidden></p>
+                  </details>
+                </div>
+                <div id="outline-applied-review-retries"></div>
+              </section>
               <p id="outline-review-controls-reason" class="outline-task-meta" role="status" hidden></p>
             </div>
             <div id="outline-review-results" aria-label="검토 결과"></div>

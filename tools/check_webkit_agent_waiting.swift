@@ -172,7 +172,8 @@ private struct ReviewContinuityFixture {
                  "draft_sha256": digest, "status": reviewStatus, "record_id": complete ? "fixture-focused-record" as Any : null,
                  "attempt_id": reviewAttempt as Any? ?? null, "findings": findings, "applications": applications,
                  "changes": changes, "reverted_scopes": [], "reverted_assessment": null, "unresolved": [],
-                 "completed_todo_id": null, "reason": null]]
+                 "completed_todo_id": null,
+                 "reason": reviewStatus == "interrupted" ? "작가의 요청으로 대기 중인 검토를 중단했습니다." as Any : null]]
     }
 
     func draft(_ original: String) -> String {
@@ -259,6 +260,9 @@ private struct ReviewContinuityFixture {
         case "cancel-queued-review":
             guard queuedEvaluation else { return false }
             queuedEvaluation = false
+        case "cancel-applied-review":
+            guard reviewStatus == "queued", pending != "review-applied-edit", args["review_id"] as? String == id else { return false }
+            reviewStatus = "interrupted"
         default: return false
         }
         stateRevision += 1
@@ -1032,7 +1036,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         case "editor-outline":
             if let action = args["operation"] as? String { keys["outline."+action, default:0] += 1 }
             if reviewContinuity != nil, let operation = args["operation"] as? String,
-               ["apply-edit", "start-applied-review", "reevaluate", "cancel-queued-review", "view"].contains(operation) {
+               ["apply-edit", "start-applied-review", "cancel-applied-review", "reevaluate", "cancel-queued-review", "view"].contains(operation) {
                 let arguments = args["arguments"] as? [String: Any] ?? [:]
                 guard reviewContinuity?.request(operation, args: arguments) == true else {
                     print("unexpected review continuity request", operation, arguments); exit(2)
@@ -1307,11 +1311,13 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             evidence["retry_arguments"] = arguments
         }
         if let fixture = reviewContinuity, !scenario.hasSuffix("-live-input") {
+            let cancel = scenario.hasSuffix("-cancel")
             let three = scenario.hasSuffix("-three")
-            guard keys["outline.apply-edit"] == (three ? 3 : 2), fixture.focusedRuns == 1,
-                  keys["outline.start-applied-review", default: 0] == (three ? 0 : 1),
+            guard keys["outline.apply-edit"] == (cancel ? 1 : three ? 3 : 2), fixture.focusedRuns == (cancel ? 0 : 1),
+                  keys["outline.start-applied-review", default: 0] == (cancel || three ? 0 : 1),
                   keys["outline.reevaluate", default: 0] == (three ? 0 : 1),
-                  keys["outline.cancel-queued-review", default: 0] == (three ? 0 : 1), fixture.wholeRuns == 0,
+                  keys["outline.cancel-queued-review", default: 0] == (cancel || three ? 0 : 1),
+                  keys["outline.cancel-applied-review", default: 0] == (cancel ? 1 : 0), fixture.wholeRuns == 0,
                   keys["outline.submit-reply", default: 0] == 0, keys["outline.start-todo", default: 0] == 0 else {
                 print("unexpected review continuity bridge requests", keys); exit(2)
             }
@@ -3507,6 +3513,20 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     await waitFor(()=>ready(action('cancel-queued-review')));
                     assert(now.disabled, 'A queued evaluation changed Review now eligibility during Guide');
                     await capture('dual-reservations');
+                    if (scenario.endsWith('-cancel')) {
+                        const cancelApplied = action('cancel-applied-review');
+                        const cancelEvaluation = action('cancel-queued-review');
+                        assert(ready(cancelApplied)&&ready(cancelEvaluation), 'The two independent cancel actions were unavailable');
+                        pointer(cancelApplied, 'Cancel the applied review reservation only');
+                        await waitFor(()=>!visible(now)&&!visible(cancelApplied)&&ready(cancelEvaluation));
+                        const interrupted = await waitFor(()=>results.querySelector('[data-outline-applied-review-id="fixture-focused-review"][data-state="interrupted"]'));
+                        const observed = await observe();
+                        assert(lineage(interrupted,1)&&!observed.focusedRuns&&!observed.wholeRuns,
+                               'Cancel changed the applied proposal or started a provider review');
+                        return {scenario,theme:expectedTheme,dimensions:[innerWidth,innerHeight],applications:1,
+                                focusedRuns:observed.focusedRuns,wholeRuns:observed.wholeRuns,
+                                wholeReservationPreserved:true,appliedReservationCanceled:true};
+                    }
                     pointer(action('cancel-queued-review'), 'Cancel the whole evaluation only');
                     await waitFor(()=>!visible(action('cancel-queued-review'))&&visible(now));
                     assert(!(await observe()).wholeRuns, 'A canceled queue entry executed a whole evaluation');
