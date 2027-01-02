@@ -210,7 +210,8 @@
               aria-controls="outline-todo-panel" aria-expanded="true" aria-keyshortcuts="F6">할 일 숨기기</button>
       <nav class="outline-pane-tabs" aria-label="개요 작성 지원 보기">
         <button type="button" class="quiet" data-outline-view="draft" aria-keyshortcuts="F3">개요</button>
-        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2">플롯 및 구성 설계<span id="outline-tab-unread-count" class="outline-unread-count" hidden></span></button>
+        <button type="button" class="quiet" data-outline-view="guide" aria-keyshortcuts="F2" aria-controls="outline-conversation-panel">대화<span id="outline-tab-unread-count" class="outline-unread-count" hidden></span></button>
+        <button type="button" class="quiet" data-outline-view="review" aria-controls="outline-review-panel"><span id="outline-tab-review-label">검토</span><span id="outline-tab-review-unread-count" class="outline-unread-count" hidden></span></button>
         <button type="button" class="quiet" data-outline-view="todo" aria-keyshortcuts="F6">할 일</button>
         <button type="button" class="quiet" data-outline-view="context">맥락</button>
       </nav>
@@ -357,13 +358,18 @@
           </div>
           <button id="outline-dialogue-focus" type="button" class="quiet" aria-pressed="false">집중 모드</button>
         </div>
+        <div id="outline-area-tabs" class="outline-area-tabs" role="tablist" aria-label="플롯 및 구성 설계 보기">
+          <button type="button" class="quiet" role="tab" id="outline-conversation-tab" aria-selected="true" aria-controls="outline-conversation-panel">대화</button>
+          <button type="button" class="quiet" role="tab" id="outline-review-tab" aria-selected="false" aria-controls="outline-review-panel" tabindex="-1"><span id="outline-review-tab-label">검토</span><span id="outline-review-unread-count" class="outline-unread-count" hidden></span></button>
+        </div>
+        </div>
+        <div id="outline-conversation-panel" class="outline-conversation-panel" role="tabpanel" aria-labelledby="outline-conversation-tab">
         <div class="outline-work-heading">
           <p class="eyebrow" id="outline-focus" hidden></p>
           <p id="outline-selected-target" hidden></p>
           <button type="button" class="quiet" data-outline-action="retry-start-todo" hidden>첫 응답 다시 요청</button>
           <p id="outline-review-recommendation" hidden></p>
           <p id="outline-work-paused" hidden>현재 작업을 마쳤습니다.</p>
-        </div>
         </div>
         <div id="outline-guide-viewport">
         <div id="outline-guide-scroll" role="region" aria-label="플롯 설계 대화" tabindex="0">
@@ -442,8 +448,7 @@
           </div>
         </nav>
         <div class="outline-composer">
-          <p id="outline-queued-review" role="status" hidden></p>
-          <button type="button" class="quiet" data-outline-action="cancel-queued-review" hidden>예약 평가 취소</button>
+          <p id="outline-reply-state" class="outline-task-meta" role="status" hidden></p>
           <div id="outline-composer-pending" class="outline-composer-pending" tabindex="-1" hidden>
             <div class="advice-composer-head">
               <strong id="outline-composer-label" role="status"></strong>
@@ -453,21 +458,6 @@
             <p id="outline-composer-reason" class="advice-note"></p>
             <div class="waiting-summary" id="outline-composer-summary" hidden></div>
           </div>
-          <section id="outline-item-review" class="outline-composer-context" aria-label="작성안 검토" hidden>
-            <div class="outline-review-heading">
-              <p id="outline-item-review-targets" role="status"></p>
-              <details id="outline-item-review-scopes" hidden>
-                <summary>범위 보기</summary>
-                <p id="outline-item-review-current-scope" hidden></p>
-                <p id="outline-item-review-changed-scope" hidden></p>
-              </details>
-            </div>
-            <div class="outline-actions">
-              <button type="button" data-outline-action="review-current-items" hidden>현재 항목 검토</button>
-              <button type="button" data-outline-action="review-changed-items" hidden>변경 항목 모두 검토</button>
-            </div>
-            <div id="outline-applied-review-retries"></div>
-          </section>
           <div id="outline-feedback-retries"></div>
           <div id="outline-opinion-context" class="outline-composer-context" hidden>
             <strong id="outline-opinion-target"></strong>
@@ -508,6 +498,67 @@
             <button type="button" class="primary" id="outline-reference-use" aria-keyshortcuts="F9">참고 자료 사용</button>
           </div>
         </section>
+        </div>
+        <div id="outline-review-panel" class="outline-review-panel" role="tabpanel" aria-labelledby="outline-review-tab" hidden>
+          <header class="outline-review-header">
+            <h4 id="outline-review-title">검토</h4>
+            <p id="outline-review-work" class="outline-task-meta" hidden></p>
+          </header>
+          <div id="outline-review-scroll" class="outline-review-scroll" role="region" aria-label="검토 내용" tabindex="0">
+            <div id="outline-review-status" class="outline-review-status">
+              <div id="outline-review-activity" class="outline-review-activity" role="status" hidden></div>
+              <section id="outline-review-reservation" class="outline-review-reservation" aria-label="변경 효과 검토" hidden>
+                <h5>변경 효과 검토</h5>
+                <p id="outline-review-reservation-status" class="outline-review-state" role="status"></p>
+                <ul id="outline-review-applications"></ul>
+                <p id="outline-review-reservation-reason" class="outline-task-meta" hidden></p>
+                <div class="outline-actions">
+                  <button type="button" class="primary" data-outline-action="start-applied-review">지금 검토</button>
+                  <button type="button" class="quiet" data-outline-action="cancel-applied-review">이 예약 취소</button>
+                </div>
+              </section>
+              <section id="outline-review-evaluation-reservation" class="outline-review-reservation"
+                       aria-labelledby="outline-queued-review-title" hidden>
+                <h5 id="outline-queued-review-title">전체 평가 예약</h5>
+                <p id="outline-queued-review" class="outline-review-reason" role="status" hidden></p>
+                <div class="outline-actions">
+                  <button type="button" class="quiet" data-outline-action="cancel-queued-review" hidden>전체 평가 예약 취소</button>
+                </div>
+              </section>
+            </div>
+            <div id="outline-review-controls" class="outline-review-controls">
+              <div class="outline-actions">
+                <button type="button" data-outline-action="review-current-items" hidden>현재 항목 검토</button>
+                <button type="button" data-outline-action="review-changed-items" hidden>변경 항목 전체</button>
+                <button type="button" class="quiet" data-outline-action="review-full-outline">전체 평가</button>
+              </div>
+              <section id="outline-item-review" class="outline-composer-context" aria-label="작성안 검토" hidden>
+                <div class="outline-review-heading">
+                  <p id="outline-item-review-targets" role="status"></p>
+                  <details id="outline-item-review-scopes" hidden>
+                    <summary>범위 보기</summary>
+                    <p id="outline-item-review-current-scope" hidden></p>
+                    <p id="outline-item-review-changed-scope" hidden></p>
+                  </details>
+                </div>
+                <div id="outline-applied-review-retries"></div>
+              </section>
+              <p id="outline-review-controls-reason" class="outline-task-meta" role="status" hidden></p>
+            </div>
+            <div id="outline-review-results" aria-label="검토 결과"></div>
+            <p id="outline-review-empty" class="outline-task-meta" hidden>표시할 검토 결과가 없습니다.</p>
+          </div>
+          <nav id="outline-review-nav" aria-label="검토 결과 이동">
+            <div class="outline-message-jump">
+              <button type="button" id="outline-review-jump" aria-controls="outline-review-results" hidden></button>
+            </div>
+            <div class="outline-message-steps">
+              <button type="button" class="quiet" id="outline-review-prev" aria-label="이전 검토 결과" disabled>↑ 이전</button>
+              <span id="outline-review-position" aria-label="검토 결과 위치">0 / 0</span>
+              <button type="button" class="quiet" id="outline-review-next" aria-label="다음 검토 결과" disabled>다음 ↓</button>
+            </div>
+          </nav>
+        </div>
       </section>
     </div>
     <footer class="outline-footer">

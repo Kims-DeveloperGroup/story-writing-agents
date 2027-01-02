@@ -821,6 +821,10 @@ class DesktopOutline:
             }
         return {
             "work_key": view.work_key,
+            "held_completion_work_key": (
+                view.pending_completion_work_key
+                if view.pending_completion_work_key == self._protected_work_key else None
+            ),
             "applied_review": {
                 "active": active,
                 "results": [
@@ -951,6 +955,7 @@ class DesktopOutline:
             "request_id": job.request_id,
             **({"superseded": True} if superseded else {}),
             "operation": job.operation,
+            **({"plot_execution": job.execution()} if self._separate_review else {}),
             **({"review_id": active_review.id, "work_key": active_review.work_key,
                 "proposal_id": active_review.proposal_id, "revision": active_review.revision}
                if active_review is not None else {}),

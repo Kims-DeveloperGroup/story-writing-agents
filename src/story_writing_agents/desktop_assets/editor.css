@@ -1048,13 +1048,16 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-warning { color: var(--warning); overflow-wrap: anywhere; }
 #outline-history-warning { margin-inline: 22px; flex: none; }
 .outline-layout {
+  --outline-guide-default: 414px;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) var(--outline-guide-width, 343px);
+  grid-template-columns: 240px minmax(0, 1fr) var(--outline-guide-width, var(--outline-guide-default));
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
 }
-#outline-help[data-todos="closed"] .outline-layout { grid-template-columns: minmax(0, 1fr) var(--outline-guide-width, 343px); }
+#outline-help[data-todos="closed"] .outline-layout {
+  grid-template-columns: minmax(0, 1fr) var(--outline-guide-width, var(--outline-guide-default));
+}
 #outline-help[data-todos="closed"] .outline-todo { display: none; }
 .outline-document, .outline-guide, .outline-todo {
   display: flex;
@@ -1069,7 +1072,40 @@ pre.advice-copy { margin: 0; min-width: 0; }
 .outline-document { overflow: auto; }
 .outline-guide, .outline-todo { background: var(--surface); }
 .outline-guide { position: relative; border-inline-start: 1px solid var(--line); overflow: hidden; gap: 8px; }
-#outline-guide-viewport { position: relative; display: flex; flex: 1 1 auto; min-height: min(48px, 10%); }
+.outline-guide:has(#outline-review-panel:not([hidden])) {
+  padding-inline: 16px;
+  background: var(--paper);
+}
+.outline-area-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  gap: 8px;
+}
+.outline-area-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding-inline: 6px;
+  background: var(--surface);
+}
+.outline-area-tabs [aria-selected="true"],
+.outline-pane-tabs [data-outline-view="review"][aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.outline-conversation-panel, .outline-review-panel {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+#outline-help[data-reference-picker] .outline-area-tabs { display: none; }
+#outline-guide-viewport { position: relative; display: flex; flex: 1 1 0; min-height: min(48px, 10%); }
 /* Use the guide gaps to fit the placeholder cards without moving the composer. */
 #outline-guide-viewport:has(.outline-history-loader:not([hidden])) {
   margin-block: -6px -10px;
@@ -1290,9 +1326,113 @@ button.outline-read-message[aria-hidden="true"] { visibility: hidden; }
 .outline-work-heading button { justify-self: start; }
 .outline-composer {
   display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line);
+  flex: none; max-block-size: min(65%, 318px);
   padding-top: 8px; min-width: 0; min-height: 0; overflow-y: auto;
 }
 .outline-composer > * { flex-shrink: 0; }
+#outline-review-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+#outline-review-scroll:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+#outline-review-scroll > * { flex-shrink: 0; }
+.outline-review-header {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  padding-block: 4px 8px;
+  border-block-end: 1px solid var(--line);
+}
+#outline-review-title { font: 600 19px / 25px Inter, system-ui, sans-serif; }
+#outline-review-work { color: var(--accent); font-weight: 600; }
+#outline-review-status, #outline-review-results, .outline-review-controls {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+#outline-review-status:not(:has(> :not([hidden]))), #outline-review-results:empty { display: none; }
+.outline-review-controls:has(> :not([hidden])) {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--line);
+}
+.outline-review-panel:has(#outline-review-reservation:not([hidden])):has(#outline-review-evaluation-reservation:not([hidden]))
+  .outline-review-controls:not(:has(button:not([hidden], :disabled))) { display: none; }
+.outline-review-controls #outline-item-review {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.outline-review-panel :is(.outline-review-entry, .outline-review-reservation, .outline-review-activity) {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.outline-review-panel :is(h3, h4, h5) { margin: 0; }
+.outline-review-panel h5 { font: 600 15px / 20px Inter, system-ui, sans-serif; }
+.outline-review-panel :is(.outline-review-diagnostic, .outline-review-reason),
+#outline-reply-state { color: var(--muted); font-size: 13px; line-height: 19px; }
+.outline-review-panel .outline-review-state {
+  justify-self: start;
+  padding: 3px 12px;
+  border-radius: 8px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font: 600 13px / 18px Inter, system-ui, sans-serif;
+}
+.outline-applied-review-result[data-state="failed"] > .outline-review-state {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.outline-applied-review-result[data-state="interrupted"] > .outline-review-state {
+  color: var(--muted);
+  background: var(--side);
+}
+.outline-applied-review-result > .advice-message-header { align-items: center; color: var(--ink); }
+.outline-applied-review-result > .advice-message-header .outline-read-actions { flex: 0 1 auto; min-height: 0; }
+.outline-applied-review-result > .outline-review-lineage { margin: 0; padding-inline-start: 20px; }
+.outline-applied-review-result .outline-review-item > h6 { margin: 0; }
+.outline-review-reservation .outline-review-state:not([data-state="running"]) {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.outline-review-reservation ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 20px;
+}
+.outline-review-panel .outline-actions { align-items: start; }
+.outline-review-panel .outline-actions button.quiet[data-outline-action],
+#outline-review-evaluation-reservation > button {
+  justify-self: start;
+  background: var(--paper);
+  border-color: var(--line);
+}
+.outline-review-panel .outline-actions button.quiet[data-outline-action]:hover:not(:disabled),
+#outline-review-evaluation-reservation > button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+#outline-review-reservation [data-outline-action="start-applied-review"]:disabled {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  opacity: .46;
+}
+#outline-review-nav { flex: none; }
+#outline-review-nav:not(:has(button:not([hidden], :disabled))) .outline-message-jump { display: none; }
 #outline-reference-picker-open {
   min-height: 40px; text-align: left; padding-inline: 8px;
 }
@@ -2109,12 +2249,6 @@ summary.outline-review-item-heading {
 .outline-review-heading details { color: var(--muted); }
 .outline-review-heading summary { cursor: pointer; white-space: nowrap; }
 .outline-review-heading details p { margin-top: 4px; }
-#outline-item-review .outline-actions:has(> button:not([hidden]) + button:not([hidden])) {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 218px));
-  align-items: stretch;
-}
-#outline-item-review .outline-actions button { min-width: 0; padding-inline: 7px; white-space: normal; }
 .outline-opinion-quote {
   max-height: 74px;
   padding-inline-start: 8px;
@@ -2183,10 +2317,12 @@ summary.outline-review-item-heading {
   #outline-toggle-todo, .outline-wide-action { display: none; }
   .outline-pane-tabs {
     grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 8px;
   }
+  .outline-area-tabs { display: none; }
+  #outline-help[data-pane="review"] .outline-guide-header { display: none; }
   .outline-compact-action { display: block; }
   .outline-pane-tabs button {
     display: inline-flex;
@@ -2197,10 +2333,6 @@ summary.outline-review-item-heading {
     white-space: nowrap;
   }
   .outline-pane-tabs button[data-story-shortcut]::after { flex: none; margin-inline-start: 0; }
-  .outline-pane-tabs [data-outline-view="draft"] { min-width: 100px; }
-  .outline-pane-tabs [data-outline-view="guide"] { min-width: 72px; }
-  .outline-pane-tabs [data-outline-view="todo"] { min-width: 78px; }
-  .outline-pane-tabs [data-outline-view="context"] { min-width: 94px; }
   .outline-footer { --outline-compact-footer-gap: 8px; column-gap: var(--outline-compact-footer-gap); }
   .outline-footer-tools, .outline-footer-end { display: contents; }
   .outline-footer-end > button, .outline-more-wrap {
@@ -2214,8 +2346,8 @@ summary.outline-review-item-heading {
   #outline-help[data-todos] .outline-layout { grid-template-columns: minmax(0, 1fr); }
   .outline-guide, .outline-todo { border: 0; padding-inline: 22px; }
   #outline-help:not([data-recovery="conflict"]):not([data-pane="todo"]) .outline-todo,
-  #outline-help:not([data-recovery="conflict"]):is([data-pane="guide"], [data-pane="todo"]) .outline-document,
-  #outline-help:not([data-pane="guide"]) .outline-guide { display: none; }
+  #outline-help:not([data-recovery="conflict"]):is([data-pane="guide"], [data-pane="review"], [data-pane="todo"]) .outline-document,
+  #outline-help:not(:is([data-pane="guide"], [data-pane="review"])) .outline-guide { display: none; }
   #outline-help[data-pane="todo"]:not([data-recovery="conflict"]) .outline-todo { display: flex; }
   #outline-help[data-pane="todo"] .outline-todo-current { display: inline; }
   #outline-help[data-intro][data-pane="guide"] .outline-guide { display: flex; }
@@ -2236,6 +2368,9 @@ summary.outline-review-item-heading {
 @media (max-width: 430px) {
   .outline-header { grid-template-columns: minmax(0, 145px) minmax(0, 1fr); padding-inline: 12px; }
   .outline-header h2 { font-size: 20px; }
+  .outline-pane-tabs { gap: 4px; }
+  .outline-pane-tabs button { padding-inline: 3px; font-size: 13px; }
+  .outline-pane-tabs button[data-story-shortcut]::after { display: none; }
   .outline-footer { --outline-compact-footer-gap: 6px; padding-inline: 12px; row-gap: 6px; }
   .outline-document, .outline-guide, .outline-todo { padding-inline: 12px; }
 }

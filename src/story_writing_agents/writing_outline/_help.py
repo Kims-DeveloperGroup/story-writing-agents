@@ -193,6 +193,7 @@ class OutlineView:
     auto_guide_retry_todo_id: str | None = None
     work_key: str = "scope:overall"
     applied_reviews: tuple[AppliedReview, ...] = ()
+    pending_completion_work_key: str | None = None
 
     def editor_projection(self) -> EditorProjection:
         """Return the exact current draft's read-only direct-edit projection."""
@@ -1358,6 +1359,7 @@ class OutlineHelp:
             guidance = self._guidance
             if needs_recheck and guidance is not None and guidance is self._work_guidance.get(self._work_key()):
                 guidance = None
+            completion = self._current_auto_completion()
             return OutlineView(
                 self._revision, text, self._original, self._conversion_original, structure,
                 self._preview, self._recovery is None and self._may_preview(), self._writer is not None,
@@ -1390,6 +1392,7 @@ class OutlineHelp:
                 self._discussion_restored and guidance is not None and not self._work_paused,
                 self._retry_auto_todo(),
                 self._work_key(), tuple(self._applied_review_projection(row) for row in self._applied_reviews.values()),
+                pending_completion_work_key=None if completion is None else "todo:" + completion.todo_id,
             )
 
     def _applied_review_projection(self, row: AppliedReview) -> AppliedReview:

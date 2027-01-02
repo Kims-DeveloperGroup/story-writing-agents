@@ -7411,8 +7411,16 @@ class CliTests(unittest.TestCase):
                 "width": 512,
             }
             self.assertEqual(request("editor-outline-reading", group_id=group, state=reading_state), {"saved": True})
+            self.assertEqual(request("editor-outline-reading", group_id=group, state=None), {"state": reading_state})
             self.assertEqual(request("editor-outline-reading", group_id="stale", state=reading_state), {"saved": False})
             self.assertEqual(request("editor-outline-reading", group_id="stale", state=None), {"state": None})
+            review_key = f"review:{group}"
+            review_reading = {"unread": [review_key],
+                              "anchor": {"key": review_key, "offset": 12, "section": 2, "ratio": 0.75}}
+            reading_state = {**reading_state, "review": review_reading}
+            self.assertEqual(request("editor-outline-reading", group_id=group, state=reading_state), {"saved": True})
+            malformed = {**reading_state, "unread": [], "review": {**review_reading, "anchor": {"key": review_key, "ratio": 2}}}
+            self.assertEqual(request("editor-outline-reading", group_id=group, state=malformed), {"saved": False})
             outline("close", **revisions(rejected))
             rejected = outline("start", path=path, buffer=semantic_text)["outline"]
             self.assertEqual(request("editor-outline-reading", group_id=group, state=None), {"state": reading_state})
@@ -7427,6 +7435,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(restored_reviews[evaluation["record_id"]]["review"], evaluation["review"])
             legacy_turn = restored_reviews[legacy_evaluation["record_id"]]
             self.assertNotIn("review", legacy_turn)
+            self.assertEqual((legacy_turn["review_kind"], legacy_turn["review_accepted"]), ("full-review", True))
+            self.assertEqual(legacy_turn["message"], legacy_evaluation["response"])
             self.assertEqual(legacy_turn["response"], legacy_evaluation["response"])
 
             outline("start-todo", **revisions(rejected), todo_id=todo["id"])
