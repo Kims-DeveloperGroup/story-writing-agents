@@ -592,8 +592,35 @@ class OutlineGuidePersistence:
 
 _OUTLINE_HISTORY_PURPOSES = {
     "outline_guide": "guide", "outline_review": "review", "outline_edit": "edit",
-    "outline_placement": "placement", "outline_transform": "transform",
+    "outline_placement": "placement", "outline_transform": "transform", "outline_applied-review": "applied-review",
 }
+
+
+def _focused_review_matches(
+    detail: HistoryDetail, ref: OutlineHistoryRef | None, submitted: dict[str, object],
+) -> bool:
+    action = submitted.get("action")
+    if (
+        ref is None or ref.execution_kind != "applied-review" or ref.answer_id is not None
+        or not isinstance(action, dict) or action.get("kind") != "review_applied"
+        or action.get("work_key") != ref.work_key
+    ):
+        return False
+    if not ref.plot_accepted:
+        return True
+    result = (detail.response or {}).get("outline_applied_review")
+    if (
+        detail.entry.status != "completed" or not isinstance(result, dict)
+        or result.get("record_id") != detail.entry.record_id
+        or result.get("status") not in ("complete", "partial")
+        or type(result.get("findings")) is not list or not result["findings"]
+        or type(action.get("draft_revision")) is not int or action["draft_revision"] != result.get("draft_revision")
+    ):
+        return False
+    fields = (("review_id", "id"), ("proposal_id", "proposal_id"), ("work_key", "work_key"),
+              ("attempt_id", "attempt_id"), ("draft_sha256", "draft_sha256"))
+    return all(isinstance(action.get(source), str) and action[source] == result.get(target)
+               for source, target in fields)
 
 
 def _project_history(
@@ -618,6 +645,8 @@ def _project_history(
         ref = refs.get(record_id)
         purpose = _OUTLINE_HISTORY_PURPOSES.get(entry.activity)
         if purpose is None or submitted.get("purpose") != purpose or (
+            purpose == "applied-review" and not _focused_review_matches(detail, ref, submitted)
+        ) or (
             ref is not None and ref.answer_id is not None
             and (entry.activity != "outline_guide" or submitted.get("answer_id") != ref.answer_id)
         ):
@@ -638,7 +667,10 @@ def _project_history(
         # Recorded evaluation and item review results can be valid without
         # a general dialogue reply. They stay available as their own cards.
         response = detail.response or {}
-        is_message = ref is not None and ref.plot_accepted and ref.work_key not in ("evaluation", "item-review")
+        is_message = (
+            ref is not None and ref.plot_accepted and purpose != "applied-review"
+            and ref.work_key not in ("evaluation", "item-review")
+        )
         try:
             if is_message:
                 if entry.status != "completed":
@@ -708,6 +740,31 @@ def _dialogue_detail(
     review = response.get("outline_review_display")
     if type(review) is dict and ref is not None and ref.plot_accepted and ref.work_key == "evaluation":
         projected["outline_review_display"] = deepcopy(review)
+    if (
+        ref is not None and ref.plot_accepted and ref.execution_kind == "applied-review"
+        and _focused_review_matches(detail, ref, request)
+    ):
+        focused = response["outline_applied_review"]
+        accepted = {key: deepcopy(focused[key]) for key in (
+            "id", "proposal_id", "work_key", "draft_revision", "draft_sha256", "status", "reason",
+            "attempt_id", "record_id", "changes", "unresolved", "completed_todo_id",
+            "unresolved_connections",
+        ) if key in focused}
+        effects = []
+        links = []
+        record_id = detail.entry.record_id
+        for finding in focused["findings"]:
+            if not isinstance(finding, dict) or not isinstance(finding.get("scope"), str):
+                continue
+            connections = finding.get("connections")
+            proven = [deepcopy(link) for link in connections
+                      if isinstance(link, dict) and link.get("record_id") == record_id] if type(connections) is list else []
+            if finding.get("record_id") == record_id:
+                effects.append({**deepcopy(finding), "connections": proven})
+            elif proven:
+                links.append({"scope": finding["scope"], "connections": proven})
+        if effects or links:
+            projected["outline_applied_review"] = {**accepted, "findings": effects, "connection_updates": links}
     return replace(detail, request=submitted, response=projected, events=deepcopy(detail.events))
 
 

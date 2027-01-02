@@ -43,7 +43,7 @@ _ID = re.compile(r"[a-f0-9]{32}")
 _GENERATION = re.compile(r"sha256:([a-f0-9]{64})")
 _ACTIVITIES = frozenset({
     "ask", "review", "workflow_advice", "outline_guide", "outline_review",
-    "outline_placement", "outline_edit", "outline_transform",
+    "outline_placement", "outline_edit", "outline_transform", "outline_applied-review",
 })
 _TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted"})
 _EVENTS = frozenset({
@@ -477,6 +477,7 @@ class WritingHistoryStore:
         entry, count = cache.section(call, record_id, "header.json", lambda: self._read_header(call, record_id))
         if entry.group_id != group_id or entry.agent_id != PLOT_ARCHITECT or entry.activity not in (
             "outline_guide", "outline_review", "outline_edit", "outline_placement", "outline_transform",
+            "outline_applied-review",
         ):
             raise AdvisoryHistoryError("The record belongs to another outline history group.")
         issues = []
@@ -764,6 +765,7 @@ def _outline_section_projection(section: str, value: dict[str, object] | None) -
         return {name: value[name] for name in ("purpose", "answer_id", "answer", "directive", "action") if name in value}
     return {name: value[name] for name in (
         "text", "message", "displayed", "displayed_local_notice", "outline_review_display",
+        "outline_applied_review",
     ) if name in value}
 
 

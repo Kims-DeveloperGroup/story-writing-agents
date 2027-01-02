@@ -4814,6 +4814,122 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(view.item_review_scopes()[0], (group,))
         structured.discard(view.revision)
 
+        from story_writing_agents.writing_outline._applied_review import AppliedSource, accepted_applied_effect
+        from story_writing_agents.writing_outline._references import OutlineProviderResult
+
+        unchanged = "The boat stays tied. The crew waits. The boat stays tied."
+        joined = AppliedSource("intent", "A bell sounds at sunrise. " + unchanged,
+                               "A bell sounds at midnight. " + unchanged)
+        self.assertIsNone(accepted_applied_effect(joined, view.structure, {
+            "assessment": "effect", "reason": "The repeated ending is not evidence of the edit.",
+            "before_quote": None, "after_quote": "The boat stays tied.", "connections": [],
+        }, None))
+
+        async def applied_effect(request):
+            action = request.payload["action"]
+            self.assertEqual((request.phase, action["kind"], tuple(action["scopes"])),
+                             ("applied-review", "review_applied", ("intent",)))
+            self.assertEqual(set(action["task_scopes"]), set(relation))
+            self.assertIsNone(request.payload["author_input"])
+            self.assertIn(proposed_line, plot_fixture_source(request, "outline/draft"))
+            return OutlineProviderResult({"effects": {"intent": {
+                "assessment": "effect", "reason": "The purpose identifies an observed person.",
+                "before_quote": None, "after_quote": submitted_quote,
+                "connections": [{"scope": "reflection", "quote": connection_quote,
+                                 "reason": "The observed person connects to this reflection."}],
+            }}, "task_check": {"reason": "The first scope has a new statement.",
+                               "quotes": [{"scope": "intent", "quote": proposed_line}]}})
+
+        for submitted_quote, connection_quote in (
+            (proposed_line, quotes["reflection"]),
+            (proposed_line, "A relationship quote that is absent from the reflection."),
+            ("An alternative that was never applied.", quotes["reflection"]),
+        ):
+            focused = OutlineHelp(text, provider)
+            focused.enable_item_review()
+            focused.enable_applied_review()
+            initial = focused.open_preview(focused.view().revision)
+            responses.append(guide({key: judgment(quote) for key, quote in quotes.items()}, new_todos=[{
+                "issue_key": "connect.intent.reflection", "scope": "overall", "related_sections": list(relation),
+                "importance": "required", "task": "Connect the purpose and reflection.",
+                "reason": "The whole relationship needs evidence.", "evidence": evidence,
+            }]))
+            initial = await focused.reevaluate(initial.revision, initial.state_revision)
+            current = next(item for item in initial.todos if item.issue_key == "connect.intent.reflection")
+            responses.append(guide(proposal={"operation": "append", "section": "intent", "detail": None,
+                                                "replacement": proposed_line, "reason": "Identify the observed person."}))
+            proposed = await focused.start_todo(initial.revision, initial.state_revision, current.id)
+            proposal_id = proposed.proposed_edit.id
+            applied = focused.apply_edit(proposed.revision, proposal_id, state_revision=proposed.state_revision,
+                                         item_review=True, focused_review=True)
+            responses.append(applied_effect)
+            reviewed = await focused.review_applied_edit(applied.revision, applied.state_revision, proposal_id)
+            result, = reviewed.applied_reviews
+            self.assertEqual((result.proposal_id, result.work_key), (proposal_id, applied.work_key))
+            self.assertEqual(reviewed.text, applied.text)
+            self.assertFalse(next(item for item in reviewed.todos if item.id == current.id).resolved)
+            self.assertIsNone(result.completed_todo_id)
+            self.assertEqual(reviewed.evaluated_sha256, initial.evaluated_sha256)
+            self.assertEqual(reviewed.review.item_review_results, ())
+            if submitted_quote == proposed_line:
+                finding, = result.findings
+                self.assertEqual((finding.scope, finding.after_quote), ("intent", proposed_line))
+                if connection_quote == quotes["reflection"]:
+                    self.assertEqual(tuple(connection.scope for connection in finding.connections), ("reflection",))
+                else:
+                    self.assertEqual(finding.connections, ())
+                    self.assertEqual(tuple(link.scope for link in finding.pending_connections), ("reflection",))
+                    self.assertEqual(result.status, "partial")
+                    self._assert_focused_review_retry_history(focused._frame(), result, quotes)
+            else:
+                self.assertEqual(result.findings, ())
+                self.assertEqual(result.unresolved, ("intent",))
+            self.assertEqual(decode_checkpoint(encode_checkpoint(focused._frame())).applied_reviews, (result,))
+            focused.discard(reviewed.revision)
+
+    def _assert_focused_review_retry_history(self, frame, result, quotes) -> None:
+        from story_writing_agents.agents import PLOT_ARCHITECT
+        from story_writing_agents.writing_history import HistoryDetail, HistoryEntry, OutlineHistoryRecords
+        from story_writing_agents.writing_outline import OutlineHistoryRef, OutlineHistoryRequest
+        from story_writing_agents.writing_outline._applied_review import AppliedConnection
+        from story_writing_agents.writing_outline_session_state import _project_history
+
+        first_id, retry_id = "1" * 32, "2" * 32
+        original = AppliedConnection("experience", quotes["experience"], "Observed event.", first_id)
+        new = AppliedConnection("reflection", quotes["reflection"], "Confirmed consequence.", retry_id)
+        finding, = result.findings
+        first_finding = replace(finding, record_id=first_id, connections=(original,))
+        full_finding = replace(first_finding, connections=(original, new), pending_connections=())
+        first = replace(result, record_id=first_id, attempt_id="3" * 32, findings=(first_finding,))
+        retry = replace(result, status="complete", record_id=retry_id, attempt_id="4" * 32,
+                        findings=(full_finding,), reason=None)
+
+        def recorded(row, sequence):
+            entry = HistoryEntry(
+                row.record_id, sequence, None, PLOT_ARCHITECT, "outline_applied-review",
+                "Focused outline review", frame.history_group_id, None, None, None, None,
+                "completed", True, True,
+            )
+            action = {"kind": "review_applied", "review_id": row.id, "proposal_id": row.proposal_id,
+                      "work_key": row.work_key, "attempt_id": row.attempt_id,
+                      "draft_revision": row.draft_revision, "draft_sha256": row.draft_sha256}
+            response = {"outline_applied_review": json.loads(json.dumps(dataclasses.asdict(row)))}
+            return HistoryDetail(entry, {"purpose": "applied-review", "action": action}, response, ())
+
+        refs = tuple(OutlineHistoryRef(row.record_id, None, True, False, row.work_key,
+                                       execution_kind="applied-review") for row in (first, retry))
+        request = OutlineHistoryRequest(frame.work_id, frame.history_group_id, frame.draft_revision, refs, ())
+        initial_record, retry_record = recorded(first, 1), recorded(retry, 2)
+        records = OutlineHistoryRecords((initial_record, retry_record), ())
+        restored = _project_history(request, records, request.record_ids)
+        self.assertEqual((restored.state, restored.missing), ("ready", frozenset()))
+        first_card, retry_card = (detail.response["outline_applied_review"] for detail in restored.records)
+        self.assertEqual(first_card["findings"][0]["connections"], [dataclasses.asdict(original)])
+        self.assertEqual(first_card["connection_updates"], [])
+        self.assertEqual(retry_card["findings"], [])
+        self.assertEqual(retry_card["connection_updates"],
+                         [{"scope": finding.scope, "connections": [dataclasses.asdict(new)]}])
+
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio
         from story_writing_agents.advisory_native_read import (

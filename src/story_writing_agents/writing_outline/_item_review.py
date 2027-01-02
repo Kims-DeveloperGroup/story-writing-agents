@@ -7,6 +7,7 @@ from typing import Iterable
 
 from ._catalog import FIELD_SPEC_REVISION
 from ._document import OutlineStructure, scope_label, substantive_evidence, within_scope
+from ._references import text_digest
 from ._review_display import OutlineReviewJudgment
 from ._review import (
     OutlineItemReview, OutlineItemReviewFinding, OutlineItemReviewResult,
@@ -164,6 +165,31 @@ def _last_relationship(
                  and item.rule_version == FIELD_SPEC_REVISION and item.basis == basis), None)
 
 
+def _relationship_decision_version(review: OutlineReviewState, current: tuple[str, ...]) -> str:
+    context = review.working_context
+    ideas = tuple(sorted(
+        (idea.id, idea.status, idea.text, idea.source_scope, idea.author_evidence)
+        for idea in context.ideas if idea.status in ("confirmed", "rejected")
+        and (idea.source_scope is None or _overlap((idea.source_scope,), current))
+    ))
+    decisions = tuple(sorted(
+        (todo.id, todo.author_decision.action, todo.author_decision.reason)
+        for todo in review.todos if todo.author_decision is not None
+        and _overlap((todo.scope, *todo.related_sections), current)
+    ))
+    return text_digest(repr((context.intent, ideas, decisions)))
+
+
+def retained_applied_relationship(todo: OutlineTodo, structure: OutlineStructure, review: OutlineReviewState) -> bool:
+    """Reuse only the exact current relationship on a verified decision basis."""
+    current = current_review_scopes(review, structure, todo.id)
+    if len(current) < 2 or current != _todo_scopes(todo):
+        return False
+    latest = _last_relationship(review, current, todo.id, scope_versions(structure, current))
+    return bool(latest is not None and latest.relationship.coverage == "complete"
+                and latest.decision_version == _relationship_decision_version(review, current))
+
+
 def pending_item_review(
     review: OutlineReviewState, structure: OutlineStructure,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -288,6 +314,7 @@ def _resolution_evidence(
 def reconcile_item_review(
     review: OutlineReviewState, structure: OutlineStructure, draft: str, reply: dict,
     plan: ItemReviewPlan, *, revision: int, result_id: str, original_todos: list[dict],
+    capture_relationship_decisions: bool = False,
 ) -> tuple[OutlineReviewState, OutlineItemReviewResult, frozenset[str]]:
     requirements = item_assessment_requirements(review, structure, plan)
     allowed = {key for scopes in requirements.values() for key in scopes}
@@ -431,9 +458,12 @@ def reconcile_item_review(
     message = reply["message"] if complete or relationship_complete else (
         "검토를 완료하지 못했습니다. 근거가 확인되지 않은 항목을 다시 검토할 수 있습니다."
     )
+    decision_version = _relationship_decision_version(review, plan.current) if (
+        capture_relationship_decisions and relationship is not None
+    ) else None
     result = OutlineItemReviewResult(result_id, message, tuple(findings), plan.current, plan.current_todo_id,
-                                    relationship, plan.basis, FIELD_SPEC_REVISION,
-                                    work_key=work_key, completed_task=completed_task)
+                                    relationship, plan.basis, FIELD_SPEC_REVISION, work_key=work_key,
+                                    completed_task=completed_task, decision_version=decision_version)
     premises = {key for item in reply["dependencies"] for key in item["requires"]}
     unavailable = {
         key for key in premises if key.startswith("idea:") or key in ("context_updates", "review_recommendation")

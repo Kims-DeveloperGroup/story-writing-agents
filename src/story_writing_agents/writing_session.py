@@ -392,7 +392,7 @@ class WritingSession:
                         raise unavailable from None
                     task = request.writer_task
                     phase_label = {
-                        "guide": "개요 안내", "review": "개요 평가", "placement": "개요 배치",
+                        "guide": "개요 안내", "review": "개요 평가", "applied-review": "반영 효과 검토", "placement": "개요 배치",
                         "edit": "개요 편집", "transform": "개요 변환",
                     }[request.phase.value]
                     title = str(task.get("answer") or task.get("directive") or phase_label)

@@ -17,7 +17,8 @@ from .writing_commands import AuthoringTarget
 from .writing_history_presentation import outline_dialogue_turn, plot_response_payload, warning_payload, warning_text
 from .writing_outline import (
     OutlineBusy, OutlineError, OutlineGuidance, OutlineHelp, OutlineHistoryRequest, OutlinePersistenceNotice,
-    OutlinePreset, OutlineSelectionUnavailable, OutlineStale, OutlineTodo, OutlineTodoStatus, OutlineView, scope_label,
+    OutlinePreset, OutlineRequest, OutlineSelectionUnavailable, OutlineStale, OutlineTodo, OutlineTodoStatus,
+    OutlineView, scope_label,
 )
 from .writing_request_auth import RequestAuthentication
 from .writing_request_progress import RequestProgress
@@ -39,6 +40,7 @@ _OPERATIONS = {
     "reference-source": {"path"},
     "replace-references": {"revision", "state_revision", "references"},
     "guide": {"revision", "answer", "focus"},
+    "submit-reply": {"revision", "state_revision", "submission_id", "work_key", "answer", "focus"},
     "preview": {"revision", "preset"},
     "edit": {"revision", "buffer"},
     "edit-structured": {"revision", "state_revision", "change"},
@@ -65,6 +67,7 @@ _OPERATIONS = {
     "resume-work": {"revision", "state_revision"},
     "confirm-completion": {"revision", "state_revision"},
     "cancel-queued-review": {"revision", "state_revision"},
+    "cancel-applied-review": {"revision", "state_revision", "review_id"},
     "resolve-recovery": {"revision", "state_revision", "choice", "buffer"},
     "retry-checkpoint": {"revision", "state_revision"},
     "retry-request": {"revision", "state_revision", "retry_id"},
@@ -76,10 +79,12 @@ _OPERATIONS = {
 _WRITES = {"add", "transform"}
 _EVALUATIONS = {"reevaluate", "confirm-completion"}
 _AUTO_GUIDE = "auto-guide"
+_APPLIED_REVIEW = "review-applied-edit"
+_CONTINUE_APPLIED = "continue-applied-edit"
 _HISTORY_COMMANDS = {
     "guide", "discuss", "propose", "add", "apply-edit", "preview-edit", "reject-edit", "follow-up",
     "reevaluate", "review-items", "start-todo", "retry-auto-guide", "retry-request",
-    "resume-work", "confirm-completion", "transform",
+    "resume-work", "confirm-completion", "transform", "submit-reply",
 }
 _EVALUATION_MESSAGE = "플롯 및 구성 설계에서 개요를 평가 중입니다. 끝나면 편집을 계속할 수 있습니다."
 _WRITE_MESSAGE = "플롯 및 구성 설계에서 개요를 업데이트 중입니다. 끝나면 편집을 계속할 수 있습니다."
@@ -90,17 +95,18 @@ class _PlotJob:
     def __init__(
         self, session: OutlineHelp, operation: str, worker: ThreadPoolExecutor,
         run: Callable[[], Awaitable[OutlineView]], *,
-        evaluating: bool, execution_context: _ExecutionContext,
+        evaluating: bool, execution_context: _ExecutionContext, request_id: str | None = None,
     ) -> None:
         self.operation = operation
         self.evaluating = evaluating
-        self.request_id = uuid4().hex
+        self.request_id = request_id or uuid4().hex
         self.progress = RequestProgress()
         self.authentication = RequestAuthentication()
         self._guard = Lock()
         self._active: tuple[asyncio.AbstractEventLoop, asyncio.Task[None]] | None = None
         self._retired = False
         self.responses: list[tuple[str, OutlineGuidance]] = []
+        self._execution: dict[str, object] | None = None
         self.future: Future[None] = worker.submit(lambda: asyncio.run(self._receive(session, run, execution_context)))
 
     async def _receive(
@@ -109,7 +115,8 @@ class _PlotJob:
         async def work() -> None:
             with (
                 execution_context(), self.progress.observe(), self.authentication.observe(),
-                session.capture_plot_responses(self.responses), session.capture_retry_job(self.request_id, self.operation),
+                session.capture_plot_responses(self.responses, on_execution=self._observe_execution),
+                session.capture_retry_job(self.request_id, self.operation),
             ):
                 await run()
 
@@ -124,6 +131,24 @@ class _PlotJob:
             with self._guard:
                 self._active = None
 
+    def _observe_execution(self, request: OutlineRequest, record_id: str | None) -> None:
+        phase = request.phase.value
+        action = request.writer_task.get("action")
+        kind = action.get("kind") if isinstance(action, dict) else None
+        review_kind = {"review": "full-review", "applied-review": "applied-review"}.get(phase)
+        if kind == "review_items":
+            review_kind = "legacy-applied-review" if action.get("proposal_id") else "item-review"
+        with self._guard:
+            if not self._retired:
+                self._execution = {
+                    "phase": phase, "review_kind": review_kind, "record_id": record_id,
+                    "request_id": self.request_id,
+                }
+
+    def execution(self) -> dict[str, object] | None:
+        with self._guard:
+            return None if self._execution is None else dict(self._execution)
+
     def retire(self) -> None:
         with self._guard:
             self._retired = True
@@ -132,6 +157,32 @@ class _PlotJob:
             if self._active is not None:
                 loop, task = self._active
                 loop.call_soon_threadsafe(task.cancel)
+
+
+@dataclass(frozen=True, slots=True)
+class _AppliedReview:
+    id: str
+    proposal_id: str
+    work_key: str
+    revision: int
+
+
+@dataclass(slots=True)
+class _WriterSubmission:
+    id: str
+    revision: int
+    work_key: str
+    answer: str
+    focus: str | None
+    request_id: str | None = None
+    error: str | None = None
+    state: str = "waiting"
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "submission_id": self.id, "work_key": self.work_key, "request_id": self.request_id,
+            "state": self.state, "error": self.error,
+        }
 
 
 @dataclass(slots=True)
@@ -162,6 +213,12 @@ class DesktopOutline:
         self._job: _PlotJob | None = None
         self._settled_request: dict[str, object] | None = None
         self._queued_review: tuple[str, int, _ExecutionContext] | None = None
+        self._separate_review = False
+        self._applied_review: _AppliedReview | None = None
+        self._active_applied_review: _AppliedReview | None = None
+        self._protected_work_key: str | None = None
+        self._writer_submission: _WriterSubmission | None = None
+        self._seen_submissions: set[str] = set()
 
     def close(self) -> None:
         self._queued_review = None
@@ -284,7 +341,9 @@ class DesktopOutline:
         required = _OPERATIONS[action]
         optional = {"state_revision"} if "revision" in required else set()
         if action == "start":
-            optional.update(("auto_continue", "item_review", "defer_history"))
+            optional.update(("auto_continue", "item_review", "defer_history", "separate_review"))
+        if action == "view":
+            optional.add("protected_work_key")
         if action == "history":
             optional.add("include_preview")
         if action == "apply-edit":
@@ -300,7 +359,8 @@ class DesktopOutline:
         if not required <= args.keys() <= required | optional:
             raise OutlineError("알 수 없는 개요 작업이거나 필드가 잘못되었습니다.")
         if action == "start":
-            if any(type(args.get(key, False)) is not bool for key in ("item_review", "auto_continue", "defer_history")):
+            flags = ("item_review", "auto_continue", "defer_history", "separate_review")
+            if any(type(args.get(key, False)) is not bool for key in flags):
                 raise OutlineError("개요 검토 모드를 확인하세요.")
             if self._job is not None or (self._help is not None and not self._help.closed):
                 raise OutlineBusy("개요 작성 지원 세션이 이미 열려 있습니다. 현재 화면으로 돌아가세요.")
@@ -314,6 +374,10 @@ class DesktopOutline:
             )
             self._history_waiting = self._defer_history and self._help.history_state == "pending"
             self._help.enable_request_retries()
+            self._separate_review = args.get("separate_review", False)
+            self._reset_separate_review()
+            if self._separate_review:
+                self._help.enable_applied_review()
             if args.get("item_review", False):
                 self._help.enable_item_review()
             if args.get("auto_continue", False):
@@ -331,6 +395,8 @@ class DesktopOutline:
         if help_session is None:
             raise OutlineError("먼저 개요 작성 지원을 여세요.")
 
+        if action == "view" and self._separate_review and "protected_work_key" in args:
+            self._protected_work_key = _optional_text(args["protected_work_key"])
         error = self._finished_error() if action == "view" else None
         if action == "document":
             return _document(help_session.view(), _text(args["source"]))
@@ -382,13 +448,27 @@ class DesktopOutline:
             if not started:
                 raise OutlineStale("이 요청의 로그인 안내가 변경되었습니다.")
             return self._state(help_session)
+        if action == "submit-reply":
+            if not self._separate_review:
+                raise OutlineError("개요 대화의 전송 모드를 확인하세요.")
+            return self._submit_reply(help_session, revision, state_revision, args)
         if action == "interrupt":
             return self._interrupt(help_session, revision, state_revision, _text(args["request_id"]))
-        if action == "cancel-queued-review":
+        if action in ("cancel-queued-review", "cancel-applied-review"):
             view = help_session.view()
             if revision != view.revision or state_revision != view.state_revision:
                 raise OutlineStale("현재 개요가 변경되었습니다. 현재 초안을 다시 여세요.")
-            self._queued_review = None
+            if action == "cancel-queued-review":
+                self._queued_review = None
+            else:
+                review_id = _text(args["review_id"])
+                if self._separate_review and self._applied_review is not None and self._applied_review.id == review_id:
+                    self._cancel_reserved_review(help_session)
+                elif (self._separate_review and self._active_applied_review is not None
+                      and self._active_applied_review.id == review_id and self._job is not None):
+                    return self._interrupt(help_session, revision, state_revision, self._job.request_id)
+                else:
+                    raise OutlineStale("현재 중단할 변경 효과 검토가 없습니다.")
             return self._state(help_session)
 
         # Claim the editor mutation boundary synchronously at launch. The
@@ -416,7 +496,20 @@ class DesktopOutline:
                     raise OutlineBusy("다른 요청을 시작하기 전에 현재 플롯 설계 요청을 기다리세요.")
                 retry_id = _text(args["retry_id"])
                 operation = help_session.retry_operation(revision, state_revision, retry_id)
+                retry_review = None
+                if self._separate_review and operation == _APPLIED_REVIEW:
+                    retry = next((row for row in help_session.retry_requests() if row["id"] == retry_id), None)
+                    if retry is None:
+                        raise OutlineStale("변경 효과 검토를 다시 실행할 수 없습니다.")
+                    retry_review = next(
+                        (row for row in help_session.view().applied_reviews if row.proposal_id == retry["proposal_id"]),
+                        None,
+                    )
                 self._launch(operation, lambda: help_session.retry_request(revision, state_revision, retry_id))
+                if retry_review is not None:
+                    self._active_applied_review = _AppliedReview(
+                        retry_review.id, retry_review.proposal_id, retry_review.work_key, retry_review.draft_revision,
+                    )
             case "guide":
                 answer, selected = _optional_text(args["answer"]), _optional_text(args["focus"])
                 self._launch(action, lambda: help_session.guide(
@@ -447,9 +540,15 @@ class DesktopOutline:
                 item_review = args.get("review_items", False)
                 if type(item_review) is not bool:
                     raise OutlineError("개요 검토 모드를 확인하세요.")
-                applied = help_session.apply_edit(revision, proposal_id, item_review=item_review, **expected)
-                start = self._start_item_review if item_review else self._start_feedback
-                start(help_session, applied, proposal_id)
+                if self._separate_review and item_review:
+                    applied = help_session.apply_edit(
+                        revision, proposal_id, item_review=True, focused_review=True, **expected,
+                    )
+                    self._reserve_applied_review(help_session, applied, proposal_id)
+                else:
+                    applied = help_session.apply_edit(revision, proposal_id, item_review=item_review, **expected)
+                    start = self._start_item_review if item_review else self._start_feedback
+                    start(help_session, applied, proposal_id)
             case "transform":
                 preset = _preset(args["preset"])
                 proposal = _optional_text(args["proposal_id"])
@@ -530,6 +629,7 @@ class DesktopOutline:
             case "finish-work":
                 paused = help_session.finish_work(revision, state_revision)
                 self._queued_review = None
+                self._cancel_reserved_review(help_session)
                 if self._job is not None:
                     return self._interrupt(
                         help_session, paused.revision, paused.state_revision, self._job.request_id,
@@ -575,6 +675,124 @@ class DesktopOutline:
         if view.recovery == "conflict":
             raise OutlineError("복구할 개요를 선택한 뒤 참고 자료를 변경하세요.")
 
+    def _reset_separate_review(self) -> None:
+        self._applied_review = None
+        self._active_applied_review = None
+        self._protected_work_key = None
+        self._writer_submission = None
+        self._seen_submissions.clear()
+
+    def _reserve_applied_review(self, session: OutlineHelp, view: OutlineView, proposal_id: str) -> None:
+        record = next((row for row in view.applied_reviews if row.proposal_id == proposal_id), None)
+        if record is None or record.status != "queued":
+            return
+        reservation = _AppliedReview(record.id, proposal_id, record.work_key, record.draft_revision)
+        self._applied_review = reservation
+        if session.applied_continuation_available(view.revision, view.state_revision, proposal_id):
+            self._launch(_CONTINUE_APPLIED, lambda: session.continue_applied_edit(
+                view.revision, view.state_revision, proposal_id,
+            ))
+        else:
+            self._start_reserved_review(session)
+
+    def _cancel_reserved_review(self, session: OutlineHelp) -> None:
+        reservation, self._applied_review = self._applied_review, None
+        if reservation is not None:
+            session.cancel_queued_applied_review(reservation.proposal_id)
+
+    def _start_reserved_review(self, session: OutlineHelp) -> bool:
+        reservation, self._applied_review = self._applied_review, None
+        if reservation is None or session.closed:
+            return False
+        view = session.view()
+        if (reservation.revision, reservation.work_key) != (view.revision, view.work_key) or view.work_paused:
+            session.cancel_queued_applied_review(reservation.proposal_id)
+            return False
+        self._launch(_APPLIED_REVIEW, lambda: session.review_applied_edit(
+            view.revision, view.state_revision, reservation.proposal_id,
+        ))
+        self._active_applied_review = reservation
+        return True
+
+    def _submit_reply(
+        self, session: OutlineHelp, revision: int, state_revision: int, args: dict[str, object],
+    ) -> dict[str, object]:
+        submission_id = _text(args["submission_id"])
+        answer, work_key = _text(args["answer"]), _text(args["work_key"])
+        focus = _optional_text(args["focus"])
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", submission_id) or not answer.strip():
+            raise OutlineError("보낼 개요 답변을 확인하세요.")
+        if submission_id in self._seen_submissions:
+            return self._state(session)
+
+        view = session.view()
+        active, job = self._active_applied_review, self._job
+        if job is not None and active is None:
+            raise OutlineBusy("현재 요청이 끝난 뒤 답변을 보내세요.")
+        if revision != view.revision or not session.reply_work_current(work_key):
+            raise OutlineStale("보내려던 개요 작업이 바뀌었습니다. 입력을 확인하세요.")
+        if active is None and state_revision != view.state_revision:
+            raise OutlineStale("개요 작업 상태를 다시 확인한 뒤 답변을 보내세요.")
+        if active is not None and (active.work_key, active.revision) != (work_key, revision):
+            raise OutlineStale("보내려던 개요 작업과 진행 중인 검토가 일치하지 않습니다.")
+
+        stopped = None if active is None else session.fence_applied_review(
+            revision, state_revision, active.proposal_id,
+        )
+        self._writer_submission = _WriterSubmission(submission_id, revision, work_key, answer, focus)
+        self._seen_submissions.add(submission_id)
+        self._protected_work_key = work_key
+        if job is None:
+            self._start_writer_submission(session)
+        else:
+            if stopped is not None:
+                job.retire()
+            self._finished_error()
+        return self._state(session)
+
+    def _start_writer_submission(self, session: OutlineHelp) -> bool:
+        writer = self._writer_submission
+        if writer is None or writer.state != "waiting":
+            return False
+        if session.closed or writer.revision != session.view().revision or not session.reply_work_current(writer.work_key):
+            writer.state = "failed"
+            writer.error = "기존 개요 작업에 답변을 보낼 수 없습니다. 입력을 확인하세요."
+            return False
+        view = session.view()
+        request_id = uuid4().hex
+        self._launch("guide", lambda: session.guide_for_work(
+            writer.revision, view.state_revision, writer.work_key, writer.answer, inspection_scope=writer.focus,
+        ), request_id=request_id)
+        writer.request_id = request_id
+        writer.state = "sending"
+        self._protected_work_key = None
+        return True
+
+    def _separate_review_state(self, view: OutlineView) -> dict[str, object]:
+        reservation = self._applied_review or self._active_applied_review
+        writer = self._writer_submission
+        return {
+            "work_key": view.work_key,
+            "applied_review": {
+                "active": None if reservation is None else {
+                    **asdict(reservation), "state": "running" if self._active_applied_review else "queued",
+                    "attempt_id": self._job.request_id if self._active_applied_review and self._job else None,
+                },
+                "results": [
+                    {"id": row.id, "proposal_id": row.proposal_id, "work_key": row.work_key,
+                     "draft_revision": row.draft_revision, "draft_sha256": row.draft_sha256,
+                     "status": row.status, "record_id": row.record_id, "attempt_id": row.attempt_id,
+                     "changes": list(row.changes), "findings": [asdict(finding) for finding in row.findings],
+                     "unresolved": list(row.unresolved), "completed_todo_id": row.completed_todo_id,
+                     "reason": display_notice(row.reason) if row.reason else None}
+                    for row in view.applied_reviews
+                    if not self._history_waiting
+                ],
+            },
+            "plot_execution": None if self._job is None else self._job.execution(),
+            "writer_submission": None if writer is None else writer.payload(),
+        }
+
     def _start_item_review(self, session: OutlineHelp, view: OutlineView, proposal_id: str) -> None:
         if any(record.proposal_id == proposal_id for record in view.pending_feedback):
             self._launch("review-items", lambda: session.review_items(
@@ -590,7 +808,7 @@ class DesktopOutline:
     def _start_automatic_guide(self, session: OutlineHelp) -> None:
         if self._job is not None or session.closed:
             return
-        command = session.begin_auto_continuation()
+        command = session.begin_auto_continuation(protected_work_key=self._protected_work_key)
         if command is not None:
             settled = self._settled_request
             self._launch(_AUTO_GUIDE, lambda: session.guide_auto_todo(*command))
@@ -598,7 +816,7 @@ class DesktopOutline:
 
     def _launch(
         self, operation: str, run: Callable[[], Awaitable[OutlineView]], *, evaluating: bool = False,
-        execution_context: _ExecutionContext | None = None,
+        execution_context: _ExecutionContext | None = None, request_id: str | None = None,
     ) -> None:
         if self._job is not None:
             raise OutlineBusy("다른 요청을 시작하기 전에 현재 플롯 설계 요청을 기다리세요.")
@@ -607,7 +825,7 @@ class DesktopOutline:
         context = self._help.capture_plot_execution() if execution_context is None else execution_context
         self._job = _PlotJob(
             self._help, operation, self._worker, run, evaluating=evaluating or operation in _EVALUATIONS,
-            execution_context=context,
+            execution_context=context, request_id=request_id,
         )
         self._settled_request = None
 
@@ -620,7 +838,12 @@ class DesktopOutline:
         job = self._job
         if job is None or job.request_id != request_id:
             raise OutlineStale("이 플롯 설계 요청은 더 이상 대기 중이지 않습니다.")
-        self._queued_review = None
+        if not self._separate_review:
+            self._queued_review = None
+        active_review = self._active_applied_review
+        if active_review is not None:
+            revision = active_review.revision
+            session.fence_applied_review(revision, state_revision, active_review.proposal_id)
         if job.operation == _AUTO_GUIDE and not superseded:
             session.fence_auto_guide(revision, state_revision)
         session.cancel_auto_continuation()
@@ -636,6 +859,7 @@ class DesktopOutline:
 
     def _retire_job(self) -> None:
         self._queued_review = None
+        self._reset_separate_review()
         job, self._job = self._job, None
         if job is not None:
             job.retire()
@@ -648,10 +872,15 @@ class DesktopOutline:
                 pass
 
     def _finished_error(self, *, superseded: bool = False, schedule_next: bool = True) -> str | None:
-        if self._job is None or not self._job.future.done():
+        if self._job is None:
+            if schedule_next and self._help is not None and self._separate_review:
+                self._advance_separate_review(self._help)
+            return None
+        if not self._job.future.done():
             return None
         job = self._job
         self._job = None
+        active_review, self._active_applied_review = self._active_applied_review, None
         job.progress.close()
         error_text = None
         selection_failed = False
@@ -670,15 +899,43 @@ class DesktopOutline:
             "request_id": job.request_id,
             **({"superseded": True} if superseded else {}),
             "operation": job.operation,
+            **({"review_id": active_review.id, "work_key": active_review.work_key,
+                "proposal_id": active_review.proposal_id, "revision": active_review.revision}
+               if active_review is not None else {}),
             "accepted": job.progress.accepted,
             "progress": job.progress.snapshot(),
             "authentication": job.authentication.snapshot(),
             "error": error_text,
             "responses": [] if superseded else [
-                {**plot_response_payload(phase, guidance), "work_key": guidance.work_key}
+                {**plot_response_payload(phase, guidance), "work_key": guidance.work_key,
+                 **({"review_kind": "item-review"} if job.operation == "review-items" else {})}
                 for phase, guidance in job.responses
             ],
         }
+        writer = self._writer_submission
+        if writer is not None and writer.request_id == job.request_id:
+            writer.state = "failed" if error_text else "sent"
+            writer.error = error_text
+            if writer.state == "failed" and self._help is not None and self._help.reply_work_current(writer.work_key):
+                self._protected_work_key = writer.work_key
+        if self._separate_review:
+            if schedule_next and self._help is not None:
+                self._advance_separate_review(self._help, selection_failed=selection_failed)
+            return error_text
+        self._advance_queued_review(selection_failed)
+        if schedule_next and self._help is not None:
+            self._start_automatic_guide(self._help)
+        return error_text
+
+    def _advance_separate_review(self, session: OutlineHelp, *, selection_failed: bool = False) -> None:
+        settled = self._settled_request
+        if self._start_writer_submission(session) or self._start_reserved_review(session):
+            self._settled_request = settled
+            return
+        self._advance_queued_review(selection_failed)
+        self._start_automatic_guide(session)
+
+    def _advance_queued_review(self, selection_failed: bool) -> None:
         queued, self._queued_review = self._queued_review, None
         if queued is not None and not selection_failed and self._help is not None and not self._help.closed:
             action, attempt, execution_context = queued
@@ -692,9 +949,6 @@ class DesktopOutline:
                     self._launch(action, lambda: run(view.revision, view.state_revision),
                                  execution_context=execution_context)
                 self._settled_request = settled
-        if schedule_next and self._help is not None:
-            self._start_automatic_guide(self._help)
-        return error_text
 
     @staticmethod
     def _warnings(session: OutlineHelp) -> dict[str, object]:
@@ -728,6 +982,7 @@ class DesktopOutline:
             **({"reference_selections": self._reference_statuses(session)} if include_references else {}),
             "pending": operation,
             "queued_review": self._queued_review[0] if self._queued_review else None,
+            **(self._separate_review_state(view) if self._separate_review else {}),
             "request_id": None if self._job is None else self._job.request_id,
             "accepted": None if self._job is None else self._job.progress.accepted,
             "settled_request": self._settled_request,

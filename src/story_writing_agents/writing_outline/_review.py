@@ -216,6 +216,7 @@ class OutlineItemReviewResult:
     response_metadata: ResponseMetadata | None = field(default=None, compare=False)
     work_key: str | None = None
     completed_task: str | None = None
+    decision_version: str | None = field(default=None, compare=False)
 
     @property
     def output_work_key(self) -> str | None:
@@ -1783,6 +1784,27 @@ def _local_todo_evidence(
         if any(structure.structural_status(key) != "present" and _mechanical_unmet(structure, key) for key in relevant):
             raise ValueError("Required writing issue still has unwritten mandatory content.")
     _reconcile_semantic(todo, judgment, structure, draft)
+
+
+def resolve_applied_todo(
+    review: OutlineReviewState, structure: OutlineStructure, draft: str,
+    todo: OutlineTodo, reason: str, quotes: tuple[tuple[str, str], ...],
+) -> OutlineReviewState:
+    """Accept a focused resolution without changing item or full evaluation standing."""
+    if not quotes or todo.resolved or todo.author_protected or todo.work_type != "writing":
+        return review
+    judgment = {"disposition": "resolved", "reason": reason,
+                "evidence": [{"section": scope, "quote": quote} for scope, quote in quotes]}
+    try:
+        _local_todo_evidence(todo, judgment, structure, draft, review, ())
+        accepted = _reconcile_semantic(todo, judgment, structure, draft)
+    except ValueError:
+        return review
+    todos = tuple(accepted if row.id == todo.id else row for row in review.todos)
+    omitted = omitted_optional_scopes(todos, structure)
+    if todo_status(accepted, structure, omitted=omitted) is not OutlineTodoStatus.COMPLETED:
+        return review
+    return replace(review, todos=todos)
 
 
 def _retains_todo_evidence(todo: OutlineTodo, judgment: dict[str, object]) -> bool:

@@ -39,6 +39,7 @@ AGENT_LABELS = {agent: role_label(agent) for agent in (
 ACTIVITY_LABELS = {
     "ask": "질문", "review": "검토", "workflow_advice": "총괄 경고",
     "outline_guide": "개요 안내", "outline_review": "전체 개요 평가", "outline_placement": "개요 배치",
+    "outline_applied-review": "반영 효과 검토",
     "outline_edit": "개요 편집", "outline_transform": "개요 변환",
 }
 STATUS_LABELS = {
@@ -732,6 +733,8 @@ def plot_response_payload(phase: str, guidance: OutlineGuidance) -> dict[str, ob
         "response_id": guidance.response_id,
         "record_id": guidance.response_record_id,
         "phase": "outline_" + phase,
+        **({"review_kind": "full-review"} if phase == "review" else {}),
+        **({"review_kind": "applied-review"} if phase == "applied-review" else {}),
         "message": guidance.message,
         "question": guidance.question,
         "response": "\n".join(filter(None, (guidance.message, guidance.question))),
@@ -773,9 +776,17 @@ def outline_dialogue_turn(
                     if event.kind == "outcome" and event.content.get("outcome") == "timeout"), None)
     displayed_response = "\n".join(filter(None, (message, question))) or None
     response_metadata = _displayed_response_metadata(detail, message, question)
+    review_kind = None
+    if detail.entry.agent_id == PLOT_ARCHITECT:
+        if detail.entry.activity == "outline_applied-review" and request.get("purpose") == "applied-review":
+            review_kind = "applied-review"
+        elif detail.entry.activity == "outline_review" and request.get("purpose") == "review":
+            review_kind = "full-review"
+        elif detail.entry.activity == "outline_guide" and action_kind == "review_items":
+            review_kind = "legacy-applied-review" if isinstance(action_proposal, str) else "item-review"
     accepted_key = accepted_work_key or work_key
     output_work_key = accepted_key if (
-        plot_accepted is True and response_metadata is not None and accepted_key is not None
+        review_kind is None and plot_accepted is True and response_metadata is not None and accepted_key is not None
         and accepted_key.startswith(("todo:", "scope:")) and accepted_key != "scope:overall"
     ) else None
     review = None
@@ -805,7 +816,12 @@ def outline_dialogue_turn(
         "action": action_kind if isinstance(action_kind, str) else None,
         "action_proposal_id": action_proposal if isinstance(action_proposal, str) else None,
         "proposal_id": proposal_id,
+        **({"review_kind": review_kind, "review_accepted": plot_accepted is True and detail.entry.status == "completed"}
+           if review_kind is not None else {}),
         **({"review": review} if review is not None else {}),
+        **({"applied_review": response["outline_applied_review"]}
+           if review_kind == "applied-review" and plot_accepted is True
+           and detail.entry.status == "completed" and isinstance(response.get("outline_applied_review"), dict) else {}),
     }
 
 
