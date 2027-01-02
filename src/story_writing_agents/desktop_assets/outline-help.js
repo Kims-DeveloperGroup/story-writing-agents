@@ -52,10 +52,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const actionLabels = { complete: "완료", defer: "보류", exclude: "제외", reopen: "다시 열기",
     keep_detail: "세부 내용 유지", omit_optional: "선택 사항 생략" };
   const providerActions = new Set(["guide", "propose", "reevaluate", "review-items", "start-todo", "auto-guide",
-    "retry-auto-guide", "retry-request", "discuss", "follow-up", "add", "transform"]);
+    "retry-auto-guide", "retry-request", "discuss", "follow-up", "add", "transform", "continue-applied-edit"]);
   const automaticWrites = new Set(["add", "transform"]);
   const evaluations = new Set(["reevaluate", "transform"]);
   const reviewActions = new Set(["reevaluate", "confirm-completion"]);
+  const reviewOperations = new Set([...reviewActions, "review-items", "review-applied-edit", "start-applied-review"]);
+  const reviewNames = { "applied-review": "변경 효과 검토", "legacy-applied-review": "반영 후 항목 검토",
+    "item-review": "항목 검토", "full-review": "전체 개요 평가" };
+  const isReviewOperation = operation => reviewOperations.has(operation);
+  const isReviewOutput = result => Boolean(result?.review_kind || result?.review ||
+    ["outline_review", "outline_applied-review"].includes(result?.phase) || result?.work_key === "item-review");
   const staleOutlineErrors = new Set([
     "The current outline has changed. Reopen the current draft.",
     "현재 개요가 변경되었습니다. 현재 초안을 다시 여세요."
@@ -80,6 +86,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     [action, element("outline-message-" + action)]));
   const proposalCard = element("outline-edit-review");
   const proposalFallback = element("outline-proposal-fallback");
+  const conversationPanel = element("outline-conversation-panel");
+  const reviewPanel = element("outline-review-panel");
+  const reviewScroll = element("outline-review-scroll");
+  const reviewResults = element("outline-review-results");
+  const reviewBadges = [element("outline-review-unread-count"), element("outline-tab-review-unread-count")];
+  const areaTabs = { conversation: element("outline-conversation-tab"), review: element("outline-review-tab") };
   const reviewBanner = element("outline-item-review");
   let wasProtected = false;
   let current;
@@ -92,7 +104,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const evaluating = s => Boolean(s.evaluating || s.view?.evaluating || evaluations.has(s.pending) ||
     evaluations.has(s.action) || (s.opening && s.view?.needs_initial_evaluation));
   const protectedDraft = s => writing(s) || evaluating(s);
-  const pendingProvider = s => Boolean(s.pending || providerAction(s, s.action) ||
+  const activeReviewKind = s => s.plotExecution?.review_kind ??
+    (s.pending === "review-applied-edit" ? "applied-review" :
+      s.pending === "review-items" ? "item-review" :
+        reviewActions.has(s.pending) && s.evaluating ? "full-review" : null);
+  const writerBusy = s => ["waiting", "sending"].includes(s.writerSubmission?.state) &&
+    s.writerSubmission?.submission_id === s.writerDraft?.id;
+  const pendingProvider = s => Boolean(s.pending || writerBusy(s) || providerAction(s, s.action) ||
     (s.opening && s.view?.needs_initial_evaluation));
   const conflict = s => s.view?.recovery === "conflict";
   const restoringHistory = s => Boolean(s.historyDeferred && !s.historyReady && s.historyGroup && !conflict(s));
@@ -103,6 +121,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   const editorPath = (s, key) => structuredEditor.path(key) || sectionName(s, key);
   const busy = s => Boolean(!s.view || s.opening || s.action || s.loadingDraft || protectedDraft(s));
   const qualified = s => ({ revision: s.view.revision, state_revision: s.view.state_revision });
+  const protectedReplyWork = s => reply.value.trim() || s.composingReply ? s.replyWorkKey || null : null;
+  const viewArguments = s => ({ protected_work_key: protectedReplyWork(s) });
+  const interruptibleReview = s => s.appliedReview?.active?.state === "running" &&
+    s.appliedReview.active.work_key === (protectedReplyWork(s) || s.workKey);
   const sectionState = (s, key) => s.view?.section_states?.find(item => item.section === key);
   const fixedScopeLabels = {
     "experience/r:observation:": "경험 및 관찰 › 경험 또는 관찰",
@@ -973,7 +995,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   const proposalStates = { pending: "보존된 제안", applied: "적용된 제안", rejected: "거절된 제안",
     expired: "만료된 제안", superseded: "대체된 제안" };
-  const actionResults = { applied: "문안 적용 후 검토", rejected: "문안 거절 후 논의", start: "작업 시작",
+  const actionResults = { applied: "문안 반영", rejected: "문안 거절 후 논의", start: "작업 시작",
     discuss: "추가 논의", completion: "완성 확인" };
   const historyRecordIds = view => new Set([...(view?.history_refs || []).map(item => item.record_id),
     ...(view?.proposal_history || []).map(item => item.history_record_id).filter(Boolean)]);
@@ -1026,10 +1048,52 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     reply.value = text;
   }
 
+  function rememberReplyWork(s) {
+    const key = reply.value.trim() || s.composingReply ? s.replyWorkKey || s.heldCompletionWorkKey || s.workKey : null;
+    if (key === s.replyWorkKey) return;
+    s.replyWorkKey = key;
+    if (!s.pending && !s.action && !s.composingReply && s.heldCompletionWorkKey && !key) {
+      refresh(s).catch(error => { if (live(s)) { s.error = error.message; render(s); } }).finally(() => schedulePoll(s));
+    }
+  }
+
+  async function sendWriterReply(s, answer) {
+    const workKey = protectedReplyWork(s) || s.workKey;
+    if (!workKey || writerBusy(s) || s.action) return;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+    const inspectedTodo = s.todoSelectionSerial === s.targetSerial && s.directTarget?.todoId === s.selectedTodoId &&
+      s.view.todos.find(todo => todo.id === s.selectedTodoId);
+    const focus = s.view.structured ? inspectedTodo?.scope || localFocus(s) || null : null;
+    s.writerDraft = { id, answer, workKey };
+    s.action = "submit-reply";
+    s.error = "";
+    render(s);
+    try {
+      await flushDraft(s);
+      if (!live(s)) return;
+      const result = await call("submit-reply", { ...qualified(s), submission_id: id, work_key: workKey, answer, focus });
+      if (live(s)) snapshot(s, result);
+    } catch (error) {
+      if (live(s)) {
+        retainHistory(s, error);
+        s.writerDraft = undefined;
+        s.error = error.message;
+      }
+    } finally {
+      if (live(s)) {
+        s.action = undefined;
+        render(s);
+        schedulePoll(s);
+      }
+    }
+  }
+
   function submitReply(omit = false) {
     const s = current;
     const hasText = Boolean(reply.value.trim());
-    if (!s?.view || busy(s) || s.pending || restoringHistory(s) || conflict(s) || s.referencePicker ||
+    if (!s?.view || conversationPanel.hidden || busy(s) ||
+        s.pending && (s.opinion || s.requestEdit || !interruptibleReview(s)) || writerBusy(s) ||
+        restoringHistory(s) || conflict(s) || s.referencePicker ||
         draftComposition(s) || s.composingReply || (omit ? hasText : !hasText)) return;
     const text = omit ? null : reply.value;
     if (s.opinion) {
@@ -1040,6 +1104,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       perform(action, args, { opinion: s.opinion, opinionText: reply.value });
     } else if (!omit) {
       if (s.requestEdit) perform("propose", { request: text });
+      else if (s.workKey) sendWriterReply(s, text);
       else perform("guide", { answer: text, focus: null });
     }
   }
@@ -1171,9 +1236,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return row;
   }
 
-  function reviewCard(s, result, type, stateFor) {
+  function reviewCard(s, result, type, stateFor, label = null) {
     const itemReview = type === "item";
-    const card = plotCard("플롯 및 구성 설계", null, itemReview ? "항목 검토" : "전체 개요 평가",
+    const card = plotCard("플롯 및 구성 설계", null, label || (itemReview ? "항목 검토" : "전체 개요 평가"),
       "agent outline-review-card " + (itemReview ? "outline-item-review-result" : "outline-full-review-result"));
     if (itemReview) card.dataset.outlineItemReviewId = result.id;
     card.dataset.outlineHistoryId = result.id;
@@ -1237,28 +1302,28 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const focused = document.activeElement;
     const current = s.view?.work_paused ? [] : review?.current || [];
     const changed = review?.changed || [];
-    const ready = !active && !conflict(s) && Boolean(current.length || changed.length);
+    const ready = !conflict(s) && Boolean(current.length || changed.length);
     const sameRange = current.length === changed.length && current.every(scope => changed.includes(scope));
+    const mode = active ? s.itemReviewMode : null;
     const currentButton = controls["review-current-items"];
     const changedButton = controls["review-changed-items"];
     const retry = renderFeedbackRetries(s, true, disabled);
-    reviewBanner.hidden = !ready && !retry;
-    currentButton.hidden = !ready || !current.length;
-    changedButton.hidden = !ready || !changed.length || sameRange;
+    currentButton.hidden = !ready || !current.length || active && (mode !== "changed" || sameRange);
+    changedButton.hidden = !ready || !changed.length || sameRange || active && mode !== "current";
+    reviewBanner.hidden = currentButton.hidden && changedButton.hidden && !retry;
     currentButton.disabled = changedButton.disabled = disabled;
-    currentButton.textContent = current.length > 1 ? "현재 작업 관련 항목 검토" : sameRange ?
-      "검토하기" : "현재 항목 검토";
-    changedButton.textContent = changed.length === 1 && !current.length ? "검토하기" : "변경 항목 모두 검토";
+    currentButton.textContent = current.length > 1 ? "현재 작업 관련 항목 검토" : "현재 작업 항목 검토";
+    changedButton.textContent = "변경 항목 모두 검토";
     for (const [control, scopes] of [[currentButton, current], [changedButton, changed]]) {
       control.title = scopes.map(scope => sectionName(s, scope)).join(", ");
     }
-    const display = changed.length ? changed : current;
+    const display = !changedButton.hidden ? changed : !currentButton.hidden ? current : [];
     const label = display.slice(0, 2).map(scope => sectionName(s, scope)).join(", ") +
       (display.length > 2 ? " 외 " + (display.length - 2) + "개" : "");
-    put("outline-item-review-targets", ready ? "검토 필요: " + label : "");
+    put("outline-item-review-targets", display.length ? "검토 필요: " + label : "");
     const scopes = element("outline-item-review-scopes");
     const twoOptions = !currentButton.hidden && !changedButton.hidden;
-    scopes.hidden = !ready || !twoOptions && display.length < 3;
+    scopes.hidden = !display.length || !twoOptions && display.length < 3;
     if (scopes.hidden) scopes.open = false;
     put("outline-item-review-current-scope", current.length && (twoOptions || changedButton.hidden) ?
       currentButton.textContent + ": " + currentButton.title : "");
@@ -1267,9 +1332,357 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     renderFeedbackRetries(s, false, disabled);
     if (focused === currentButton || focused === changedButton) {
       if (!focused.hidden && !focused.disabled) return;
-      if (active && pendingProvider(s)) s.focusReviewProgress = true;
-      else (currentButton.hidden ? changedButton.hidden ? reply : changedButton : currentButton).focus();
+      if (!reviewPanel.hidden) reviewScroll.focus({ preventScroll: true });
     }
+  }
+
+  function reviewWorkLabel(s, key) {
+    if (key?.startsWith("todo:")) {
+      const id = key.slice(5);
+      const todo = s.view?.todos.find(row => row.id === id);
+      if (todo) return [sectionName(s, todo.scope), todo.task].filter(Boolean).join(" · ");
+    }
+    if (key?.startsWith("scope:")) return sectionName(s, key.slice(6));
+    return key === "evaluation" ? "전체 개요" : "";
+  }
+
+  function appliedLineage(s, review) {
+    return (review?.applications || []).map((entry, index) => {
+      const scope = entry.changes.map(key => sectionName(s, key)).join(", ");
+      const label = entry.draft_revision === null ? scope : `${scope} · 초안 ${entry.draft_revision}`;
+      const item = node("li", label || `반영 ${index + 1}`);
+      item.dataset.outlineAppliedProposal = entry.proposal_id;
+      return item;
+    });
+  }
+
+  function appliedReviewCard(s, review) {
+    const labels = { complete: "완료", partial: "일부 확인", failed: "실패", interrupted: "중단" };
+    const card = node("article", undefined, "outline-review-card outline-applied-review-result");
+    card.dataset.outlineAppliedReviewId = review.id;
+    card.dataset.state = review.status;
+    card.append(node("h5", "변경 효과 검토"), node("p", labels[review.status], "outline-review-state"));
+    if (review.draft_sha256 && review.draft_sha256 !== s.view?.draft_sha256)
+      card.append(node("p", "이전 초안의 검토", "outline-task-meta"));
+    const basis = node("ul", undefined, "outline-review-lineage");
+    basis.append(...appliedLineage(s, review));
+    if (basis.childElementCount) card.append(basis);
+    for (const finding of review.findings || []) {
+      const item = node("section", undefined, "outline-review-item");
+      item.append(node("h6", sectionName(s, finding.scope)),
+        node("p", [finding.assessment === "no_change" ? "의미 변화 없음" : "변경 효과 확인",
+          finding.reason].filter(Boolean).join(" · "), "advice-copy"));
+      for (const [label, quote] of [["변경 전", finding.before_quote], ["변경 후", finding.after_quote]]) {
+        if (quote) item.append(node("p", label, "eyebrow"), node("blockquote", quote, "advice-copy"));
+      }
+      for (const connection of finding.connections || []) {
+        item.append(node("p", `${sectionName(s, connection.scope)} · ${connection.reason}`, "advice-copy"),
+          node("blockquote", connection.quote, "advice-copy"));
+      }
+      for (const connection of finding.pending_connections || [])
+        item.append(node("p", `추가 확인 필요 · ${sectionName(s, connection.scope)} · ${connection.reason}`, "outline-task-meta"));
+      card.append(item);
+    }
+    if (review.reverted_scopes?.length) {
+      card.append(node("p", "반영 후 원문으로 돌아온 범위 · " +
+        review.reverted_scopes.map(key => sectionName(s, key)).join(", "), "outline-task-meta"));
+      if (review.reverted_assessment?.reason)
+        card.append(node("p", review.reverted_assessment.reason, "advice-copy"));
+      if (review.reverted_assessment?.quote)
+        card.append(node("blockquote", review.reverted_assessment.quote, "advice-copy"));
+    }
+    if (review.completed_todo_id)
+      card.append(node("p", "작업 완료", "outline-review-completion"));
+    if (review.unresolved?.length)
+      card.append(node("p", "추가 확인 필요 · " + review.unresolved.map(key => sectionName(s, key)).join(", "),
+        "outline-task-meta"));
+    if (review.reason) card.append(node("p", review.reason, "outline-review-diagnostic"));
+    return card;
+  }
+
+  function reviewGeometry() {
+    const height = reviewScroll.clientHeight;
+    if (!dialog.open || reviewPanel.hidden || !height) return null;
+    return { height, width: reviewScroll.clientWidth, content: reviewScroll.scrollHeight,
+      edge: reviewScroll.getBoundingClientRect().top + reviewScroll.clientTop };
+  }
+
+  function rememberReviewPosition(s, view = reviewGeometry()) {
+    const reading = s.reviewReading;
+    const group = outlineReadingCurrent(reading.groups, view);
+    if (group && outlineReadingVisible(group, view)) {
+      const anchor = outlineReadingAnchor(outlineReadingContent(group), view, group.key,
+        part => part.getBoundingClientRect());
+      if (anchor) reading.anchor = anchor;
+    }
+  }
+
+  function restoreReviewPosition(s) {
+    const view = reviewGeometry();
+    const reading = s.reviewReading;
+    const anchor = reading.restoreAnchor || reading.anchor;
+    if (!view || !anchor) return;
+    const group = reading.groups.find(entry => entry.key === anchor.key);
+    if (!group) return;
+    const target = outlineReadingContent(group)[anchor.section] || group.parts[0];
+    const bounds = target.getBoundingClientRect();
+    const offset = anchor.ratio > 0 ? -anchor.ratio * bounds.height : anchor.offset;
+    const distance = bounds.top - view.edge - offset;
+    if (Math.abs(distance) >= 1) reviewScroll.scrollTop += distance;
+    reading.restoreAnchor = null;
+  }
+
+  function readReview(s, key) {
+    const reading = s.reviewReading;
+    if (!reading.unread.delete(key)) return;
+    reading.stable.delete(key);
+    reading.checked.delete(key);
+    if (document.activeElement === reading.groups.find(group => group.key === key)?.control)
+      reviewScroll.focus({ preventScroll: true });
+    updateReviewReading(s);
+    scheduleReadingSave(s);
+  }
+
+  function updateReviewReading(s) {
+    const reading = s.reviewReading, groups = reading.groups;
+    const view = reviewGeometry();
+    const selected = groups.find(group => group.key === reading.selected) || outlineReadingCurrent(groups, view);
+    const index = groups.indexOf(selected);
+    for (const badge of reviewBadges) setBadge(badge, reading.unread.size, "검토");
+    for (const group of groups) {
+      const unread = reading.unread.has(group.key);
+      group.parts[0].classList.toggle("outline-new-message", unread);
+      group.control.hidden = !unread;
+    }
+    const jump = element("outline-review-jump");
+    const unseen = view && groups.find(group => reading.unread.has(group.key) && !outlineReadingStartsInView(group, view));
+    jump.hidden = !unseen;
+    if (unseen) jump.textContent = "미확인 검토로 이동";
+    element("outline-review-nav").hidden = !groups.length;
+    element("outline-review-prev").disabled = !view || index <= 0;
+    element("outline-review-next").disabled = !view || index >= groups.length - 1;
+    element("outline-review-position").textContent = `${index + 1} / ${groups.length}`;
+    if (!view || !reading.unread.size || reading.sampleTimer !== undefined ||
+        !reading.intent || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    if (!groups.some(group => reading.unread.has(group.key) && outlineReadingVisible(group, view))) return;
+    reading.sampleTimer = setTimeout(() => {
+      reading.sampleTimer = undefined;
+      const currentView = reviewGeometry();
+      if (!live(s) || s.reviewReading !== reading || !currentView || document.visibilityState !== "visible" ||
+          !document.hasFocus() || !reading.intent) {
+        reading.stable.clear();
+        return;
+      }
+      const { active, confirmed } = outlineReadingSample(reading, currentView, performance.now());
+      for (const key of confirmed) readReview(s, key);
+      if (active) updateReviewReading(s);
+    }, 140);
+  }
+
+  function selectReviewResult(s, action) {
+    const view = reviewGeometry();
+    if (!view) return;
+    const reading = s.reviewReading, groups = reading.groups;
+    const active = groups.find(group => group.key === reading.selected) || outlineReadingCurrent(groups, view);
+    const index = groups.indexOf(active);
+    const group = action === "unread" ? groups.find(entry => reading.unread.has(entry.key) &&
+      !outlineReadingStartsInView(entry, view)) : groups[index + (action === "next" ? 1 : -1)];
+    if (!group) return;
+    if (action === "next" && active) readReview(s, active.key);
+    reading.selected = group.key;
+    reading.intent = "review";
+    reading.restoreAnchor = null;
+    reviewScroll.scrollTop += group.parts[0].getBoundingClientRect().top - view.edge;
+    rememberReviewPosition(s);
+    updateReviewReading(s);
+    scheduleReadingSave(s);
+  }
+
+  function reviewAppliedHistory(history, current) {
+    const logical = new Map(current.map(row => [row.id, row]));
+    const attempts = new Map();
+    for (const turn of history) {
+      const row = turn.review_accepted && turn.review_kind === "applied-review" ? turn.applied_review : null;
+      if (!row || !row.id || logical.has(row.id)) continue;
+      const prior = attempts.get(row.id);
+      if (prior && (prior.work_key !== row.work_key || prior.proposal_id !== row.proposal_id ||
+          prior.draft_revision !== row.draft_revision || prior.draft_sha256 !== row.draft_sha256)) continue;
+      const combined = new Map((prior?.findings || []).map(finding => [finding.scope, finding]));
+      for (const finding of row.findings || []) combined.set(finding.scope, finding);
+      for (const update of row.connection_updates || []) {
+        const finding = combined.get(update.scope);
+        if (!finding) continue;
+        const links = new Map(finding.connections.map(link => [link.scope, link]));
+        for (const connection of update.connections) links.set(connection.scope, connection);
+        combined.set(finding.scope, { ...finding, connections: [...links.values()],
+          pending_connections: finding.pending_connections?.filter(link => !links.has(link.scope)) });
+      }
+      attempts.set(row.id, { ...row, findings: [...combined.values()],
+        attempt_records: [...(prior?.attempt_records || []), turn.id] });
+    }
+    return [...current, ...attempts.values()].filter(row => row.status !== "queued");
+  }
+
+  function renderReviewResults(s, disabled) {
+    const history = (s.historyPreview ?? s.turns).filter(isReviewOutput);
+    const historyById = new Map(history.map(turn => [turn.id, turn]));
+    const items = s.view?.item_review?.results || [];
+    const itemById = new Map(items.map(row => [row.id, row]));
+    const applied = reviewAppliedHistory(history, s.appliedReview?.results || []);
+    const appliedByProposal = new Map(applied.map(row => [row.proposal_id, row]));
+    const appliedByRecord = new Map(applied.flatMap(row => [
+      ...(row.attempt_records || []), row.record_id, ...row.findings.flatMap(finding => [
+        finding.record_id, ...(finding.connections || []).map(connection => connection.record_id)
+      ])
+    ].filter(Boolean).map(id => [id, row])));
+    const liveFull = new Map([...s.liveResponses.values()].filter(row => row.review_kind === "full-review" && row.review)
+      .map(row => [row.record_id || row.response_id, row]));
+    const records = new Map();
+    const addItem = (row, turn = historyById.get(row.id)) => {
+      const accepted = row.items.some(item => item.coverage === "complete") || row.relationship?.coverage === "complete";
+      records.set("item:" + row.id, { id: row.id, type: "item", accepted, row,
+        kind: turn?.review_kind || "item-review", work: row.work_key });
+    };
+    const addApplied = row => records.set("applied:" + row.id, { id: row.record_id, type: "applied", row,
+      kind: "applied-review", accepted: row.status === "complete" || row.status === "partial" &&
+        Boolean(row.findings?.length || row.reverted_assessment), work: row.work_key });
+    const addFull = (id, source) => records.set("full:" + id, { id, type: "full", kind: "full-review", accepted: true,
+      work: source.work_key,
+      row: { ...source.review, id, response_metadata: source.response_metadata } });
+    for (const turn of history) {
+      const byProposal = turn.review_kind === "applied-review" ? appliedByProposal.get(turn.action_proposal_id) : null;
+      const effect = appliedByRecord.get(turn.id) || (byProposal?.work_key === turn.work_key ? byProposal : null);
+      const item = itemById.get(turn.id), live = liveFull.get(turn.id);
+      if (effect) { if (!records.has("applied:" + effect.id)) addApplied(effect); }
+      else if (item) addItem(item, turn);
+      else if (live || turn.review_accepted && turn.review) addFull(turn.id, live || turn);
+      else if (turn.review_accepted && turn.review_kind !== "applied-review" && turn.message)
+        records.set((turn.review_kind === "full-review" ? "full:" : "item:") + turn.id,
+          { id: turn.id, type: "legacy", accepted: true, kind: turn.review_kind,
+          row: { reason: turn.message, response_metadata: turn.response_metadata }, work: turn.work_key });
+      else if (turn.review_notice || turn.error || ["failed", "cancelled", "interrupted"].includes(turn.state) ||
+          turn.review_kind && turn.state === "completed" && !turn.review_accepted)
+        records.set("diagnostic:" + turn.id, { id: turn.id, type: "diagnostic", kind: turn.review_kind,
+          row: { reason: turn.review_notice || turn.error }, work: turn.work_key });
+    }
+    for (const row of items) if (!records.has("item:" + row.id)) addItem(row);
+    for (const row of applied) if (!records.has("applied:" + row.id)) addApplied(row);
+    for (const [id, row] of liveFull) if (!records.has("full:" + id)) addFull(id, row);
+    const qualifiedRetries = retryRequests(s).filter(retry => isReviewOperation(retry.operation));
+    const attempts = [...(s.reviewDiagnostics?.values() || []),
+      ...retryFailures(s).filter(retry => isReviewOperation(retry.operation))];
+    const retries = new Map();
+    for (const attempt of [...attempts, ...qualifiedRetries]) {
+      const matched = [...records].find(([, entry]) => attempt.record_id && entry.id === attempt.record_id ||
+        attempt.proposal_id && entry.type === "applied" && entry.row.proposal_id === attempt.proposal_id);
+      const identity = attempt.record_id || attempt.request_id || attempt.id;
+      const key = matched?.[0] || "diagnostic:" + identity;
+      if (!records.has(key)) records.set(key, { id: attempt.record_id, type: "diagnostic",
+        kind: attempt.kind || (attempt.operation === "review-items" ? "item-review" : "full-review"),
+        row: { reason: attempt.error }, work: attempt.work_key });
+      if (qualifiedRetries.includes(attempt)) retries.set(key, attempt);
+    }
+    const newestFull = [...records].reverse().find(([, entry]) => entry.type === "full")?.[0];
+    const latestCompleted = new Map(items.flatMap(result => result.items.filter(item => item.coverage === "complete")
+      .map(item => [item.scope, result.id])));
+    const freshness = items.flatMap(result => result.items.map(item => sectionState(s, item.scope)?.review_state));
+    const signature = JSON.stringify([[...records], [...retries], s.labelSignature, s.view?.draft_sha256,
+      s.view?.item_review?.changed, freshness, hasLocal(s)]);
+    const reading = s.reviewReading;
+    if (reading.signature !== signature) {
+      reading.signature = signature;
+      reading.groups = [];
+      const focused = reviewResults.contains(document.activeElement) && document.activeElement;
+      const focusKey = focused?.dataset?.outlineReviewFocus;
+      const detailKey = focused?.dataset?.outlineReviewDetail;
+      const content = [];
+      for (const [key, entry] of records) {
+        const { row, type, kind, work, accepted } = entry;
+        const card = type === "applied" ? appliedReviewCard(s, row) :
+          type === "item" ? reviewCard(s, row, "item", item =>
+            itemReviewState(s, row.id, item, s.view?.item_review?.changed || [], latestCompleted), reviewNames[kind]) :
+            type === "full" ? reviewCard(s, row, "full", () => key !== newestFull || hasLocal(s) ||
+              row.outline_sha256 !== s.view?.draft_sha256 ? "previous" : "current") :
+              plotCard(reviewNames[kind] || "검토", row.reason || "검토를 완료하지 못했습니다.", "", "agent outline-review-card");
+        card.classList.add("outline-review-entry");
+        if (!accepted) card.classList.add("outline-review-diagnostic");
+        card.dataset.outlineReviewKey = key;
+        const originalWork = reviewWorkLabel(s, work);
+        if (originalWork) card.append(node("p", "원래 작업 · " + originalWork, "outline-task-meta"));
+        const retry = retries.get(key);
+        if (retry) {
+          const control = button(type === "applied" && row.status === "partial" ? "미확인 범위 다시 검토" : "검토 재시도",
+            () => perform("retry-request", { retry_id: retry.id }));
+          control.dataset.outlineReviewFocus = "retry:" + retry.id;
+          control.dataset.outlineReviewRetry = retry.id;
+          card.append(control);
+        }
+        if (accepted) {
+          const group = createReadingGroup(s, key, card, readReview);
+          group.control.dataset.outlineReviewFocus = "read:" + key;
+          reading.groups.push(group);
+          if (s.reviewArrivals.has(key) && !reading.arrived.has(key)) {
+            reading.arrived.add(key);
+            reading.unread.add(key);
+            scheduleReadingSave(s);
+          }
+        }
+        content.push(card);
+      }
+      reviewResults.replaceChildren(...content);
+      if (focusKey) [...reviewResults.querySelectorAll("[data-outline-review-focus]")].find(control =>
+        control.dataset.outlineReviewFocus === focusKey)?.focus({ preventScroll: true });
+      else if (detailKey) [...reviewResults.querySelectorAll("[data-outline-review-detail]")].find(control =>
+        control.dataset.outlineReviewDetail === detailKey)?.focus({ preventScroll: true });
+    }
+    for (const control of reviewResults.querySelectorAll("[data-outline-review-retry]")) control.disabled = disabled;
+    put("outline-review-empty", !records.size && !restoringHistory(s) && !s.appliedReview?.active &&
+      !activeReviewKind(s) && !s.queuedReview ? "표시할 검토 결과가 없습니다." : "");
+  }
+
+  function renderReview(s, disabled) {
+    if (s.reviewReading.wasVisible) rememberReviewPosition(s);
+    s.reviewReading.wasVisible = Boolean(reviewGeometry());
+    const state = s.appliedReview?.active;
+    const kind = activeReviewKind(s);
+    const restriction = s.writerSubmission?.state === "waiting" || s.action === "submit-reply" ?
+      "작가 발언을 보내기 위해 이전 요청을 마무리하고 있습니다." :
+      kind ? `${reviewNames[kind]}이 진행 중입니다.` :
+        s.pending === "continue-applied-edit" ? "다음 문안을 작성하고 있습니다." :
+          s.pending ? "창작 요청이 끝난 뒤 검토할 수 있습니다." :
+            s.action ? "현재 작업을 마치고 있습니다." : hasLocal(s) ? "초안 변경 사항을 확인하고 있습니다." : "";
+    put("outline-review-work", s.workKey ? "현재 작업 · " + (reviewWorkLabel(s, s.heldCompletionWorkKey || s.workKey) || "전체 개요") : "");
+    put("outline-review-activity", kind && kind !== "applied-review" ?
+      `${reviewNames[kind]} 진행 중 · ${progressTime(s)}` : "");
+    element("outline-review-reservation").hidden = !state;
+    if (state) {
+      const waiting = state.state === "waiting-for-proposal";
+      const running = state.state === "running";
+      const report = s.appliedReview.results.find(row => row.id === state.id);
+      put("outline-review-reservation-status", running ? "검토 진행 중" : "대기");
+      element("outline-review-reservation-status").dataset.state = state.state;
+      put("outline-review-reservation-reason", running ? progressTime(s) : restriction ||
+        (waiting ? `${sectionName(s, state.awaited_scope)} 문안을 반영하거나 거절할 때까지 기다립니다.` : "반영한 내용을 검토할 예정입니다."));
+      const list = element("outline-review-applications");
+      const signature = JSON.stringify([report?.applications, s.labelSignature]);
+      if (list.dataset.applications !== signature) {
+        list.dataset.applications = signature;
+        list.replaceChildren(...appliedLineage(s, report));
+      }
+      const start = controls["start-applied-review"], cancel = controls["cancel-applied-review"];
+      start.hidden = running;
+      start.disabled = !state.can_start || disabled || hasLocal(s);
+      start.setAttribute("aria-describedby", "outline-review-reservation-reason");
+      cancel.textContent = running ? "변경 검토 중단" : "이 예약 취소";
+      cancel.disabled = Boolean(s.action || conflict(s));
+    }
+    element("outline-review-evaluation-reservation").hidden = !s.queuedReview;
+    put("outline-review-controls-reason", restriction);
+    controls["review-full-outline"].disabled = !s.view || conflict(s) || busy(s) ||
+      restoringHistory(s) || Boolean(s.queuedReview || kind === "full-review" || draftComposition(s) || s.composingReply);
+    renderReviewResults(s, disabled);
+    restoreReviewPosition(s);
+    updateReviewReading(s);
   }
 
   const dialogueScrollState = () => ({
@@ -1377,12 +1790,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     scheduleReadingSave(s);
   }
 
-  function setBadge(badge, count) {
+  function setBadge(badge, count, kind = "메시지") {
     if (!badge) return;
     badge.hidden = count === 0;
     const text = count ? String(count) : "";
     if (badge.textContent !== text) badge.textContent = text;
-    const label = "미확인 메시지 " + count + "개";
+    const label = "미확인 " + kind + " " + count + "개";
     if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
   }
 
@@ -1493,7 +1906,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         key: anchor.key, offset: anchor.offset,
         ...(anchor.section !== undefined ? { section: anchor.section } : {}),
         ...(anchor.ratio !== undefined ? { ratio: anchor.ratio } : {})
-      } : null, width: width > 0 ? width : null
+      } : null, width: width > 0 ? width : null,
+      review: { unread: [...s.reviewReading.unread], anchor: s.reviewReading.restoreAnchor || s.reviewReading.anchor || null }
     };
   }
 
@@ -1538,10 +1952,18 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         reading.arrived.add(key);
       }
       reading.restoreAnchor = state?.anchor ?? null;
+      for (const key of Array.isArray(state?.review?.unread) ? state.review.unread : []) {
+        if (typeof key !== "string" || s.reviewReading.arrived.has(key)) continue;
+        s.reviewReading.unread.add(key);
+        s.reviewReading.arrived.add(key);
+      }
+      s.reviewReading.restoreAnchor = state?.review?.anchor ?? null;
+      restoreReviewPosition(s);
+      updateReviewReading(s);
       if (!dialog.dataset.dialogueWidth)
         dialog.dispatchEvent(new CustomEvent("outline-reading-restored", { detail: { width: state?.width ?? null } }));
       syncDialogueScroll(s);
-      if (reading.arrived.size) scheduleReadingSave(s);
+      if (reading.arrived.size || s.reviewReading.arrived.size) scheduleReadingSave(s);
     };
     request("editor-outline-reading", { group_id: group, state: null }).then(restore, () => restore(null));
   }
@@ -1696,25 +2118,19 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function drawTranscript(s) {
     const records = visibleProposalRecords(s);
-    const itemReviews = new Map((s.view?.item_review?.results || []).map(item => [item.id, item]));
-    const changed = s.view?.item_review?.changed || [];
-    const latestCompleted = new Map([...itemReviews.values()].flatMap(result => result.items
-      .filter(item => item.coverage === "complete").map(item => [item.scope, result.id])));
-    const visibleTurns = (s.historyPreview ?? s.turns).filter(turn => !s.supersededHistoryIds.has(turn.id));
-    const storedReviewMessages = new Map(s.historyUnavailable ? [] : visibleTurns
-      .filter(turn => turn.work_key === "item-review" && turn.state === "completed" && turn.plot_accepted === true &&
-        turn.message && turn.response_metadata)
-      .map(turn => [turn.id, turn.message]));
+    const visibleTurns = (s.historyPreview ?? s.turns).filter(turn => !s.supersededHistoryIds.has(turn.id))
+      .flatMap(turn => isReviewOutput(turn) ? turn.text ? [{ ...turn, response: null, error: null,
+        review: null, phase: null, action: null, work_key: null, output_work_key: null }] : [] : [turn]);
     const represented = new Set(visibleTurns.map(turn => turn.id));
     const currentRecords = s.currentTurn ? [...historyRecordIds(s.view)].filter(id =>
       !s.currentTurn.baseline.includes(id) && !s.supersededHistoryIds.has(id)) : [];
-    const pendingReplies = new Map(s.liveResponses);
+    const pendingReplies = new Map([...s.liveResponses].filter(([, response]) => !isReviewOutput(response)));
     const byRecord = new Map([...pendingReplies.values()].filter(item => item.record_id)
       .map(item => [item.record_id, item]));
-    const eligible = retryRequests(s);
+    const eligible = retryRequests(s).filter(retry => !isReviewOperation(retry.operation));
     const unavailable = s.historyUnavailable ? eligible.filter(retry => retry.record_id &&
-      !represented.has(retry.record_id) && !byRecord.has(retry.record_id) && !itemReviews.has(retry.record_id)) : [];
-    const failures = [...retryFailures(s), ...unavailable];
+      !represented.has(retry.record_id) && !byRecord.has(retry.record_id)) : [];
+    const failures = [...retryFailures(s).filter(retry => !isReviewOperation(retry.operation)), ...unavailable];
     const fallbackRequests = new Set(failures.map(failure => failure.request_id).filter(Boolean));
     const byRetryId = new Map(eligible.map(retry => [retry.id, retry]));
     const byRetryRecord = new Map(eligible.filter(retry => retry.record_id).map(retry => [retry.record_id, retry]));
@@ -1739,11 +2155,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       output_work_key: item.work_key
     });
     for (const turn of s.localTurns) {
+      if (isReviewOperation(turn.retryOperation || turn.operation)) continue;
       if (turn === s.currentTurn && currentRecords.some(id => represented.has(id))) continue;
       const retry = byRetryRequest.get(turn.id);
-      if (retry?.record_id && itemReviews.has(retry.record_id) && !represented.has(retry.record_id)) {
-        shown.push({ id: retry.record_id, state: turn.state, error: turn.error });
-      } else if (!fallbackRequests.has(turn.id) && !(retry?.record_id && represented.has(retry.record_id))) shown.push(turn);
+      if (!fallbackRequests.has(turn.id) && !(retry?.record_id && represented.has(retry.record_id))) shown.push(turn);
       for (const reply of pendingReplies.values()) {
         if (reply.request_id !== turn.id) continue;
         shown.push(liveTurn(reply));
@@ -1752,19 +2167,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     }
     shown.push(...Array.from(pendingReplies.values(), liveTurn));
     const turns = placeRetryFailures(s, shown, failures);
-    const completedFullReview = turn => turn.phase === "outline_review" && turn.state === "completed" && turn.review;
-    let latestFullReviewId;
-    for (const turn of turns) if (completedFullReview(turn)) latestFullReviewId = turn.id;
-    const fullDraft = latestFullReviewId ? { digest: s.view?.draft_sha256, modified: hasLocal(s) } : null;
     const activeId = proposalCurrent(s) ? s.view.proposed_edit.id : null;
     const history = new Map((s.view?.history_refs || []).map(ref => [ref.record_id, ref.historical_scope]));
     const resumedResponse = s.view?.discussion_restored && s.guidance?.response_record_id;
-    const reviewedScopes = new Set([...itemReviews.values()].flatMap(result => result.items.map(item => item.scope)));
-    const reviewFreshness = [...reviewedScopes].map(scope => sectionState(s, scope)?.review_state);
     const activeWork = s.view?.work_paused ? null : [s.view?.current_todo_id, s.view?.current_section];
-    const signature = JSON.stringify([turns, eligible, records, [...history], activeId, [...itemReviews], changed,
-      reviewFreshness, fullDraft, activeWork, [...storedReviewMessages.keys()], s.labelSignature, s.todoSignature,
-      currentRecords, s.currentTurn?.accepted, resumedResponse]);
+    const signature = JSON.stringify([turns, eligible, records, [...history], activeId,
+      activeWork, s.labelSignature, s.todoSignature, currentRecords, s.currentTurn?.accepted, resumedResponse]);
     if (s.transcriptSignature !== signature) {
       const scroll = s.dialogueScroll;
       const focused = document.activeElement;
@@ -1811,21 +2219,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         appendOutput(card, key, record.historical ? null : outputWorkKey || record.work_key, key);
         return key;
       }
-      const renderedReviews = new Set();
-      function appendReview(review) {
-        const key = "review:" + review.id;
-        const structured = review.items.length && review.items.every(item =>
-          item.coverage === "complete" && item.assessments?.length);
-        // An extra paragraph may contain an admission notice. Keep the prose
-        // when that distinction or the exact History response is unavailable.
-        const hasGenericCopyInHistory = structured && (!review.relationship || review.relationship.coverage === "complete") &&
-          Boolean(review.message) && review.message === storedReviewMessages.get(review.id) && !/\n\s*\n/u.test(review.message);
-        const displayedReview = hasGenericCopyInHistory ? { ...review, message: null } : review;
-        appendOutput(reviewCard(s, displayedReview, "item", item =>
-          itemReviewState(s, review.id, item, changed, latestCompleted)), key, review.work_key, key);
-        renderedReviews.add(review.id);
-        return key;
-      }
       function appendFailure(turn, key, retry) {
         const detail = retry?.error || turn.error;
         if (!retry && !detail && !["failed", "cancelled", "interrupted"].includes(turn.state)) return null;
@@ -1845,13 +2238,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       for (const turn of turns) {
         const retry = turn.failureId ? byRetryId.get(turn.failureId) :
           turn.scrollId ? byRetryRequest.get(turn.id) : byRetryRecord.get(turn.id);
-        const review = itemReviews.get(turn.id);
-        if (review) {
-          if (!renderedReviews.has(review.id)) {
-            scroll.latest = [appendReview(review), appendFailure(turn, turn.id, retry)].filter(Boolean);
-          }
-          continue;
-        }
         const key = turn.scrollId || turn.id;
         const entry = [];
         if (turn.text) {
@@ -1867,8 +2253,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
           markDialogueItem(card, author);
         }
         const related = records.find(record => record.edit.id === turn.action_proposal_id);
-        const fullReview = completedFullReview(turn);
-        const label = actionResults[turn.action] || (turn.phase === "outline_review" && !fullReview ? "전체 개요 평가" : "");
+        const label = actionResults[turn.action] || "";
         const [kind, ...identity] = (turn.work_key || "").split(":");
         const target = identity.join(":");
         const historical = history.get(turn.id);
@@ -1881,20 +2266,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         const proposalId = exactProposal?.edit.id ?? s.reading.proposals.get(turn.id || turn.scrollId);
         const linked = proposalId && records.find(record => record.edit.id === proposalId);
         if (turn.response) {
-          let card;
-          if (fullReview) {
-            const previous = historical || turn.id !== latestFullReviewId || fullDraft?.modified ||
-              fullDraft?.digest && fullDraft.digest !== fullReview.outline_sha256;
-            card = reviewCard(s, { ...fullReview, id: turn.id, response_metadata: turn.response_metadata },
-              "full", () => previous ? "previous" : "current");
-          } else {
-            const state = resumedResponse === turn.id ? "이전 논의 이어가기" : "";
-            card = plotCard("플롯 및 구성 설계", turn.response, state, "agent");
-            if (turn.id) card.dataset.outlineHistoryId = turn.id;
-            if (turn.state === "completed" && turn.response_metadata) {
-              card.append(responseMetadataFooter(turn.response_metadata));
-            }
-          }
+          const state = resumedResponse === turn.id ? "이전 논의 이어가기" : "";
+          const card = plotCard("플롯 및 구성 설계", turn.response, state, "agent");
+          if (turn.id) card.dataset.outlineHistoryId = turn.id;
+          if (turn.state === "completed" && turn.response_metadata) card.append(responseMetadataFooter(turn.response_metadata));
           const response = "reply:" + key;
           entry.push(response);
           const messageKey = proposalId ? "proposal:" + proposalId : "response:" + (turn.id || turn.scrollId);
@@ -1910,12 +2285,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       for (const record of records) if (!seen.has(record.edit.id)) {
         const key = appendProposal(record, false);
         if (!hasTurnStart) scroll.latest = [key];
-      }
-      for (const review of itemReviews.values()) {
-        if (renderedReviews.has(review.id)) continue;
-        const key = appendReview(review);
-        const failure = appendFailure({}, review.id, byRetryRecord.get(review.id));
-        if (!hasTurnStart) scroll.latest = [key, failure].filter(Boolean);
       }
       s.transcriptSignature = signature;
       if (staticFocused && focused.isConnected && !focused.hidden) focused.focus({ preventScroll: true });
@@ -1940,9 +2309,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     group.parts.push(part);
   }
 
-  function readingAction(s, key) {
+  function readingAction(s, key, markRead = readMessage) {
     const actions = node("div", undefined, "outline-read-actions");
-    const control = button("읽음 처리", () => readMessage(s, key), "quiet");
+    const control = button("읽음 처리", () => markRead(s, key), "quiet");
     control.classList.add("outline-read-message");
     control.addEventListener("mousedown", event => {
       if (event.button === 0 && documentPanel.contains(document.activeElement)) event.preventDefault();
@@ -1952,11 +2321,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     return { actions, control };
   }
 
-  function createReadingGroup(s, key, card) {
+  function createReadingGroup(s, key, card, markRead) {
     const group = { key, parts: [] };
     registerReadingPart(group, card);
     const host = card.querySelector(".advice-message-header");
-    const { actions, control } = readingAction(s, key);
+    const { actions, control } = readingAction(s, key, markRead);
     if (host) host.append(actions);
     else if (card.matches("article, section")) card.prepend(actions);
     else return group;
@@ -1977,7 +2346,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (key && parts.length && !reading.groups.some(group => group.key === key)) {
       let group = previous.find(group => group.key === key && group.parts[0] === parts[0]);
       if (!group) {
-        const { actions, control } = readingAction(s, key);
+        const { actions, control } = readingAction(s, key, markRead);
         actions.id = "outline-fallback-reading-action";
         group = { key, parts: [], fallback: true, actions, control };
       }
@@ -2127,7 +2496,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         render(s);
         if (historySnapshot && s.view.revision > historySnapshot.outline.revision) {
           try {
-            const latest = await call("view");
+            const latest = await call("view", viewArguments(s));
             if (isCurrent()) snapshot(s, latest);
           } catch (_) {
             // The next ordinary outline action will refresh the draft state.
@@ -2169,14 +2538,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function dialogueResultKeys(view) {
-    const keys = (view?.item_review?.results || []).map(review => "review:" + review.id);
+    const keys = [];
     if (view?.proposed_edit) keys.push("proposal:" + view.proposed_edit.id);
     for (const record of view?.proposal_history || []) keys.push("proposal:" + record.edit.id);
     return keys;
   }
 
   function queueDialogueResult(s, turn, settled) {
-    if (turn.scrollGroup !== s.historyGroup) return;
+    if (turn.scrollGroup !== s.historyGroup || isReviewOperation(turn.retryOperation || turn.operation)) return;
     const scroll = s.dialogueScroll;
     const reading = s.reading;
     const retryKeys = retryRequests(s).filter(retry => retryOwnedByTurn(retry, turn)).map(retry => "error:" + retry.id);
@@ -2185,10 +2554,10 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         ...retryKeys, "error:" + turn.scrollId, ...(turn.recordIds || []).map(id => "error:" + id)
       ] };
     }
-    const responseKeys = (settled?.responses || []).filter(item => item.response_id && item.response && item.response_metadata)
+    const responseKeys = (settled?.responses || []).filter(item => !isReviewOutput(item) && item.response_id && item.response && item.response_metadata)
       .flatMap(item => {
         const id = item.record_id || item.response_id;
-        return ["response:" + id, "reply:" + id, "review:" + id];
+        return ["response:" + id, "reply:" + id];
       });
     if (turn.state === "completed") {
       const proposal = s.view?.proposed_edit;
@@ -2200,9 +2569,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
         else if (turn.response) reading.proposals.set(turn.id || turn.scrollId, proposal.id);
       }
       if (turn.response) responseKeys.push("reply:" + turn.scrollId);
-      const newReviews = (s.view?.item_review?.results || []).map(review => "review:" + review.id)
-        .filter(key => !turn.resultBaseline.has(key));
-      responseKeys.push(...newReviews);
       for (const record of s.view?.proposal_history || []) {
         if (record.history_record_id && turn.recordIds?.includes(record.history_record_id)) {
           responseKeys.push("proposal:" + record.edit.id);
@@ -2211,7 +2577,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       // A snapshot can also disclose older proposals when a saved task is selected.
       // Only the current proposal or a record tied to this turn can be a new arrival.
       if (proposal && !turn.resultBaseline.has("proposal:" + proposal.id)) responseKeys.push("proposal:" + proposal.id);
-      responseKeys.push(...(turn.recordIds || []).flatMap(id => ["reply:" + id, "review:" + id]));
+      responseKeys.push(...(turn.recordIds || []).map(id => "reply:" + id));
     }
     if (!responseKeys.length) return;
     const blocked = reading.intent === "outside" || reading.unread.size || reading.pending.length;
@@ -2220,7 +2586,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function beginTurn(s, operation, args, options = {}) {
-    if (!providerAction(s, operation)) return;
+    if (!providerAction(s, operation) || isReviewOperation(options.retryOperation || operation)) return;
     s.startedAt = performance.now();
     const text = args.answer ?? args.request ?? args.topic ?? null;
     const scroll = s.dialogueScroll;
@@ -2231,7 +2597,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       scrollId: "local-" + ++scroll.serial, scrollGroup: s.historyGroup, resultBaseline: new Set(dialogueResultKeys(s.view)) };
     s.accepted = false;
     s.localTurns.push(s.currentTurn);
-    if (text !== null && !options.opinion) reply.value = "";
+    if (text !== null && !options.opinion && !options.keepReply) reply.value = "";
     if (text) {
       scroll.follow = true;
       scroll.initial = false;
@@ -2245,7 +2611,6 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     let todoId;
     if (result.pending === "auto-guide") {
       todoId = s.view.current_todo_id;
-      s.focusReviewProgress = false;
       if (s.focusReplyAfterTurn === true) s.focusReplyAfterTurn = false;
     } else if (result.pending === "start-todo") {
       todoId = s.startIntent?.id;
@@ -2255,7 +2620,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   }
 
   function finishTurn(s, result, previousView) {
-    if (!s.currentTurn && result.pending === "auto-guide") beginPendingTurn(s, result, previousView);
+    if (!s.currentTurn && ["auto-guide", "continue-applied-edit"].includes(result.pending))
+      beginPendingTurn(s, result, previousView);
     const turn = s.currentTurn;
     if (!turn) return;
     const settled = result.settled_request;
@@ -2650,6 +3016,14 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (presetFields.parentElement !== presetPanel) presetPanel.insertBefore(presetFields, presetPanel.lastElementChild);
 
     dialog.dataset.pane = s.pane;
+    dialog.dataset.outlineArea = s.area;
+    conversationPanel.hidden = s.area !== "conversation";
+    reviewPanel.hidden = s.area !== "review";
+    for (const [area, control] of Object.entries(areaTabs)) {
+      control.setAttribute("aria-selected", String(s.area === area));
+      control.tabIndex = s.area === area ? 0 : -1;
+      control.disabled = !view || recovering;
+    }
     dialog.dataset.view = s.pane; // existing shortcut observer reacts to pane changes
     dialog.dataset.todos = s.todosOpen ? "open" : "closed";
     dialog.dataset.recovery = view?.recovery || "ready";
@@ -2753,11 +3127,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const focusDetail = view?.guidance?.focus?.section === focus ? view?.guidance?.focus?.detail : null;
     const task = activeTodo?.task || focusDetail;
     const scope = focus && sectionName(s, focus);
-    const currentLines = !focus ? [["현재 작업 없음", "label"]] : compact.matches ?
+    const heldWork = s.heldCompletionWorkKey && reviewWorkLabel(s, s.heldCompletionWorkKey);
+    const currentLines = heldWork ? [["완료된 작업", "label"], [heldWork, "title"]] :
+      !focus ? [["현재 작업 없음", "label"]] : compact.matches ?
       [["현재 작업: " + (task ? task + " (" + scope + ")" : scope), "compact"]] :
       [["현재 작업", "label"], [task || scope, "title"], ...(task ? [["항목: " + scope, "scope"]] : [])];
     putWorkHeading("outline-focus", currentLines);
-    element("outline-focus").toggleAttribute("data-active-work", Boolean(focus));
+    element("outline-focus").toggleAttribute("data-active-work", Boolean(focus || heldWork));
     const distinctSelection = selectedTodo && selectedTodo.id !== activeTodo?.id;
     const selectedLines = [];
     if (distinctSelection) {
@@ -2788,7 +3164,13 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const responseId = guidance?.response_record_id;
     const shownInDialogue = responseId && s.turns.some(turn => turn.id === responseId && turn.response);
     const shownLive = s.liveResponses.has(guidance?.response_id);
-    const showGuidance = !shownLive && !shownInDialogue &&
+    const reviewGuidance = Boolean(guidance && s.reviewGuidance &&
+      JSON.stringify(guidance) === JSON.stringify(s.reviewGuidance)) || Boolean(guidance?.response_record_id && (
+      (s.historyPreview ?? s.turns).some(turn => turn.id === guidance.response_record_id && isReviewOutput(turn)) ||
+      [...s.liveResponses.values()].some(row => row.record_id === guidance.response_record_id && isReviewOutput(row)) ||
+      (view?.item_review?.results || []).some(row => row.id === guidance.response_record_id) ||
+      (s.appliedReview?.results || []).some(row => row.record_id === guidance.response_record_id)));
+    const showGuidance = !reviewGuidance && !shownLive && !shownInDialogue &&
       (view?.discussion_restored || !recordedGuidance || s.historyUnavailable);
     put("outline-message", !showGuidance ? "" : view?.discussion_restored && guidance ?
       "이전 논의 이어가기: " + guidance.message : guidance?.message);
@@ -2839,13 +3221,23 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const hasReply = Boolean(reply.value.trim());
     const canSendOpinion = opinionAvailable(s);
     const editRequest = s.requestEdit && opened && !opinion;
-    reply.disabled = !view || recovering || waiting || restoring;
-    const acceptedReply = s.accepted && s.currentTurn?.operation === "guide" && !opinion && !editRequest;
-    reply.parentElement.hidden = waiting && !acceptedReply;
-    reply.readOnly = reviewing;
+    const autoReview = interruptibleReview(s);
+    const sending = s.action === "submit-reply" || writerBusy(s);
+    const canSend = !locked && !restoring && !sending && (!s.pending || (!opinion && !editRequest && autoReview));
+    reply.disabled = !view || recovering || restoring;
+    reply.parentElement.hidden = false;
+    reply.readOnly = Boolean((opinion || editRequest) && reviewing);
+    const completed = s.heldCompletionWorkKey && s.heldCompletionWorkKey === protectedReplyWork(s);
+    const replyState = s.writerSubmission?.state === "waiting" && sending ?
+      "이전 검토 종료를 확인한 뒤 원래 작업으로 보냅니다." :
+      sending ? "원래 작업으로 메시지를 보내는 중입니다." :
+        completed ? "현재 작업 완료 · 작성 중인 메시지를 보내거나 비울 때까지 다음 작업 이동을 보류합니다." :
+          autoReview ? "변경 효과 검토 중입니다. 메시지를 보내면 진행 중인 검토를 중단합니다." :
+            s.pending ? "현재 요청이 끝나면 메시지를 보낼 수 있습니다." : "";
+    put("outline-reply-state", replyState);
     put("outline-reply-shortcuts", restoring ? "대화 복원 후 입력할 수 있습니다." : "Enter 줄바꿈");
     reply.setAttribute("aria-describedby", restoring ?
-      "outline-history-label outline-reply-shortcuts" : "outline-reply-shortcuts");
+      "outline-history-label outline-reply-shortcuts" : "outline-reply-shortcuts outline-reply-state");
     reply.placeholder = opinion ? "의견을 자유롭게 작성하세요 (선택)" : view?.blank && !view.answers.length ?
       "아이디어를 한 줄로 작성하세요" : "메시지를 입력하세요";
     put("outline-reply-label", opinion ? "내 의견 (선택)" : editRequest ? "내 수정 요청" : "내 메시지");
@@ -2855,8 +3247,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     put("outline-opinion-quote", opinion?.edit.replacement);
     put("outline-opinion-error", opinion && (!canSendOpinion ? "선택한 작성안의 상태가 바뀌었습니다. 의견을 복사한 뒤 다시 선택하세요." :
       opinion.error || ""));
-    controls.guide.hidden = editRequest || recovering || waiting;
-    controls.guide.disabled = reviewing || recovering || !hasReply || Boolean(opinion && !canSendOpinion);
+    controls.guide.hidden = editRequest || recovering;
+    controls.guide.disabled = !canSend || recovering || !hasReply || draftComposition(s) || s.composingReply ||
+      Boolean(opinion && !canSendOpinion);
     controls.propose.hidden = !editRequest || recovering || waiting;
     controls.propose.disabled = reviewing || recovering || !hasReply;
     controls["omit-opinion"].hidden = !opinion || hasReply || waiting || recovering;
@@ -2866,7 +3259,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     controls["cancel-opinion"].disabled = Boolean(s.action);
     controls["toggle-answers"].hidden = !opened || !view?.answers?.length || recovering || Boolean(opinion);
     controls["toggle-answers"].disabled = reviewing || recovering;
-    renderItemReview(s, reviewing || recovering || draftComposition(s) || Boolean(s.composingReply));
+    const reviewDisabled = reviewing || recovering || writerBusy(s) || draftComposition(s) || Boolean(s.composingReply);
+    renderItemReview(s, reviewDisabled);
+    renderReview(s, reviewDisabled);
     controls["toggle-answers"].setAttribute("aria-expanded", String(s.showAnswers));
     element("outline-answer-picker").hidden = !opened || !s.showAnswers || !view?.answers?.length || recovering || Boolean(opinion);
     controls.add.disabled = reviewing || recovering || !s.selected.size;
@@ -2941,13 +3336,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (documentPanel.contains(document.activeElement) && document.activeElement !== overlay) controls.close.focus();
     }
     renderWaitingSummary(element("outline-evaluation-summary"), showOverlay && waiting ? s.progress?.reasoning_summary : "");
-    composerPending.hidden = !waiting;
-    if (waiting) {
-      if (s.focusReviewProgress) {
-        s.focusReviewProgress = false;
-        s.focusReplyAfterTurn ||= true;
-        composerPending.focus({ preventScroll: true });
-      }
+    const showCreativeProgress = waiting && !activeReviewKind(s) && !sending;
+    composerPending.hidden = !showCreativeProgress;
+    if (showCreativeProgress) {
       composerPending.dataset.state = s.accepted ? "waiting" : "sending";
       element("outline-composer-label").textContent = "플롯 및 구성 설계: " + taskLabel(s);
       element("outline-composer-time").textContent = progressTime(s);
@@ -2956,16 +3347,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       composerPending.querySelector(".waiting-track").hidden = Boolean(showOverlay && !intro && !documentPanel.hidden &&
         (!compact.matches || s.pane === "draft"));
     }
-    controls.guide.textContent = opinion?.mode === "reject" ? "거절 확인" : "전송";
-    renderWaitingSummary(element("outline-composer-summary"), waiting ? s.progress?.reasoning_summary : "");
+    controls.guide.textContent = opinion?.mode === "reject" ? "거절 확인" : autoReview ? "검토 중단 후 전송" : "전송";
+    renderWaitingSummary(element("outline-composer-summary"), showCreativeProgress ? s.progress?.reasoning_summary : "");
     if (!waiting && !s.action && s.focusReplyAfterTurn) {
       const handoff = s.focusReplyAfterTurn;
       const canReturnFocus = dialog.open &&
         [document.body, dialog, composerPending].includes(document.activeElement);
       if (handoff === true) {
         s.focusReplyAfterTurn = false;
-        if (canReturnFocus && s.pane === "guide") reply.focus();
-      } else if (!canReturnFocus || recovering || s.referencePicker || (compact.matches && s.pane !== "guide")) {
+        if (canReturnFocus && s.pane === "guide" && s.area === "conversation") reply.focus();
+      } else if (!canReturnFocus || recovering || s.referencePicker || s.area !== "conversation" || (compact.matches && s.pane !== "guide")) {
         s.focusReplyAfterTurn = false;
       } else if (!reply.disabled && reply.getClientRects().length) {
         s.focusReplyAfterTurn = false;
@@ -2989,7 +3380,8 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       authStatus === "code_required" ? "Google에서 발급된 인증 코드를 입력하세요." :
       authStatus === "signing_in" ? "Google 로그인을 확인하고 있습니다." :
       authStatus === "authenticated" ? "Google 로그인이 완료되었습니다. 원래 요청을 재개했습니다." : "";
-    const info = s.error || (waiting ? authNotice : [authNotice, s.completionNotice || view?.notice].filter(Boolean).join("  "));
+    const info = s.error || (waiting ? authNotice :
+      [authNotice, s.completionNotice || (!reviewGuidance && view?.notice)].filter(Boolean).join("  "));
     put(status.id, info);
     status.classList.toggle("error", Boolean(s.error && !protectedTarget));
     put("outline-review-warning", s.reviewWarning);
@@ -3050,7 +3442,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (view.structured && s.caretRequested && s.draftLoaded && s.loadedRevision === view.revision && !hasLocal(s)) {
       s.selectedSection = draftFocus(s, true);
     }
+    const priorExecution = s.plotExecution;
+    const priorApplied = s.appliedReview;
+    const priorRequest = s.requestId;
+    const priorSettlement = s.settledRequestId;
     s.pending = result.pending;
+    s.plotExecution = result.plot_execution;
+    s.appliedReview = result.applied_review;
+    s.writerSubmission = result.writer_submission;
+    s.workKey = result.work_key;
+    s.heldCompletionWorkKey = result.held_completion_work_key;
     s.authentication = result.authentication;
     s.queuedReview = result.queued_review;
     s.requestId = s.pending ? result.request_id : undefined;
@@ -3080,6 +3481,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       clearTimeout(s.reading.pulseTimer);
       for (const target of [dialogueJump, ...unreadBadges]) target?.classList.remove("outline-unread-pulse");
       s.reading = outlineReadingState();
+      clearTimeout(s.reviewReading.sampleTimer);
+      s.reviewReading = outlineReadingState();
+      s.reviewArrivals = new Set();
+      s.reviewDiagnostics = new Map();
+      s.reviewGuidance = undefined;
       s.dialogueScroll = dialogueScrollState();
     }
     if (s.historyDeferred && !s.historyArmed && !conflict(s) && result.history_state === "empty") {
@@ -3095,15 +3501,62 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       }
     }
     const settled = result.settled_request;
+    const execution = settled?.plot_execution ||
+      (settled?.request_id && settled.request_id === priorExecution?.request_id ? priorExecution : null);
+    const settledKind = execution?.review_kind || (settled?.operation === "review-items" ? "item-review" :
+      settled?.operation === "review-applied-edit" ? "applied-review" :
+        reviewActions.has(settled?.operation) ? "full-review" : null);
+    const freshSettlement = settled?.request_id && settled.request_id !== priorSettlement;
+    if (freshSettlement && settledKind && settled.error && !settled.superseded) {
+      s.reviewDiagnostics.set(settled.request_id, { ...settled, kind: settledKind, record_id: execution?.record_id });
+    }
+    const liveExecution = Boolean(priorRequest || result.request_id || freshSettlement);
+    if (old && !restoringHistory(s) && liveExecution) {
+      const oldItemIds = new Set((old.item_review?.results || []).map(row => row.id));
+      const doneAppliedIds = new Set((priorApplied?.results || []).filter(row => ["complete", "partial"].includes(row.status))
+        .map(row => row.id));
+      for (const row of view.item_review?.results || [])
+        if (!oldItemIds.has(row.id)) s.reviewArrivals.add("item:" + row.id);
+      for (const row of s.appliedReview?.results || [])
+        if (!doneAppliedIds.has(row.id) && ["complete", "partial"].includes(row.status))
+          s.reviewArrivals.add("applied:" + row.id);
+    }
     for (const response of settled?.responses || []) {
       if (!response.response_id || !response.response || !response.response_metadata ||
           s.liveResponses.has(response.response_id)) continue;
       s.liveResponses.set(response.response_id, { ...response, request_id: settled.request_id });
+      if (response.review_kind === "full-review" && response.review)
+        s.reviewArrivals.add("full:" + (response.record_id || response.response_id));
+    }
+    const writer = s.writerSubmission, writerDraft = s.writerDraft;
+    if (writer && writerDraft && writer.submission_id === writerDraft.id) {
+      if (writer.request_id && !writerDraft.started && ["sending", "sent", "failed"].includes(writer.state)) {
+        writerDraft.started = true;
+        beginTurn(s, "guide", { answer: writerDraft.answer }, { keepReply: true, previousView: old });
+        if (s.currentTurn) s.currentTurn.id = writer.request_id;
+      }
+      if (writer.state === "sent" && !s.composingReply && reply.value === writerDraft.answer) {
+        reply.value = "";
+        s.replyWorkKey = null;
+      }
+      if (writer.state === "failed" && writer.error) s.error = writer.error;
+      if (["sent", "failed"].includes(writer.state)) s.writerDraft = undefined;
     }
     const turnTargetSerial = s.currentTurn?.targetSerial ?? s.targetSerial;
     finishTurn(s, result, old);
     s.accepted = result.accepted === true;
-    if (result.error) s.error = result.error;
+    if (result.error && !settledKind) s.error = result.error;
+    const guidanceChanged = JSON.stringify(old?.guidance) !== JSON.stringify(view.guidance);
+    if (view.guidance && freshSettlement && settledKind && guidanceChanged &&
+        !(settled.responses || []).some(response => !isReviewOutput(response) &&
+          response.response_id === view.guidance.response_id)) {
+      s.reviewGuidance = view.guidance;
+      if (!view.guidance.response_metadata && !settled.error && !settled.superseded &&
+          view.guidance.message && !s.reviewDiagnostics.has(settled.request_id)) {
+        s.reviewDiagnostics.set(settled.request_id, { ...settled, kind: settledKind,
+          record_id: execution?.record_id, error: view.guidance.message });
+      }
+    }
     s.guidance = view.guidance;
     if (result.completion_checked) s.completionNotice = "현재 평가 결과: " + (writingLabels[view.status] || "평가 필요") +
       (view.actual_required_unmet ? ", 필수 내용 미충족" : "");
@@ -3356,7 +3809,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   async function refresh(s) {
     const prior = s.pending;
-    const result = await call("view");
+    const result = await call("view", viewArguments(s));
     if (!live(s) || !snapshot(s, result)) return false;
     settleRequest(s, prior);
     if (!s.dirty && !s.edit && !protectedDraft(s) && s.view.preview_open) await loadDraft(s);
@@ -3366,11 +3819,11 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function schedulePoll(s) {
     clearTimeout(s.poll);
-    if (live(s) && s.pending) s.poll = setTimeout(() => observe(s), 250);
+    if (live(s) && (s.pending || writerBusy(s))) s.poll = setTimeout(() => observe(s), 250);
   }
 
   async function observe(s) {
-    if (!live(s) || !s.pending) return;
+    if (!live(s) || (!s.pending && !writerBusy(s))) return;
     if (s.edit || s.action || draftComposition(s)) {
       schedulePoll(s);
       return;
@@ -3510,8 +3963,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const replacingGuide = action === "start-todo" && canReplaceAutomaticGuide(s, chosenTodo);
     const finishingGuide = action === "finish-work" && s.pending === "auto-guide";
     const automaticRequestId = (replacingGuide || finishingGuide) ? s.requestId : undefined;
+    const reservationStop = ["cancel-applied-review", "cancel-queued-review"].includes(action);
     if (s.opening || s.action || s.loadingDraft ||
-        (protectedDraft(s) && action !== "interrupt") ||
+        (protectedDraft(s) && action !== "interrupt" && !reservationStop) ||
         (providerAction(s, action) && s.pending && !replacingGuide) ||
         (restoringHistory(s) && historyCommand(s, action))) return;
     const interruptId = action === "interrupt" ? s.requestId : undefined;
@@ -3532,6 +3986,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       };
     }
     s.action = action;
+    if (action === "review-items") s.itemReviewMode = args.mode;
     s.error = "";
     s.completionNotice = undefined;
     if (action === "follow-up") s.feedbackProposalId = args.proposal_id;
@@ -3546,7 +4001,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       if (action === "interrupt") {
         clearTimeout(s.editTimer);
         if (s.edit) await s.edit;
-      } else if (!["discard", "cancel-queued-review"].includes(action)) await flushDraft(s);
+      } else if (!["discard", "cancel-queued-review", "cancel-applied-review"].includes(action)) await flushDraft(s);
       if (!live(s)) return;
       if (["apply", "close", "discard", "resolve-recovery"].includes(action)) {
         rememberGuidePosition(s, guideGeometry());
@@ -3816,12 +4271,17 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const s = current;
     if (!s?.view || s.referencePicker || conflict(s) || draftComposition(s)) return;
     if (pane !== "guide" && s.focusReplyAfterTurn?.retryId) s.focusReplyAfterTurn = false;
+    rememberReviewPosition(s);
+    syncDialogueScroll(s);
     s.pane = pane;
+    if (pane === "guide" || pane === "review") s.area = pane === "guide" ? "conversation" : "review";
+    if (pane === "review") s.reviewReading.intent = "review";
     if (pane === "draft" || pane === "context") s.reader = pane;
     if (pane === "todo" && !compact.matches) s.todosOpen = true;
     render(s);
     if (!dialog.open) return;
     if (pane === "guide") (reply.disabled ? guideScroll : reply).focus({ preventScroll: true });
+    else if (pane === "review") reviewScroll.focus({ preventScroll: true });
     else if (pane === "todo") {
       [...todoList.querySelectorAll("[data-outline-todo-id]")].find(row => row.dataset.outlineTodoId === s.selectedTodoId)?.focus();
     } else if (pane === "context") controls["correct-context"].focus();
@@ -3861,6 +4321,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     clearReadingEvidence(s);
     clearTimeout(s.reading.saveTimer);
     clearTimeout(s.reading.pulseTimer);
+    clearTimeout(s.reviewReading.sampleTimer);
     for (const target of [dialogueJump, ...unreadBadges]) target?.classList.remove("outline-unread-pulse");
     current = undefined;
     dialogueJump.hidden = true;
@@ -3884,6 +4345,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
 
   function suspend(s) {
     if (!dialog.open) return;
+    rememberReviewPosition(s);
     persistReading(s);
     clearReadingEvidence(s);
     clearReviewMeasure();
@@ -3906,11 +4368,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
       return;
     }
     const s = current = {
-      entry, restore, pane: "guide", reader: "draft", selected: new Set(),
+      entry, restore, pane: "guide", area: "conversation", reader: "draft", selected: new Set(),
       todosOpen: true, sectionsExpanded: false, expandedSectionGroups: new Set(),
       raw: "", readSerial: 0, scopeLabels: new Map(), targetSerial: 0, turns: [], localTurns: [], liveResponses: new Map(),
       supersededHistoryIds: new Set(), missingHistoryRecords: new Set(),
-      dialogueScroll: dialogueScrollState(), reading: outlineReadingState(),
+      dialogueScroll: dialogueScrollState(), reading: outlineReadingState(), reviewReading: outlineReadingState(),
+      reviewArrivals: new Set(), reviewDiagnostics: new Map(),
       ideaHistoryOpen: new Set(), failedTodoStarts: new Set(), expandedReviewItems: new Set(), expandedTodoEvidence: new Map(),
       editorNodes: new Map(), fieldEdits: new Map()
     };
@@ -3922,7 +4385,7 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     render(s);
     try {
       const result = await call("start", {
-        path: entry.path, buffer: entry.buffer, item_review: true, auto_continue: true, defer_history: true
+        path: entry.path, buffer: entry.buffer, item_review: true, auto_continue: true, defer_history: true, separate_review: true
       });
       if (!live(s)) return;
       snapshot(s, result);
@@ -4015,6 +4478,45 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   referenceBack.addEventListener("click", () => { if (current?.referencePicker) backFromReferencePicker(current); });
   referenceUse.addEventListener("click", applyReferenceChoices);
   views.forEach(control => control.addEventListener("click", () => select(control.dataset.outlineView)));
+  function chooseArea(area) {
+    const s = current;
+    if (!s?.view || s.referencePicker || conflict(s) || draftComposition(s)) return;
+    rememberReviewPosition(s);
+    syncDialogueScroll(s);
+    s.area = area;
+    s.pane = area === "review" ? "review" : "guide";
+    if (area === "review") s.reviewReading.intent = "review";
+    render(s);
+    if (area === "review") restoreReviewPosition(s);
+  }
+  for (const [area, tab] of Object.entries(areaTabs)) {
+    tab.addEventListener("click", () => chooseArea(area));
+    tab.addEventListener("keydown", event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = event.key === "Home" ? "conversation" : event.key === "End" ? "review" :
+        area === "conversation" ? "review" : "conversation";
+      chooseArea(next);
+      areaTabs[next].focus({ preventScroll: true });
+    });
+  }
+  for (const direction of ["prev", "next", "jump"]) {
+    element("outline-review-" + direction).addEventListener("click", () => {
+      if (current) selectReviewResult(current, direction === "jump" ? "unread" : direction);
+    });
+  }
+  reviewScroll.addEventListener("wheel", () => {
+    if (current) current.reviewReading.selected = null;
+  }, { passive: true });
+  reviewScroll.addEventListener("scroll", () => {
+    const s = current;
+    if (!s || !reviewGeometry()) return;
+    s.reviewReading.intent = "review";
+    rememberReviewPosition(s);
+    updateReviewReading(s);
+    scheduleReadingSave(s);
+  }, { passive: true });
   controls["toggle-todo"].addEventListener("click", () => {
     if (!current) return;
     current.todosOpen = !current.todosOpen;
@@ -4173,9 +4675,22 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     if (handoff?.retryId && ![reply, dialog, composerPending].includes(event.target) &&
         event.target.dataset?.outlineRetryId !== handoff.retryId) current.focusReplyAfterTurn = false;
   });
-  reply.addEventListener("compositionstart", () => { if (current) current.composingReply = true; });
-  reply.addEventListener("compositionend", () => { if (current) current.composingReply = false; });
-  reply.addEventListener("input", () => { if (current) render(current); });
+  reply.addEventListener("compositionstart", () => {
+    if (!current) return;
+    current.composingReply = true;
+    rememberReplyWork(current);
+  });
+  reply.addEventListener("compositionend", () => {
+    if (!current) return;
+    current.composingReply = false;
+    rememberReplyWork(current);
+    render(current);
+  });
+  reply.addEventListener("input", () => {
+    if (!current) return;
+    rememberReplyWork(current);
+    render(current);
+  });
   draft.addEventListener("pointerup", () => trackCaret(current));
   draft.addEventListener("keyup", event => {
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) {
@@ -4207,6 +4722,16 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
   controls.propose.addEventListener("click", () => submitReply());
   controls["omit-opinion"].addEventListener("click", () => submitReply(true));
   controls["cancel-opinion"].addEventListener("click", () => { if (current) closeOpinion(current, true); });
+  controls["start-applied-review"].addEventListener("click", () => {
+    const state = current?.appliedReview?.active;
+    if (state?.can_start && !controls["start-applied-review"].disabled)
+      perform("start-applied-review", { review_id: state.id });
+  });
+  controls["cancel-applied-review"].addEventListener("click", () => {
+    const state = current?.appliedReview?.active;
+    if (state) perform("cancel-applied-review", { review_id: state.id });
+  });
+  controls["review-full-outline"].addEventListener("click", () => perform("reevaluate"));
   controls["review-current-items"].addEventListener("click", () => perform("review-items", { mode: "current" }));
   controls["review-changed-items"].addEventListener("click", () => perform("review-items", { mode: "changed" }));
   controls.preview.addEventListener("click", async () => {
@@ -4403,7 +4928,12 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     event.preventDefault();
     action();
   });
-  compact.addEventListener("change", () => { if (current) render(current); });
+  compact.addEventListener("change", () => {
+    if (!current) return;
+    if (["guide", "review"].includes(current.pane))
+      current.pane = current.area === "review" ? "review" : "guide";
+    render(current);
+  });
   document.addEventListener("visibilitychange", () => {
     const s = current;
     if (s) {

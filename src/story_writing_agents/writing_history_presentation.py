@@ -15,6 +15,7 @@ from .writing_outline import decode_outline_full_review_display
 from .writing_ui_text import display_notice, response_metadata_payload, role_label
 from .writing_history import (
     HistoryDetail, HistoryEntry, HistoryEvent, HistoryPage, HistoryReadIssue, HistoryWarning, is_local_outline_display,
+    outline_review_request_sha256,
 )
 
 
@@ -782,7 +783,7 @@ def outline_dialogue_turn(
             review_kind = "applied-review"
         elif detail.entry.activity == "outline_review" and request.get("purpose") == "review":
             review_kind = "full-review"
-        elif detail.entry.activity == "outline_guide" and action_kind == "review_items":
+        elif detail.entry.activity == "outline_guide" and request.get("purpose") == "guide" and action_kind == "review_items":
             review_kind = "legacy-applied-review" if isinstance(action_proposal, str) else "item-review"
     accepted_key = accepted_work_key or work_key
     output_work_key = accepted_key if (
@@ -790,18 +791,33 @@ def outline_dialogue_turn(
         and accepted_key.startswith(("todo:", "scope:")) and accepted_key != "scope:overall"
     ) else None
     review = None
-    if (
-        detail.entry.status == "completed" and detail.entry.agent_id == PLOT_ARCHITECT
-        and detail.entry.activity == "outline_review" and request.get("purpose") == "review"
-        and plot_accepted is True and work_key == "evaluation" and displayed_response
+    applied_review = None
+    review_accepted = plot_accepted is True and detail.entry.status == "completed"
+    recorded_summary = (
+        review_accepted and bool(message and message.strip()) and question is None
         and response.get("displayed_local_notice") is False
-    ):
+    )
+    if review_kind == "full-review" and work_key == "evaluation" and recorded_summary:
         try:
-            review = decode_outline_full_review_display(
+            checked = decode_outline_full_review_display(
                 response.get("outline_review_display"), detail.entry.record_id,
-            ).payload()
+            )
+            digest = (outline_review_request_sha256(request) if "sources" in request
+                      else request.get("outline_draft_sha256"))
+            if checked.outline_sha256 == digest:
+                review = checked.payload()
         except ValueError:
             pass
+    if review_kind == "full-review":
+        review_accepted = review is not None or (
+            work_key == "evaluation" and recorded_summary and "outline_review_display" not in response
+        )
+    elif review_kind in ("item-review", "legacy-applied-review"):
+        review_accepted = work_key == "item-review" and recorded_summary
+    elif review_kind == "applied-review":
+        if review_accepted and isinstance(response.get("outline_applied_review"), dict):
+            applied_review = response["outline_applied_review"]
+        review_accepted = applied_review is not None
     return {
         "id": detail.entry.record_id, "work_key": work_key,
         "output_work_key": output_work_key,
@@ -816,12 +832,11 @@ def outline_dialogue_turn(
         "action": action_kind if isinstance(action_kind, str) else None,
         "action_proposal_id": action_proposal if isinstance(action_proposal, str) else None,
         "proposal_id": proposal_id,
-        **({"review_kind": review_kind, "review_accepted": plot_accepted is True and detail.entry.status == "completed"}
-           if review_kind is not None else {}),
+        **({"review_kind": review_kind, "review_accepted": review_accepted} if review_kind is not None else {}),
+        **({"review_notice": displayed_response}
+           if review_kind is not None and response.get("displayed_local_notice") is True else {}),
         **({"review": review} if review is not None else {}),
-        **({"applied_review": response["outline_applied_review"]}
-           if review_kind == "applied-review" and plot_accepted is True
-           and detail.entry.status == "completed" and isinstance(response.get("outline_applied_review"), dict) else {}),
+        **({"applied_review": applied_review} if applied_review is not None else {}),
     }
 
 

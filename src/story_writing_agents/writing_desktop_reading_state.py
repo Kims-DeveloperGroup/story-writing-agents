@@ -55,27 +55,45 @@ def _anchor(value: object) -> dict[str, object] | None:
     return result
 
 
-def _state(value: dict[str, object]) -> dict[str, object]:
+def _position(value: dict[str, object]) -> dict[str, object]:
     unread = value.get("unread")
     if isinstance(unread, list):
         keys = list(dict.fromkeys(item for item in unread if _key(item)))[:_MAX_UNREAD]
     else:
         keys = []
-    return {"unread": keys, "anchor": _anchor(value.get("anchor")), "width": _number(value.get("width"), 1, 16384)}
+    return {"unread": keys, "anchor": _anchor(value.get("anchor"))}
+
+
+def _state(value: dict[str, object]) -> dict[str, object]:
+    result = {**_position(value), "width": _number(value.get("width"), 1, 16384)}
+    if isinstance(review := value.get("review"), dict):
+        result["review"] = _position(review)
+    return result
+
+
+def _valid_position(value: dict[str, object]) -> bool:
+    unread = value.get("unread")
+    anchor = value.get("anchor")
+    return (
+        isinstance(unread, list) and len(unread) <= _MAX_UNREAD and all(_key(item) for item in unread)
+        and (anchor is None or _anchor(anchor) == anchor)
+    )
 
 
 def _valid_write(value: object) -> dict[str, object] | None:
-    if not isinstance(value, dict) or value.keys() != {"unread", "anchor", "width"}:
+    required = {"unread", "anchor", "width"}
+    if not isinstance(value, dict) or not required <= value.keys() <= required | {"review"}:
         return None
-    unread = value["unread"]
-    if not isinstance(unread, list) or len(unread) > _MAX_UNREAD or not all(_key(item) for item in unread):
+    if not _valid_position(value):
         return None
-    result = _state(value)
     # A corrupt or unknown value from the bridge must not replace a good file.
-    if (value["anchor"] is not None and result["anchor"] != value["anchor"]
-            or value["width"] is not None and result["width"] is None):
+    if value["width"] is not None and _number(value["width"], 1, 16384) is None:
         return None
-    return result
+    if "review" in value:
+        review = value["review"]
+        if not isinstance(review, dict) or review.keys() != {"unread", "anchor"} or not _valid_position(review):
+            return None
+    return _state(value)
 
 
 @contextmanager

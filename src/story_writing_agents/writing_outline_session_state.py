@@ -800,6 +800,8 @@ def _dialogue_detail(
     request, response = detail.request or {}, detail.response or {}
     action = request.get("action")
     submitted = {"purpose": request.get("purpose")}
+    if request.get("purpose") == "review":
+        submitted["outline_draft_sha256"] = request.get("outline_draft_sha256")
     if author is not None:
         submitted["answer" if request.get("answer") is not None else "directive"] = author
     if type(action) is dict:
@@ -813,6 +815,8 @@ def _dialogue_detail(
         source = response.get("displayed")
         if type(source) is dict:
             displayed = {key: _history_text_if_valid(source.get(key)) for key in ("message", "question")}
+            if source.get("question") is not None and displayed["question"] is None:
+                displayed = None
         elif text := _history_text_if_valid(response.get("text")):
             displayed = {"message": text}
     projected = {
@@ -820,9 +824,13 @@ def _dialogue_detail(
         "displayed": displayed,
         "displayed_local_notice": response.get("displayed_local_notice"),
     }
-    review = response.get("outline_review_display")
-    if type(review) is dict and ref is not None and ref.plot_accepted and ref.work_key == "evaluation":
-        projected["outline_review_display"] = deepcopy(review)
+    if (
+        "outline_review_display" in response and ref is not None
+        and ref.plot_accepted and ref.work_key == "evaluation"
+    ):
+        review = response["outline_review_display"]
+        # An invalid structured result must not look like an older summary-only result.
+        projected["outline_review_display"] = deepcopy(review) if type(review) is dict else None
     if (
         ref is not None and ref.plot_accepted and ref.execution_kind == "applied-review"
         and _focused_review_matches(detail, ref, request)

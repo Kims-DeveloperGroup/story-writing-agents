@@ -762,11 +762,28 @@ def _outline_section_projection(section: str, value: dict[str, object] | None) -
     if value is None:
         return None
     if section == "request":
-        return {name: value[name] for name in ("purpose", "answer_id", "answer", "directive", "action") if name in value}
+        projected = {name: value[name] for name in ("purpose", "answer_id", "answer", "directive", "action")
+                     if name in value}
+        if (digest := outline_review_request_sha256(value)) is not None:
+            projected["outline_draft_sha256"] = digest
+        return projected
     return {name: value[name] for name in (
         "text", "message", "displayed", "displayed_local_notice", "outline_review_display",
         "outline_applied_review",
     ) if name in value}
+
+
+def outline_review_request_sha256(request: dict[str, object]) -> str | None:
+    """Return the exact runtime draft digest offered to a recorded full review."""
+    sources = request.get("sources")
+    if request.get("purpose") != "review" or not isinstance(sources, list):
+        return None
+    drafts = [item for item in sources if isinstance(item, dict) and item.get("path") == "outline/draft"
+              and item.get("writer_selected") is False]
+    if len(drafts) != 1:
+        return None
+    digest = drafts[0].get("sha256")
+    return digest if isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) else None
 
 
 def is_local_outline_display(

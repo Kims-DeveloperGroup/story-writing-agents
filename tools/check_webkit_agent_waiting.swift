@@ -136,6 +136,156 @@ private struct AuthorFixture {
     }
 }
 
+private struct ReviewContinuityFixture {
+    let work = "todo:fixture-review-work"
+    let id = "fixture-focused-review"
+    let scopes = ["intent", "characters", "plot"]
+    let labels = ["창작 의도", "인물", "전개"]
+    let values = ["A keeper protects the harbour record.", "Mara risks losing the ledger.", "The storm blocks the only exit."]
+    var applications: [[String: Any]] = []
+    var pending: String?
+    var settled: [String: Any]?
+    var queuedEvaluation = false
+    var focusedRuns = 0
+    var wholeRuns = 0
+    var protectedWork: String?
+    var heldCompletion = false
+    var revision = 1
+    var stateRevision = 1
+    var hasProposal = true
+    var reviewStatus: String?
+    var reviewAttempt: String?
+
+    private var next: Int { applications.count }
+    private var null: NSNull { NSNull() }
+    private var requestID = ""
+    private var digest: String { String(repeating: String(revision), count: 64) }
+    private var results: [[String: Any]] {
+        guard let reviewStatus, let last = applications.last else { return [] }
+        let changes = applications.flatMap { $0["changes"] as? [String] ?? [] }
+        let complete = reviewStatus == "complete"
+        let findings: [[String: Any]] = complete ? changes.enumerated().map { index, scope in
+            ["scope": scope, "assessment": "effect", "reason": "Fixture focused finding: \(labels[index])",
+             "after_quote": values[index], "before_quote": null, "connections": [], "pending_connections": []]
+        } : []
+        return [["id": id, "proposal_id": last["proposal_id"]!, "work_key": work, "draft_revision": revision,
+                 "draft_sha256": digest, "status": reviewStatus, "record_id": complete ? "fixture-focused-record" as Any : null,
+                 "attempt_id": reviewAttempt as Any? ?? null, "findings": findings, "applications": applications,
+                 "changes": changes, "reverted_scopes": [], "reverted_assessment": null, "unresolved": [],
+                 "completed_todo_id": null, "reason": null]]
+    }
+
+    func draft(_ original: String) -> String {
+        ([original] + values.prefix(next)).joined(separator: "\n\n")
+    }
+
+    func project(_ snapshot: inout [String: Any]) {
+        guard var outline = snapshot["outline"] as? [String: Any] else { return }
+        let running = pending == "review-applied-edit"
+        let waiting = reviewStatus == "queued" && hasProposal
+        var active: Any = null
+        if let last = applications.last, reviewStatus == "queued" {
+            active = ["id": id, "proposal_id": last["proposal_id"]!, "work_key": work, "revision": revision,
+                      "attempt_id": running ? reviewAttempt as Any? ?? null : null,
+                      "state": running ? "running" : waiting ? "waiting-for-proposal" : "queued",
+                      "awaited_scope": waiting && !running ? scopes[next] as Any : null,
+                      "can_start": pending == nil] as [String: Any]
+        }
+        snapshot["pending"] = pending as Any? ?? null
+        snapshot["request_id"] = pending == nil ? null : requestID as Any
+        snapshot["accepted"] = pending != nil
+        snapshot["settled_request"] = settled as Any? ?? null
+        snapshot["progress"] = pending == nil ? null : ["elapsed_seconds": 1, "reasoning_observed": true, "activity": "Fixture request running"] as [String: Any]
+        snapshot["work_key"] = heldCompletion ? "scope:overall" : work
+        snapshot["held_completion_work_key"] = heldCompletion ? work as Any : null
+        snapshot["queued_review"] = queuedEvaluation ? "reevaluate" as Any : null
+        snapshot["applied_review"] = ["active": active, "results": results]
+        snapshot["writer_submission"] = null
+        outline["revision"] = revision
+        outline["state_revision"] = stateRevision
+        outline["draft_sha256"] = digest
+        outline["current_todo_id"] = heldCompletion ? null : "fixture-review-work" as Any
+        outline["current_section"] = heldCompletion ? null : "intent" as Any
+        outline["recommended_todo_id"] = heldCompletion ? "fixture-next-work" as Any : null
+        outline["todos"] = [
+            ["id": "fixture-review-work", "task": "Clarify Mara’s decision", "scope": "intent",
+             "status": heldCompletion ? "completed" : "open", "importance": "required", "related_sections": ["characters"], "actions": ["complete"]],
+            ["id": "fixture-next-work", "task": "Next work has not started", "scope": "plot",
+             "status": "open", "importance": "required", "related_sections": [], "actions": ["start"]]
+        ]
+        outline["scope_labels"] = Dictionary(uniqueKeysWithValues: zip(scopes, labels))
+        outline["item_review"] = ["current": ["intent", "characters"], "changed": ["intent", "characters"], "results": []] as [String: Any]
+        outline["needs_initial_evaluation"] = false
+        outline["evaluation_state"] = "current"
+        outline["guidance"] = null
+        outline["history_refs"] = history().map { ["record_id": $0["id"]!, "work_key": work, "plot_accepted": true] }
+        outline["proposed_edit"] = hasProposal ? ["id": "fixture-proposal-\(next + 1)", "section": scopes[next],
+            "basis_revision": revision, "basis_sha256": digest, "kind": "append", "message": "다음 문안",
+            "replacement": values[next], "original": ""] as [String: Any] : null
+        snapshot["outline"] = outline
+    }
+
+    func history() -> [[String: Any]] {
+        (1...9).reversed().map { number in
+            ["id": "fixture-conversation-\(number)", "phase": "outline_guide", "work_key": work,
+             "text": "Earlier writer question \(number).", "response": String(repeating: "The harbour holds a secret. ", count: 25),
+             "state": "completed", "accepted": true, "plot_accepted": true]
+        }
+    }
+
+    mutating func request(_ operation: String, args: [String: Any]) -> Bool {
+        if operation == "view" {
+            protectedWork = args["protected_work_key"] as? String
+            return true
+        }
+        guard args["revision"] as? Int == revision, args["state_revision"] as? Int == stateRevision else { return false }
+        let prior = pending
+        switch operation {
+        case "apply-edit":
+            guard pending == nil, hasProposal, args["review_items"] as? Bool == true,
+                  args["proposal_id"] as? String == "fixture-proposal-\(next + 1)" else { return false }
+            revision += 1
+            applications.append(["proposal_id": args["proposal_id"]!, "draft_revision": revision,
+                                 "draft_sha256": digest, "changes": [scopes[next]]])
+            hasProposal = false
+            reviewStatus = "queued"
+            pending = next == values.count ? "review-applied-edit" : "continue-applied-edit"
+        case "start-applied-review":
+            guard pending == nil, reviewStatus == "queued", args["review_id"] as? String == id else { return false }
+            pending = "review-applied-edit"
+        case "reevaluate":
+            if pending == nil { pending = operation; wholeRuns += 1 }
+            else { queuedEvaluation = true }
+        case "cancel-queued-review":
+            guard queuedEvaluation else { return false }
+            queuedEvaluation = false
+        default: return false
+        }
+        stateRevision += 1
+        if prior == nil && pending != nil { requestID = "fixture-review-call-\(stateRevision)" }
+        if pending == "review-applied-edit" && reviewAttempt == nil {
+            reviewAttempt = requestID
+            focusedRuns += 1
+        }
+        return true
+    }
+
+    mutating func advance() -> Bool {
+        guard let pending else { return false }
+        settled = ["request_id": requestID, "operation": pending, "accepted": true, "responses": [], "error": null]
+        switch pending {
+        case "continue-applied-edit": hasProposal = true
+        case "review-applied-edit":
+            reviewStatus = "complete"
+            heldCompletion = protectedWork == work
+        default: break
+        }
+        self.pending = nil
+        stateRevision += 1
+        return true
+    }
+}
+
 // Run production WKWebView assets behind a deterministic, held-response bridge.
 final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let entry: URL
@@ -164,6 +314,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var authorReviewResults: [[String: Any]] = []
     var pendingAuthorReview: (result: [String: Any], scopes: [String], complete: String?, sourceRevision: Int)?
     var authorProposalStatus = "pending"
+    private var reviewContinuity: ReviewContinuityFixture?
     var workSelectionFixture: Bool { scenario == "outline-work-selection" }
     var inlineRetryFixture: Bool { ["outline-inline-retry-pointer", "outline-inline-retry-keyboard"].contains(scenario) }
     var shortcutFixture: Bool { scenario.hasPrefix("shortcut-") }
@@ -386,12 +537,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var readingQuestion = ""
     var readingResponses: [[String: Any]] {
         (1...3).map { index in
-            let title = ["Item review", "Overall review", "Next work guide"][index - 1]
+            let title = ["Scene question", "Character discussion", "Next work guide"][index - 1]
             let paragraphs = (1...12).map {
                 "Paragraph \($0): Compare Mara’s choice with the consequences and the stakes for the harbour."
             }
             return ["record_id": "reading-\(index)", "response_id": "live-reading-\(index)",
-                    "phase": index == 2 ? "outline_review" : "outline_guide",
+                    "phase": "outline_guide",
                     "response": ([title] + paragraphs).joined(separator: "\n\n"),
                     "response_metadata": ["model": "Fixture", "effort": "Low", "elapsed": "1s",
                                           "input_tokens": "100", "output_tokens": "50"]]
@@ -399,6 +550,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
     init(entry: URL, output: URL, scenario: String, theme: String, width: Int, height: Int) {
         self.entry = entry; self.output = output; self.scenario = scenario; self.theme = theme; self.width = width; self.height = height
+        if scenario.hasPrefix("outline-review-continuity") { reviewContinuity = ReviewContinuityFixture() }
         if ["outline-structured-editor", "outline-structured-small", "outline-work-selection"].contains(scenario) {
             let fixture = AuthorFixture(showsWorkEvidence: scenario == "outline-work-selection")
             author = fixture
@@ -431,7 +583,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         window.contentView = web
         web.autoresizingMask = [.width, .height]
         if scenario != "outline-work-selection" { window.orderFront(nil) }
-        if sectionFixture || inlineRetryFixture || shortcutFixture || archiveFixture || checkingMessageReading ||
+        if sectionFixture || inlineRetryFixture || shortcutFixture || archiveFixture || checkingMessageReading || reviewContinuity != nil ||
             (author != nil && scenario != "outline-work-selection") {
             app.activate(ignoringOtherApps:true)
             window.makeKeyAndOrderFront(nil)
@@ -439,7 +591,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
         web.navigationDelegate = self
         web.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (scenario.hasSuffix("-live-input") ? 180 : 30)) {
             if self.author != nil { print("author stage", self.authorMilestone, "bridge requests", self.keys) }
             print("fixture timeout"); exit(2)
         }
@@ -603,6 +755,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             state["history_refs"] = refs
             snapshot["outline"] = state
         }
+        reviewContinuity?.project(&snapshot)
         return snapshot
     }
     func refreshAdvice(index: Int) {
@@ -647,6 +800,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             self.web.evaluateJavaScript(self.author == nil ? "window.fixtureDone = \(serial)" : "window.authorFixtureAck(\(serial))")
         }
         switch command {
+        case "review-continuity-advance" where reviewContinuity != nil:
+            guard reviewContinuity?.advance() == true else { print("no controlled review request to settle"); exit(2) }
+            done()
+        case "review-continuity-observe" where reviewContinuity != nil:
+            guard let fixture = reviewContinuity else { exit(2) }
+            let report: [String: Any] = ["focusedRuns": fixture.focusedRuns, "wholeRuns": fixture.wholeRuns,
+                                         "protectedWork": fixture.protectedWork as Any? ?? NSNull()]
+            guard let json = try? JSONSerialization.data(withJSONObject: report) else { exit(2) }
+            web.evaluateJavaScript("window.fixtureReview = " + String(decoding: json, as: UTF8.self)) { _, _ in done() }
         case "resize":
             guard let width = data["width"] as? Int, let height = data["height"] as? Int else { exit(2) }
             window.setContentSize(NSSize(width:width,height:height))
@@ -785,7 +947,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "fixture", let data = message.body as? [String:Any] {
             if let next = data["phase"] as? String { phase = next }
-            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture || archiveFixture ||
+            else if sectionFixture || author != nil || inlineRetryFixture || shortcutFixture || archiveFixture || reviewContinuity != nil ||
                         checkingMessageReading { fixtureCommand(data) }
             if data["acceptDialogue"] as? Bool == true { dialogueAccepted = true }
             if data["publishReadingHistory"] as? Bool == true { readingHistory = true }
@@ -869,6 +1031,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             reply["result"] = ["paths": shortcutFixture ? ["manuscript/chapter-01.md"] : [], "specialists": [["id":"execution_specialist","label":"Execution Specialist"]]]
         case "editor-outline":
             if let action = args["operation"] as? String { keys["outline."+action, default:0] += 1 }
+            if reviewContinuity != nil, let operation = args["operation"] as? String,
+               ["apply-edit", "start-applied-review", "reevaluate", "cancel-queued-review", "view"].contains(operation) {
+                let arguments = args["arguments"] as? [String: Any] ?? [:]
+                guard reviewContinuity?.request(operation, args: arguments) == true else {
+                    print("unexpected review continuity request", operation, arguments); exit(2)
+                }
+                reply["result"] = state()
+                receive(reply)
+                return
+            }
             switch args["operation"] as? String {
             case "start":
                 if scenario == "outline-sections-recovery" { recovering = true }
@@ -877,6 +1049,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     guard arguments["item_review"] as? Bool == true, arguments["auto_continue"] as? Bool == true else {
                         print("missing WebKit item review or automatic continuation opt-in"); exit(2)
                     }
+                }
+                if reviewContinuity != nil, (args["arguments"] as? [String: Any])?["separate_review"] as? Bool != true {
+                    print("missing WebKit separate review opt-in", args); exit(2)
                 }
                 reply["result"] = state()
             case "preview": preview = true; reply["result"] = state()
@@ -893,6 +1068,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                         "reason": available ? NSNull() as Any : author == nil ? "기존 개요 형식입니다." : AuthorFixture.fallbackReason,
                         "problem_scope": available ? NSNull() as Any : "overall",
                         "revision": revision, "state_revision": stateRevision, "nodes": projection?.nodes ?? []]
+                    if let fixture = reviewContinuity {
+                        document["buffer"] = fixture.draft(outline)
+                        document["revision"] = fixture.revision
+                        document["state_revision"] = fixture.stateRevision
+                    }
                 }
                 reply["result"] = document
             case let operation? where author != nil && ["edit-structured", "edit"].contains(operation):
@@ -1031,8 +1211,12 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 keys["outline-reading.load", default: 0] += 1
                 reply["result"] = ["state": readingState as Any? ?? NSNull()]
             } else if let snapshot = incoming as? [String: Any],
-                      Set(snapshot.keys) == ["unread", "anchor", "width"],
-                      snapshot["unread"] is [String] {
+                      ["unread", "anchor", "width"].allSatisfy({ snapshot[$0] != nil }),
+                      Set(snapshot.keys).isSubset(of: ["unread", "anchor", "width", "review"]),
+                      snapshot["unread"] is [String],
+                      snapshot["review"] == nil || (snapshot["review"] as? [String: Any]).map({
+                          Set($0.keys) == ["unread", "anchor"] && $0["unread"] is [String]
+                      }) == true {
                 keys["outline-reading.save", default: 0] += 1
                 readingState = snapshot
                 reply["result"] = ["saved": true]
@@ -1040,7 +1224,9 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 print("invalid fixture reading snapshot", args); exit(2)
             }
         case "editor-outline-dialogue":
-            if inlineRetryFixture {
+            if let fixture = reviewContinuity {
+                reply["result"] = ["turns": fixture.history(), "next_cursor": NSNull()]
+            } else if inlineRetryFixture {
                 var turns: [[String: Any]] = [
                     ["id": inlineRetryFailedRecord, "text": "The original failed question.",
                      "response": NSNull(), "error": inlineRetryError, "accepted": true,
@@ -1119,6 +1305,16 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 print("unexpected inline retry requests", keys); exit(2)
             }
             evidence["retry_arguments"] = arguments
+        }
+        if let fixture = reviewContinuity, !scenario.hasSuffix("-live-input") {
+            let three = scenario.hasSuffix("-three")
+            guard keys["outline.apply-edit"] == (three ? 3 : 2), fixture.focusedRuns == 1,
+                  keys["outline.start-applied-review", default: 0] == (three ? 0 : 1),
+                  keys["outline.reevaluate", default: 0] == (three ? 0 : 1),
+                  keys["outline.cancel-queued-review", default: 0] == (three ? 0 : 1), fixture.wholeRuns == 0,
+                  keys["outline.submit-reply", default: 0] == 0, keys["outline.start-todo", default: 0] == 0 else {
+                print("unexpected review continuity bridge requests", keys); exit(2)
+            }
         }
         guard let json = try? JSONSerialization.data(withJSONObject: evidence, options: [.prettyPrinted, .sortedKeys]) else {
             print("invalid observations", value); exit(2)
@@ -1467,6 +1663,11 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const first = () => observe().then(snapshot => snapshot.first_turns);
             const reply = q('#outline-reply'), target = q('#outline-opinion-target');
             const review = q('#outline-item-review');
+            async function enterReviewArea() {
+                const compact = q('[data-outline-view=review]');
+                click(visible(compact) ? compact : q('#outline-review-tab'));
+                await until(() => visible(q('#outline-review-panel')), 'review area');
+            }
             const evidenceControls = () => [...q('#outline-todo-evidence-entries').querySelectorAll('button')];
             function evidenceStates(expected, stage) {
                 const controls = evidenceControls();
@@ -1622,13 +1823,14 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const otherChange = lead + '/f:motivation';
             input(otherChange, '장부에는 이웃의 약속이 적혀 있다.');
             await expect({kind: 'set-field', key: otherChange, value: '장부에는 이웃의 약속이 적혀 있다.'});
-            await pane('guide');
+            await enterReviewArea();
             await until(() => visible(review) && visible(action('review-current-items')) && visible(action('review-changed-items')),
-                'two selectable review scopes above composer');
-            assert(box(review).bottom <= box(reply).top + 1 && (await plot()).length === 2, 'Local edits called Plot or obscured the composer');
+                'two selectable scopes in the review controls');
+            assert(!visible(reply) && !q('#outline-conversation-panel').contains(review) && (await plot()).length === 2,
+                'Review controls were mixed with the composer or local edits called Plot');
             const reviewDisclosure = q('#outline-item-review-scopes');
             const reviewHeading = reviewDisclosure.querySelector('summary');
-            const reviewScroll = q('#outline-guide-scroll');
+            const reviewScroll = q('#outline-review-scroll');
             const reviewChooserHeight = {closed: reviewScroll.clientHeight};
             await command('snapshot', {suffix:'review-choices'});
             click(reviewHeading);
@@ -1643,7 +1845,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                 changedScope.textContent.includes('핵심 주제') && !changedScope.textContent.includes('도달점'),
                 'Current-work range and changed-items range are missing their distinct targets');
             reviewChooserHeight.open = reviewScroll.clientHeight;
-            assert(reviewChooserHeight.closed > 0 && reviewChooserHeight.open > 0, 'Scope chooser hides transcript');
+            assert(reviewChooserHeight.closed > 0 && reviewChooserHeight.open > 0, 'Scope chooser hides review reading area');
             await command('snapshot', {suffix:'review-ranges'});
             click(reviewHeading);
             await until(() => !reviewDisclosure.open, 'close review ranges');
@@ -1684,7 +1886,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             await pane('draft');
             input(goal, '등대에서 장부를 옮기기로 한다.');
             await expect({kind: 'set-field', key: goal, value: '등대에서 장부를 옮기기로 한다.'});
-            await pane('guide');
+            await enterReviewArea();
             await until(() => {
                 const card = q('[data-outline-item-review-id="fixture-review-1"]');
                 return visible(card) && showsReviewState(card, goalReviewTitle, 'previous') && visible(review) && broaderPending();
@@ -3241,6 +3443,127 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             q('#editor-tools').click();
             const menu = await waitFor(()=>[...document.querySelectorAll('#editor-dropdown button')].find(b=>b.textContent.includes('전체 개요 작성')));
             menu.click();
+            if (scenario.startsWith("outline-review-continuity")) {
+                const action = name => q('[data-outline-action="'+name+'"]');
+                const ready = element => visible(element) && !element.disabled;
+                const pointer = (element, name) => {
+                    assert(ready(element), name+' is unavailable');
+                    element.click();
+                };
+                const conversation = q('#outline-conversation-panel'), review = q('#outline-review-panel');
+                const scroll = q('#outline-guide-scroll'), reply = q('#outline-reply');
+                const now = action('start-applied-review');
+                const results = q('#outline-review-results');
+                assert(innerWidth===expectedWidth&&innerHeight===expectedHeight&&document.documentElement.dataset.theme===expectedTheme,
+                       'Unexpected review fixture window or theme');
+                assert(q('#outline-area-tabs').getAttribute('role')==='tablist'&&conversation.parentElement===review.parentElement,
+                       'The conversation and review are not independently selectable sibling areas');
+                let serial = 0;
+                const command = async name => {
+                    const id = ++serial;
+                    window.webkit.messageHandlers.fixture.postMessage({command:name,serial:id});
+                    await waitFor(()=>window.fixtureDone===id);
+                    return window.fixtureReview;
+                };
+                const observe = () => command('review-continuity-observe');
+                const advance = () => command('review-continuity-advance');
+                const area = async purpose => {
+                    const compact = q('[data-outline-view="'+(purpose==='review'?'review':'guide')+'"]');
+                    const control = visible(compact) ? compact : q('#outline-'+purpose+'-tab');
+                    pointer(control, purpose+' tab');
+                    await waitFor(()=>visible(purpose==='review'?review:conversation));
+                    assert(control.getAttribute('aria-controls')===(purpose==='review'?review.id:conversation.id),
+                           purpose+' tab is missing its panel association');
+                };
+                const apply = async () => {
+                    await area('conversation');
+                    pointer(await waitFor(()=>ready(action('apply-edit')) && action('apply-edit')), 'Apply');
+                };
+                const reviewLabels = () => q('#outline-review-applications').textContent;
+                const count = selector => q(selector).textContent.trim();
+                const unread = () => ['#outline-unread-count','#outline-tab-unread-count'].map(count).join('/');
+                const reviewUnread = () => ['#outline-review-unread-count','#outline-tab-review-unread-count'].some(id=>count(id)==='1');
+                const three = scenario.endsWith('-three');
+                await waitFor(()=>q('#outline-help').open&&!action('close').disabled);
+                if (ready(action('preview'))) {
+                    pointer(action('preview'), 'Draft preview');
+                    await waitFor(()=>!ready(action('preview')));
+                }
+                await apply();
+                await area('review');
+                await waitFor(()=>visible(now)&&now.disabled&&reviewLabels().includes('창작 의도'));
+                assert(action('review-current-items').disabled,'Manual review was selectable during the continuing Guide');
+                assert(!(await observe()).focusedRuns, 'The continuing Guide started a focused review');
+                if (!three) {
+                    pointer(action('review-full-outline'), 'Queue whole evaluation');
+                    await waitFor(()=>ready(action('cancel-queued-review')));
+                    assert(now.disabled, 'A queued evaluation changed Review now eligibility during Guide');
+                    pointer(action('cancel-queued-review'), 'Cancel the whole evaluation only');
+                    await waitFor(()=>!visible(action('cancel-queued-review'))&&visible(now));
+                    assert(!(await observe()).wholeRuns, 'A canceled queue entry executed a whole evaluation');
+                }
+                await advance();
+                await waitFor(()=>ready(now));
+                await apply();
+                await area('review');
+                await waitFor(()=>visible(now)&&now.disabled&&reviewLabels().includes('인물'));
+                await advance();
+                await waitFor(()=>ready(now));
+                assert(reviewLabels().includes('창작 의도')&&!reviewLabels().includes('전개'),
+                       'The pending third proposal was counted as an application');
+                assert(!(await observe()).focusedRuns, 'Two applications started review before the next selection');
+                assert(ready(action('review-current-items'))&&!visible(action('review-changed-items')),
+                       'The matching manual review scope did not offer exactly one independent action');
+                if (three) await apply();
+                else pointer(now, 'Review now');
+                await waitFor(()=>now.hidden&&q('#outline-review-reservation-status').textContent.includes('진행 중'));
+                await area('conversation');
+                assert((await observe()).focusedRuns===1,'Expected one focused review after the trigger');
+                if (!three) assert(visible(action('apply-edit')), 'Review now removed the pending third proposal');
+                if (scenario.endsWith('-live-input')) {
+                    reply.focus();
+                    window.outlineReviewFixture = {advance, observe};
+                    await new Promise(resolve=>window.finishOutlineReviewFixture=resolve);
+                    return {scenario,theme:expectedTheme,dimensions:[innerWidth,innerHeight],manualFixture:true};
+                }
+                const unsent = '아직 보내지 않은 문장';
+                await waitFor(()=>ready(reply) && scroll.scrollHeight>scroll.clientHeight+110);
+                reply.focus();
+                reply.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));
+                reply.value = unsent;
+                reply.setSelectionRange(2,4);
+                reply.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',data:unsent,isComposing:true}));
+                assert(action('guide').disabled,'The composer allowed send during the composition guard');
+                scroll.scrollTop = 100;
+                await waitFor(()=>Math.abs(scroll.scrollTop-100)<2);
+                const conversationTop = scroll.scrollTop;
+                const conversationUnread = unread();
+                let protectedWork = null;
+                for (let i=0;i<12&&!protectedWork;i++) {
+                    protectedWork = (await observe()).protectedWork;
+                    if (!protectedWork) await new Promise(resolve=>setTimeout(resolve,80));
+                }
+                assert(protectedWork==='todo:fixture-review-work','The composer did not protect its original work');
+                await advance();
+                await waitFor(()=>reviewUnread());
+                assert(visible(conversation)&&!visible(review)&&document.activeElement===reply&&reply.value===unsent&&
+                       reply.selectionStart===2&&reply.selectionEnd===4,'Late review changed the conversation composer, selection or tab');
+                const completion = q('#outline-reply-state').textContent;
+                assert(completion.includes('현재 작업 완료')&&completion.includes('다음 작업 이동을 보류'),
+                       'The held completion did not explain why the next work would wait');
+                assert(Math.abs(scroll.scrollTop-conversationTop)<2,'Late review changed the conversation reading position');
+                assert(unread()===conversationUnread&&!q('#outline-transcript').textContent.includes('Fixture focused finding'),
+                       'Focused review entered the conversation or changed its unread count');
+                reply.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:unsent}));
+                await area('review');
+                await waitFor(()=>results.querySelectorAll('.outline-review-entry').length===1);
+                assert(!visible(now)&&results.textContent.includes('Fixture focused finding')&&
+                       results.textContent.includes('전개')===three,'Accepted review displayed the wrong included applications');
+                const observed = await observe();
+                return {scenario,theme:expectedTheme,dimensions:[innerWidth,innerHeight],applications:three?3:2,
+                        focusedRuns:observed.focusedRuns,wholeRuns:observed.wholeRuns,composerPreserved:true,
+                        readingPreserved:true,conversationUnreadPreserved:true,protectedWork,syntheticComposition:true};
+            }
             if (scenario.startsWith("outline-sections")) {
                 await waitFor(()=>q('#outline-help').open&&!q('[data-outline-action=close]').disabled);
             }
@@ -3821,7 +4144,7 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
                     self.finishObservations(value)
                     return
                 }
-                if self.author != nil || self.inlineRetryFixture || self.shortcutFixture || self.archiveFixture {
+                if self.author != nil || self.inlineRetryFixture || self.shortcutFixture || self.archiveFixture || self.reviewContinuity != nil {
                     self.finishObservations(value)
                     return
                 }
