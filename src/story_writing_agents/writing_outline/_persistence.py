@@ -15,7 +15,7 @@ from ..writing_artifacts import (
 from ..writing_artifacts.outline_review import OutlineReviewError, validate_outline_review
 from ._applied_review import (
     MAX_APPLIED_REVIEWS, MAX_CHANGE_SOURCE, MAX_DRAFT_REQUESTS, MAX_EFFECT_CONNECTIONS, MAX_EFFECT_QUOTE,
-    AppliedConnection, AppliedEffect, AppliedReview, AppliedSource, PendingConnection, RequestedDraft,
+    AppliedApplication, AppliedConnection, AppliedEffect, AppliedReview, AppliedSource, PendingConnection, RequestedDraft,
 )
 from ._document import (
     ALL_SECTION_TITLES, REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text,
@@ -811,11 +811,13 @@ def _retry(value: object) -> OutlineRetry:
 
 
 def _requested_draft(value: object) -> RequestedDraft:
-    row = _object(value, *RequestedDraft.__dataclass_fields__)
+    row = _object(value, *(key for key in RequestedDraft.__dataclass_fields__
+                           if key != "routed_record_id" or isinstance(value, dict) and key in value))
     return RequestedDraft(
         _work_key(row["work_key"]), _scope(row["scope"], overall=False), _answer_id(row["answer_id"]),
         _text(row["quote"], limit=MAX_EFFECT_QUOTE * 4), _digest(row["scope_version"]), _digest(row["decision_version"]),
         _id(row["proposal_id"]), None if row["authority_record_id"] is None else _id(row["authority_record_id"]),
+        None if row.get("routed_record_id") is None else _id(row["routed_record_id"]),
     )
 
 
@@ -843,37 +845,70 @@ def _applied_effect(value: object) -> AppliedEffect:
     )
 
 
+def _applied_sources(value: object, *, limit: int = MAX_VIEWER_UTF8_BYTES) -> tuple[AppliedSource, ...]:
+    sources = []
+    for value in _list(value):
+        row = _object(value, *AppliedSource.__dataclass_fields__)
+        sources.append(AppliedSource(
+            _scope(row["scope"], overall=True), _text(row["before"], empty=True, limit=limit),
+            _text(row["after"], empty=True, limit=limit),
+        ))
+    return tuple(sources)
+
+
+def _applied_application(value: object) -> AppliedApplication:
+    row = _object(value, *AppliedApplication.__dataclass_fields__)
+    changes = tuple(_scope(scope, overall=True) for scope in _list(row["changes"]))
+    sources = _applied_sources(row["change_sources"], limit=MAX_CHANGE_SOURCE * 4)
+    if not changes or tuple(source.scope for source in sources) != changes or len(set(changes)) != len(changes):
+        raise ValueError("Invalid applied proposal effect source identity.")
+    return AppliedApplication(_id(row["proposal_id"]), _number(row["draft_revision"]), _digest(row["draft_sha256"]),
+                              changes, sources)
+
+
 def _applied_review(value: object) -> AppliedReview:
-    row = _object(value, *AppliedReview.__dataclass_fields__)
+    additive = ("applications", "awaited_scope", "awaited_proposal_id", "reverted_scopes")
+    row = _object(value, *(key for key in AppliedReview.__dataclass_fields__
+                           if key not in additive or isinstance(value, dict) and key in value))
+    proposal_id, revision, digest = _id(row["proposal_id"]), _number(row["draft_revision"]), _digest(row["draft_sha256"])
     changes = tuple(_scope(scope, overall=True) for scope in _list(row["changes"]))
     findings = tuple(_applied_effect(value) for value in _list(row["findings"]))
     unresolved = tuple(_scope(scope, overall=True) for scope in _list(row["unresolved"]))
-    verified = tuple(effect.scope for effect in findings)
-    sources = []
-    for value in _list(row["change_sources"]):
-        source = _object(value, *AppliedSource.__dataclass_fields__)
-        sources.append(AppliedSource(
-            _scope(source["scope"], overall=True),
-            _text(source["before"], empty=True, limit=MAX_CHANGE_SOURCE * 4),
-            _text(source["after"], empty=True, limit=MAX_CHANGE_SOURCE * 4),
-        ))
-    if tuple(source.scope for source in sources) != changes:
-        raise ValueError("Invalid applied review source identity.")
-    if (not changes or len(changes) != len(set(changes)) or len(verified) != len(set(verified))
-            or {effect.scope for effect in findings if effect.pending_connections} != set(verified) & set(unresolved)
-            or set((*verified, *unresolved)) != set(changes)):
+    reverted = tuple(_scope(scope, overall=True) for scope in _list(row.get("reverted_scopes", [])))
+    verified = {effect.scope for effect in findings}
+    sources = _applied_sources(row["change_sources"])
+    applications = (
+        tuple(_applied_application(item) for item in _list(row["applications"])) if "applications" in row else
+        (AppliedApplication(proposal_id, revision, digest, changes, sources),)
+    )
+    extent = tuple(dict.fromkeys(scope for application in applications for scope in application.changes))
+    if (tuple(source.scope for source in sources) != changes or not applications or extent != changes
+            or (applications[-1].proposal_id, applications[-1].draft_revision, applications[-1].draft_sha256)
+               != (proposal_id, revision, digest)
+            or any(a.draft_revision >= b.draft_revision for a, b in zip(applications, applications[1:]))
+            or len({app.proposal_id for app in applications}) != len(applications)):
+        raise ValueError("Invalid applied review lineage.")
+    if (not changes or len(changes) != len(set(changes)) or len(verified) != len(findings)
+            or {effect.scope for effect in findings if effect.pending_connections} != verified & set(unresolved)
+            or set(reverted) & (verified | set(unresolved))
+            or verified | set(unresolved) | set(reverted) != set(changes)
+            or any(source.before != source.after or sum(source.scope in app.changes for app in applications) < 2
+                   for source in sources if source.scope in reverted)):
         raise ValueError("Invalid applied review scopes.")
+    awaited_scope = None if row.get("awaited_scope") is None else _scope(row["awaited_scope"])
+    awaited_proposal_id = None if row.get("awaited_proposal_id") is None else _id(row["awaited_proposal_id"])
+    if (awaited_scope is None) != (awaited_proposal_id is None):
+        raise ValueError("Incomplete applied review wait authority.")
     return AppliedReview(
-        _id(row["id"]), _id(row["proposal_id"]), _work_key(row["work_key"]),
-        _number(row["draft_revision"]), _digest(row["draft_sha256"]), changes,
+        _id(row["id"]), proposal_id, _work_key(row["work_key"]), revision, digest, changes,
         _choice(row["status"], ("queued", "running", "complete", "partial", "failed", "interrupted")),
         None if row["record_id"] is None else _id(row["record_id"]),
         None if row["attempt_id"] is None else _id(row["attempt_id"]),
         _optional_text(row["reason"]), findings, unresolved,
         None if row["completed_todo_id"] is None else _todo_id(row["completed_todo_id"]),
-        None if row["decision_version"] is None else _digest(row["decision_version"]), tuple(sources),
+        None if row["decision_version"] is None else _digest(row["decision_version"]), sources,
         _choice(row["continuation_state"], ("ready", "running", "complete", "failed")),
-        _bool(row["originally_open_todo"]),
+        _bool(row["originally_open_todo"]), applications, awaited_scope, awaited_proposal_id, reverted,
     )
 
 
@@ -997,14 +1032,19 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
     history = {ref.record_id: ref for ref in refs}
     review_ids = {row.id for row in frame.applied_reviews}
     if len(review_ids) != len(frame.applied_reviews) or any(
-        row.proposal_id not in proposals or proposals[row.proposal_id].status != "applied"
-        or proposals[row.proposal_id].work_key != row.work_key or row.draft_revision > frame.draft_revision
+        any(app.proposal_id not in proposals or proposals[app.proposal_id].status != "applied"
+            or proposals[app.proposal_id].work_key != row.work_key for app in row.applications)
+        or row.draft_revision > frame.draft_revision
+        or row.awaited_proposal_id is not None and (
+            row.awaited_proposal_id not in proposals or proposals[row.awaited_proposal_id].work_key != row.work_key
+            or proposals[row.awaited_proposal_id].edit.section != row.awaited_scope
+        )
         or row.record_id is not None and (
             row.record_id not in history or history[row.record_id].execution_kind != "applied-review"
             or history[row.record_id].work_key != row.work_key
-            or any(row.record_id in (
+            or (row.status == "complete" and row.fully_reverted or any(row.record_id in (
                 effect.record_id, *(link.record_id for link in effect.connections)
-            ) for effect in row.findings) != history[row.record_id].plot_accepted
+            ) for effect in row.findings)) != history[row.record_id].plot_accepted
         )
         or any(record_id is not None and (
             record_id not in history or not history[record_id].plot_accepted
@@ -1018,7 +1058,13 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         row.proposal_id not in proposals or proposals[row.proposal_id].work_key != row.work_key
         or row.authority_record_id is not None and (
             row.authority_record_id not in history or history[row.authority_record_id].answer_id != row.answer_id
-            or not history[row.authority_record_id].plot_accepted
+            or row.routed_record_id is not None and history[row.authority_record_id].work_key != row.work_key
+            or row.routed_record_id is None and not history[row.authority_record_id].plot_accepted
+        )
+        or row.routed_record_id is not None and (
+            row.authority_record_id is None or row.routed_record_id not in history
+            or not history[row.routed_record_id].plot_accepted or history[row.routed_record_id].answer_id is not None
+            or history[row.routed_record_id].work_key != row.work_key
         )
         for row in frame.requested_drafts
     ):

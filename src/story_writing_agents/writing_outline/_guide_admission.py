@@ -20,7 +20,6 @@ _SCALARS = {
     "recommendation": None,
     "review_recommendation": None,
     "relationship_review": _INSUFFICIENT,
-    "requested_drafts": [],
 }
 GUIDE_SCALAR_EFFECTS = (*_SCALARS, "context_updates", "continuity_basis")
 _ROWS = (
@@ -77,8 +76,6 @@ def _effect_keys(
     active = {key for key in _SCALARS if reply.get(key) is not None}
     if prior_review_recommendation is not None and reply["review_recommendation"] is None:
         active.add("review_recommendation")
-    if not reply.get("requested_drafts"):
-        active.discard("requested_drafts")
     if reply["evaluation_request"]["kind"] == "none":
         active.discard("evaluation_request")
     # Focus, detail, intent and questions are one working-context projection.

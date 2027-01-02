@@ -26,9 +26,10 @@ from ..writing_artifacts.selection import (
 if TYPE_CHECKING:
     from ..writing_history import HistoryWarning
 from ._applied_review import (
-    MAX_APPLIED_REVIEWS, MAX_DRAFT_REQUESTS, AppliedEffect, AppliedReview, AppliedSource, PendingConnection,
-    RequestedDraft, accept_applied_connections, accepted_applied_effect, applied_task_evidence,
-    captured_applied_sources, covered_applied_relationship,
+    MAX_APPLIED_REVIEWS, MAX_DRAFT_REQUESTS, AppliedApplication, AppliedEffect, AppliedReview, AppliedSource,
+    PendingConnection, RequestedDraft, accept_applied_connections, accepted_applied_effect,
+    applied_task_evidence, bounded_applied_source, captured_applied_sources, combined_applied_sources,
+    covered_applied_relationship,
 )
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS
 from ._author_edit import EditorProjection, edit_author_value, project_editor
@@ -307,6 +308,7 @@ class _OutlineResult:
         if self.applied_review is not None:
             review = asdict(self.applied_review)
             del review["change_sources"]
+            review["applications"] = [application.lineage() for application in self.applied_review.applications]
             return {**response, "outline_applied_review": review}
         if guidance is None:
             return response
@@ -343,6 +345,14 @@ def _continuation_guidance(reply: dict[str, object], review: OutlineReviewState)
 
 
 @dataclass(frozen=True, slots=True)
+class _RoutedDraftProof:
+    work_key: str
+    answer_id: str
+    record_id: str | None
+    rows: tuple[tuple[str, str, str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _GuideDirection:
     evaluation_kind: str
     state_revision: int
@@ -351,6 +361,7 @@ class _GuideDirection:
     resolved_last_required: bool = False
     transition_input: str | None = None
     admission_notice: str | None = None
+    routed_draft_proof: _RoutedDraftProof | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1544,7 +1555,7 @@ class OutlineHelp:
         action: dict[str, object] | None = None, transition: OutlineTransition | None = None,
         inspection_scope: str | None = None, admission_notice: str | None = None,
         track_completion: bool = False, auto_guide: bool = False, original_answer_id: str | None = None,
-        entered_work_override: str | None = None,
+        entered_work_override: str | None = None, routed_draft_proof: _RoutedDraftProof | None = None,
     ) -> _GuideDirection | None:
         """Run a Plot turn under the caller's existing operation lease."""
         if transition is not None:
@@ -1594,6 +1605,10 @@ class OutlineHelp:
                 selected_references, selection_notices = self._selected_reference_snapshots()
                 if inspection_scope is not None and not is_current_scope(inspection_scope, self._structure):
                     inspection_scope = None
+                waiting_review = self._waiting_applied_review() if (
+                    self._applied_review_enabled and transition is None and answer is not None and not reevaluate
+                    and action_kind not in ("applied", "rejected")
+                ) else None
                 request = guide_request(
                     self._structure, self._text, related,
                     action["scope"] if action_kind == "continue_applied" else focus,
@@ -1606,12 +1621,13 @@ class OutlineHelp:
                     inspection_scope=inspection_scope, isolate_review=self._applied_review_enabled,
                     collect_requested_drafts=self._applied_review_enabled and transition is None
                     and action_kind not in ("applied", "rejected"),
+                    waiting_draft_scope=None if waiting_review is None else waiting_review.awaited_scope,
                 )
                 if answer_id is not None and transition is None and original_answer_id is None:
                     self._answers[answer_id] = answer
                     self._dialogue.append({"role": "author", "id": answer_id, "text": answer,
                                            "work_key": entered_work})
-                    if self._applied_review_enabled:
+                    if self._applied_review_enabled and waiting_review is None:
                         self._requested_drafts = ()
                     self._state_revision += 1
                 self._notice = None
@@ -1651,12 +1667,15 @@ class OutlineHelp:
                         self._admit_guide_result(result.response, request, units)
                     )
                     routing = None if reevaluate else reply["work_transition"]
+                    routed_proof = None
                     if held and not request.payload.get("isolated_review"):
                         # A retained provider thread saw results that were withheld.
                         self._retire_provider()
                     if routing is None:
                         if entered_work_override is not None:
                             reply = {**reply, "focus": None}
+                        routed_rows = () if transition is None else self._qualified_routed_drafts(transition, routed_draft_proof)
+                        withdrawn = self._withdraw_awaited_proposal(waiting_review, reply, answer)
                         self._record_guidance(
                             reply, focus, answer, full=reevaluate, action=action, proposal=proposal,
                             history_record_id=result.record_id, held=held, admission_notice=admission_notice,
@@ -1667,10 +1686,20 @@ class OutlineHelp:
                             self._pending_transitions.pop(entered_work, None)
                         accepted_work = self._guide_work_key(entered_work)
                         if self._applied_review_enabled and answer is not None and answer_id is not None and transition is None:
-                            self._confirm_requested_drafts(
-                                reply, accepted_work, answer_id, answer, result.record_id,
-                                proposal_id=None if proposal is None else proposal[0].id,
-                            )
+                            still_waiting = waiting_review is not None and self._awaited_proposal(waiting_review) is not None
+                            if withdrawn or proposal is not None or not still_waiting:
+                                self._confirm_requested_drafts(
+                                    reply, accepted_work, answer_id, answer, result.record_id,
+                                    proposal_id=None if proposal is None else proposal[0].id,
+                                )
+                            if waiting_review is not None and not withdrawn:
+                                active = self._awaited_proposal(waiting_review)
+                                if active is not None and active.id != waiting_review.awaited_proposal_id:
+                                    self._applied_reviews[waiting_review.proposal_id] = replace(
+                                        waiting_review, awaited_proposal_id=active.id,
+                                    )
+                        if routed_rows and proposal is not None and routed_draft_proof is not None:
+                            self._bind_routed_drafts(routed_draft_proof, routed_rows, proposal[0].id, result.record_id)
                         if result.record_id is not None:
                             self._history_refs = [
                                 replace(ref, plot_accepted=True,
@@ -1689,6 +1718,12 @@ class OutlineHelp:
                                 self._retire_first_guide_retries(revision, entered_work, active_id=retry_id)
                     else:
                         self._record_routing_facts(reply, answer)
+                        if self._applied_review_enabled and transition is None and answer is not None and answer_id is not None:
+                            offered = self._verified_draft_rows(reply, answer)
+                            if offered:
+                                routed_proof = _RoutedDraftProof(
+                                    routing["work_key"], answer_id, result.record_id, offered,
+                                )
                         if held:
                             self._notice = held_results_notice(held)
                     self._state_revision += 1
@@ -1704,6 +1739,7 @@ class OutlineHelp:
                             and self.view().required_remaining == 0,
                             None if routing is None else routing["continuation_input"],
                             held_results_notice(held) if routing is not None and held else admission_notice,
+                            routed_proof,
                         )
         except OutlineStale:
             raise
@@ -1827,10 +1863,13 @@ class OutlineHelp:
         self._checkpoint_if_open()
         if not should_continue or pending is None:
             return replace(directed, state_revision=selected_state, transition_work_key=None)
-        return await self._resume_transition(revision, selected_state, pending)
+        return await self._resume_transition(
+            revision, selected_state, pending, routed_draft_proof=directed.routed_draft_proof,
+        )
 
     async def _resume_transition(
-        self, revision: int, state_revision: int, pending: OutlineTransition,
+        self, revision: int, state_revision: int, pending: OutlineTransition, *,
+        routed_draft_proof: _RoutedDraftProof | None = None,
     ) -> _GuideDirection | None:
         with self._commit_guard(), self._guard:
             self._check(revision, state_revision=state_revision)
@@ -1849,7 +1888,7 @@ class OutlineHelp:
                     return None
                 action["continuation_excerpt"] = answer[first:last]
         continued = await self._guide(revision, answer, focus=focus, state_revision=state_revision,
-                                      action=action, transition=pending)
+                                      action=action, transition=pending, routed_draft_proof=routed_draft_proof)
         if continued is None:
             return None
         return replace(continued, evaluation_kind=pending.evaluation_kind,
@@ -2104,37 +2143,118 @@ class OutlineHelp:
         return self.view()
 
 
+    def _verified_draft_rows(
+        self, reply: dict[str, object], answer: str,
+    ) -> tuple[tuple[str, str, str, str], ...]:
+        choices = {}
+        for row in reply.get("requested_drafts", []):
+            scope, quote = row["scope"], row["author_evidence"]
+            if scope not in choices and is_current_scope(scope, self._structure) and valid_current_author_quote(quote, answer):
+                choices[scope] = (scope, quote, scope_version(self._structure, scope), self._decision_digest(scope))
+        return tuple(choices.values())[:MAX_DRAFT_REQUESTS]
+
     def _confirm_requested_drafts(
         self, reply: dict[str, object], work_key: str, answer_id: str, answer: str, record_id: str | None,
         *, proposal_id: str | None,
     ) -> None:
-        proposal = next((row for row in reversed(self._proposal_history)
-                         if row.id == proposal_id and row.status == "pending" and row.work_key == work_key
-                         and row.history_record_id == record_id), None)
-        if (proposal is None or proposal.edit.section not in {row["scope"] for row in reply.get("requested_drafts", [])}
-                or record_id is not None and not any(
-                    ref.record_id == record_id and ref.answer_id == answer_id for ref in self._history_refs
-                )):
+        latest = next((entry.get("id") for entry in reversed(self._dialogue) if entry["role"] == "author"), None)
+        if latest != answer_id:
+            return
+        if record_id is not None and not any(
+            ref.record_id == record_id and ref.answer_id == answer_id for ref in self._history_refs
+        ):
             self._requested_drafts = ()
             return
-        choices = {}
-        for row in reply.get("requested_drafts", []):
-            scope = row["scope"]
-            if scope in choices or not valid_current_author_quote(row["author_evidence"], answer):
-                continue
-            choices[scope] = RequestedDraft(
-                work_key, scope, answer_id, row["author_evidence"],
-                scope_version(self._structure, scope), self._decision_digest(scope), proposal.id, record_id,
+        self._bind_requested_drafts(
+            work_key, answer_id, record_id, self._verified_draft_rows(reply, answer),
+            proposal_id=proposal_id, proposal_record_id=record_id,
+        )
+
+    def _qualified_routed_drafts(
+        self, transition: OutlineTransition, proof: _RoutedDraftProof | None,
+    ) -> tuple[tuple[str, str, str, str], ...]:
+        if proof is None or (proof.answer_id, proof.work_key) != (transition.answer_id, transition.work_key):
+            return ()
+        author = self._answers.get(proof.answer_id)
+        latest = next((entry for entry in reversed(self._dialogue) if entry["role"] == "author"), {})
+        if (latest.get("id"), latest.get("work_key")) != (proof.answer_id, proof.work_key):
+            return ()
+        if proof.record_id is not None and (
+            proof.record_id in self._missing_history_records or not any(
+                ref.record_id == proof.record_id and ref.answer_id == proof.answer_id and ref.work_key == proof.work_key
+                for ref in self._history_refs
             )
-        self._requested_drafts = tuple(choices.values())[:MAX_DRAFT_REQUESTS]
+        ):
+            return ()
+        return tuple(
+            (scope, quote, version, decision) for scope, quote, version, decision in proof.rows
+            if is_current_scope(scope, self._structure) and valid_current_author_quote(quote, author)
+            and version == scope_version(self._structure, scope) and decision == self._decision_digest(scope)
+        )
+
+    def _bind_routed_drafts(
+        self, proof: _RoutedDraftProof, rows: tuple[tuple[str, str, str, str], ...],
+        proposal_id: str, record_id: str | None,
+    ) -> None:
+        if (proof.record_id is None) != (record_id is None):
+            return
+        if record_id is not None and not any(
+            ref.record_id == record_id and ref.answer_id is None and ref.work_key == proof.work_key
+            for ref in self._history_refs
+        ):
+            return
+        self._bind_requested_drafts(
+            proof.work_key, proof.answer_id, proof.record_id, rows, proposal_id=proposal_id,
+            proposal_record_id=record_id, routed_record_id=record_id,
+        )
+
+    def _bind_requested_drafts(
+        self, work_key: str, answer_id: str, record_id: str | None,
+        rows: tuple[tuple[str, str, str, str], ...], *, proposal_id: str | None,
+        proposal_record_id: str | None, routed_record_id: str | None = None,
+    ) -> None:
+        # Independently admitted proposals are the anchor for exact author
+        # excerpts, including the normal Guide's routed proposal response.
+        proposal = next((row for row in reversed(self._proposal_history)
+                         if row.id == proposal_id and row.status == "pending" and row.work_key == work_key
+                         and row.history_record_id == proposal_record_id), None)
+        self._requested_drafts = ()
+        if proposal is not None and proposal.edit.section in {scope for scope, _, _, _ in rows}:
+            self._requested_drafts = tuple(
+                RequestedDraft(work_key, scope, answer_id, quote, scope_version(self._structure, scope),
+                               self._decision_digest(scope), proposal.id, record_id, routed_record_id)
+                for scope, quote, version, _ in rows if version == scope_version(self._structure, scope)
+            )
 
     def _reserve_applied_review(
         self, proposal_id: str, work_key: str, sources: tuple[AppliedSource, ...], *, originally_open_todo: bool,
+        prior: AppliedReview | None, merged: tuple[AppliedSource, ...] | None,
     ) -> None:
-        scopes = tuple(source.scope for source in sources)
+        application = AppliedApplication(
+            proposal_id, self._revision, _digest(self._text), tuple(source.scope for source in sources),
+            tuple(map(bounded_applied_source, sources)),
+        )
+        if prior is not None:
+            if merged is None:
+                self._applied_reviews[prior.proposal_id] = replace(
+                    prior, status="interrupted", reason="이전 검토 대기의 대상 또는 근거가 바뀌었습니다.",
+                )
+                prior = None
+            else:
+                del self._applied_reviews[prior.proposal_id]
+        net_sources = sources if merged is None else merged
+        scopes = tuple(source.scope for source in net_sources)
+        applications = (*(() if prior is None else prior.applications), application)
+        counts = {scope: sum(scope in member.changes for member in applications) for scope in scopes}
+        reverted = tuple(
+            source.scope for source in net_sources if counts[source.scope] > 1 and source.before == source.after
+        )
         reservation = AppliedReview(
-            uuid4().hex, proposal_id, work_key, self._revision, _digest(self._text), scopes,
-            unresolved=scopes, change_sources=sources, originally_open_todo=originally_open_todo,
+            prior.id if prior is not None else uuid4().hex,
+            proposal_id, work_key, self._revision, application.draft_sha256, scopes,
+            unresolved=tuple(scope for scope in scopes if scope not in reverted), change_sources=net_sources,
+            originally_open_todo=originally_open_todo or (prior is not None and prior.originally_open_todo),
+            applications=applications, reverted_scopes=reverted,
         )
         self._applied_reviews[proposal_id] = reservation
         if len(self._applied_reviews) > MAX_APPLIED_REVIEWS:
@@ -2154,6 +2274,7 @@ class OutlineHelp:
         row = self._applied_reviews.get(proposal_id) if proposal_id is not None else None
         if (row is None or row.draft_revision != self._revision or row.draft_sha256 != _digest(self._text)
                 or not self.reply_work_current(row.work_key)
+                or row.status == "queued" and row.work_key != self._work_key()
                 or row.decision_version is not None and row.decision_version != self._decision_digest(None)):
             return None
         return row
@@ -2162,18 +2283,20 @@ class OutlineHelp:
         applied = self._current_applied_review(proposal_id)
         if applied is None or applied.status == "interrupted":
             return None
-        latest = next((row.get("id") for row in reversed(self._dialogue) if row["role"] == "author"), None)
+        anchor_changes = applied.applications[-1].changes if applied.applications else applied.changes
         first_scope = next((index for index, row in enumerate(self._requested_drafts)
-                            if row.answer_id == latest and row.work_key == applied.work_key
-                            and row.proposal_id == applied.proposal_id and row.scope in applied.changes
+                            if row.work_key == applied.work_key and row.proposal_id == applied.proposal_id
+                            and row.scope in anchor_changes
                             and row.authority_record_id not in self._missing_history_records
+                            and row.routed_record_id not in self._missing_history_records
                             and (row.authority_record_id is not None or not self._restored_work)), None)
         if first_scope is None:
             return None
         omitted = omitted_optional_scopes((self._review or OutlineReviewState()).todos, self._structure)
         for row in self._requested_drafts[first_scope + 1:]:
-            if (row.work_key == applied.work_key and row.answer_id == latest and row.proposal_id == applied.proposal_id
-                    and row.authority_record_id not in self._missing_history_records and row.scope not in applied.changes
+            if (row.work_key == applied.work_key and row.proposal_id == applied.proposal_id
+                    and row.authority_record_id not in self._missing_history_records
+                    and row.routed_record_id not in self._missing_history_records and row.scope not in anchor_changes
                     and is_current_scope(row.scope, self._structure) and not self._structure.is_deferred(row.scope)
                     and not scope_is_omitted(row.scope, omitted)
                     and row.scope_version == scope_version(self._structure, row.scope)
@@ -2181,6 +2304,53 @@ class OutlineHelp:
                     and valid_current_author_quote(row.quote, self._answers.get(row.answer_id))):
                 return row
         return None
+
+    def _awaited_proposal(self, review: AppliedReview | None) -> OutlineProposalRecord | None:
+        if review is None or review.status != "queued" or review.awaited_scope is None or self._proposal is None:
+            return None
+        proposal = next((row for row in reversed(self._proposal_history)
+                         if row.id == self._proposal[0].id and row.work_key == review.work_key), None)
+        if (proposal is None or proposal.status != "pending" or proposal.edit.section != review.awaited_scope
+                or proposal.history_record_id in self._missing_history_records
+                or self._proposal_problem(proposal) is not None):
+            return None
+        if proposal.id == review.awaited_proposal_id or any(
+            row.scope == review.awaited_scope and row.proposal_id == proposal.id and row.work_key == review.work_key
+            and row.authority_record_id not in self._missing_history_records
+            and row.routed_record_id not in self._missing_history_records
+            and row.scope_version == scope_version(self._structure, row.scope)
+            and row.decision_version == self._decision_digest(row.scope)
+            and valid_current_author_quote(row.quote, self._answers.get(row.answer_id))
+            for row in self._requested_drafts
+        ):
+            return proposal
+        return None
+
+    def _waiting_applied_review(self) -> AppliedReview | None:
+        return next((row for row in reversed(self._applied_reviews.values())
+                     if self._current_applied_review(row.proposal_id) is row and self._awaited_proposal(row) is not None),
+                    None)
+
+    def _withdraw_awaited_proposal(
+        self, review: AppliedReview | None, reply: dict[str, object], answer: str | None,
+    ) -> bool:
+        withdrawal = reply.get("withdraw_draft_request")
+        if (review is None or withdrawal is None or withdrawal["scope"] != review.awaited_scope
+                or not valid_current_author_quote(withdrawal["author_evidence"], answer)):
+            return False
+        proposal = self._awaited_proposal(review)
+        if proposal is None:
+            return False
+        self._mark_proposal(proposal.id, "rejected", "작가가 이 문안 요청을 철회했습니다.")
+        self._applied_reviews[review.proposal_id] = replace(review, awaited_scope=None, awaited_proposal_id=None)
+        self._requested_drafts = ()
+        return True
+
+    def applied_review_waiting_for_proposal(self, proposal_id: str) -> str | None:
+        """Return the exact eligible pending proposal's scope for this queued review."""
+        with self._guard:
+            proposal = self._awaited_proposal(self._current_applied_review(proposal_id))
+            return proposal.edit.section if proposal is not None else None
 
     def applied_continuation_available(self, revision: int, state_revision: int, proposal_id: str) -> bool:
         with self._guard:
@@ -2217,6 +2387,8 @@ class OutlineHelp:
                         )
                     self._applied_reviews[proposal_id] = replace(
                         applied, continuation_state="complete" if accepted else "failed",
+                        awaited_scope=remaining.scope if accepted else None,
+                        awaited_proposal_id=self._proposal[0].id if accepted else None,
                     )
                 self._checkpoint_if_open()
         return self.view()
@@ -2251,7 +2423,9 @@ class OutlineHelp:
         self._checkpoint_if_open()
         return fenced
 
-    async def review_applied_edit(self, revision: int, state_revision: int, proposal_id: str) -> OutlineView:
+    async def review_applied_edit(
+        self, revision: int, state_revision: int, proposal_id: str, *, force: bool = False,
+    ) -> OutlineView:
         """Review an applied edit on its own immutable evidence and provider turn."""
         with self._read(revision, state_revision=state_revision):
             retry_id = None
@@ -2261,14 +2435,17 @@ class OutlineHelp:
                     retry = _retry_source.get()
                     retrying = retry is not None and retry[0] is self
                     allowed = ("failed", "partial", "interrupted") if retrying else ("queued",)
-                    if reservation is None or reservation.status not in allowed or not reservation.unresolved:
+                    if (reservation is None or reservation.status not in allowed
+                            or not (reservation.unresolved or reservation.fully_reverted)):
                         raise OutlineStale("현재 변경 효과 검토의 대상을 다시 확인하세요.")
-                    self._require_proposal_history(proposal_id)
-                    proposal = next(row for row in self._proposal_history if row.id == proposal_id)
+                    if not force and self._awaited_proposal(reservation) is not None:
+                        raise OutlineBusy("다음 작성안을 반영하거나 거절할 때까지 변경 효과 검토가 대기합니다.")
+                    for application in reservation.applications:
+                        self._require_proposal_history(application.proposal_id)
                     previous = self._review or OutlineReviewState()
                     todo_id = reservation.work_key[5:] if reservation.work_key.startswith("todo:") else None
                     task = next((row for row in previous.todos if row.id == todo_id), None)
-                    if not reservation.originally_open_todo:
+                    if not reservation.originally_open_todo or reservation.fully_reverted:
                         task = None
                     task_scopes = tuple(dict.fromkeys(
                         key for key in (task.scope, *task.related_sections) if key != "overall"
@@ -2278,14 +2455,16 @@ class OutlineHelp:
                     pending_connections = {row.scope: tuple(link.scope for link in row.pending_connections)
                                            for row in reservation.findings if row.pending_connections}
                     effect_scopes = tuple(scope for scope in reservation.unresolved if scope not in pending_connections)
+                    bounded_sources = tuple(map(bounded_applied_source, reservation.change_sources))
                     action = {
                         "kind": "review_applied", "proposal_id": proposal_id, "work_key": reservation.work_key,
                         "review_id": reservation.id, "attempt_id": attempt_id, "draft_sha256": reservation.draft_sha256,
                         "draft_revision": revision, "scopes": reservation.unresolved, "task_scopes": task_scopes,
                         "effect_scopes": effect_scopes, "pending_connections": pending_connections,
-                        "current_todo_id": todo_id, "before": proposal.edit.original, "after": proposal.edit.replacement,
-                        "change_sources": tuple(asdict(row) for row in reservation.change_sources
-                                                if row.scope in effect_scopes),
+                        "current_todo_id": todo_id,
+                        "applications": tuple(application.lineage() for application in reservation.applications),
+                        "reverted_scopes": reservation.reverted_scopes,
+                        "change_sources": tuple(asdict(row) for row in bounded_sources if row.scope in effect_scopes),
                     }
                     history, proposals = self._history_for_request(None, action)
                     selected_references, selection_notices = self._selected_reference_snapshots()
@@ -2297,7 +2476,7 @@ class OutlineHelp:
                     retry_id = self._begin_retry("review-applied-edit", references_observed=True, proposal_id=proposal_id)
                     running = replace(
                         reservation, status="running", record_id=None, reason=None,
-                        attempt_id=attempt_id, decision_version=self._decision_digest(None),
+                        attempt_id=attempt_id, decision_version=self._decision_digest(None), change_sources=bounded_sources,
                     )
                     self._applied_reviews[proposal_id] = running
                     self._state_revision += 1
@@ -2341,8 +2520,8 @@ class OutlineHelp:
                             accepted_links |= len(revised.connections) > len(prior.connections)
                             findings[scope] = revised
                         ordered = tuple(findings[scope] for scope in running.changes if scope in findings)
-                        unresolved = tuple(scope for scope in running.changes
-                                           if scope not in findings or findings[scope].pending_connections)
+                        unresolved = tuple(scope for scope in running.changes if scope not in running.reverted_scopes
+                                           and (scope not in findings or findings[scope].pending_connections))
                         check = reply["task_check"]
                         outcome, completed = self._admit_applied_task(
                             previous, task, check, ordered, unresolved, running.findings,
@@ -2355,10 +2534,11 @@ class OutlineHelp:
                         result = replace(
                             current, status="partial" if unresolved else "complete", findings=ordered,
                             unresolved=unresolved, completed_todo_id=task.id if completed else None,
-                            reason=reason if unresolved else None,
+                            reason=(reason if unresolved else "적용한 변경은 원래 문안으로 돌아왔습니다."
+                                    if running.fully_reverted else None),
                         )
                         self._applied_reviews[proposal_id] = result
-                        if admitted_record is not None and (accepted or accepted_links):
+                        if admitted_record is not None and (accepted or accepted_links or running.fully_reverted):
                             self._history_refs = [
                                 replace(ref, plot_accepted=True) if ref.record_id == admitted_record else ref
                                 for ref in self._history_refs
@@ -2999,7 +3179,7 @@ class OutlineHelp:
 
     def apply_edit(
         self, revision: int, proposal_id: str, *, state_revision: int | None = None, item_review: bool = False,
-        focused_review: bool = False,
+        focused_review: bool = False, queued_review_id: str | None = None,
     ) -> OutlineView:
         with self._guard:
             self._check(revision, writable=True, preview=True, state_revision=state_revision)
@@ -3032,6 +3212,13 @@ class OutlineHelp:
             effect_sources = captured_applied_sources(
                 edit, self._structure, revised_structure, effect_scopes,
             ) if focused_review else ()
+            prior = next((row for row in self._applied_reviews.values()
+                          if row.id == queued_review_id and row.status == "queued"), None) if focused_review else None
+            merged = None
+            if prior is not None and self._current_applied_review(prior.proposal_id) is prior:
+                awaiting = self._awaited_proposal(prior)
+                if awaiting is not None and awaiting.id == proposal_id:
+                    merged = combined_applied_sources(prior.change_sources, effect_sources)
             self._replace(replacement, keep_proposal_id=proposal_id)
             if item_review:
                 self._review = require_item_review(self._review or OutlineReviewState(), scopes)
@@ -3041,6 +3228,7 @@ class OutlineHelp:
             if focused_review:
                 self._reserve_applied_review(
                     proposal_id, work_key, effect_sources, originally_open_todo=focused_work is not None,
+                    prior=prior, merged=merged,
                 )
             else:
                 self._pending_feedback[proposal_id] = OutlineFeedback(proposal_id, "applied", edit.section, todo_id, None,
@@ -3809,12 +3997,6 @@ class OutlineHelp:
         # Source-qualified authority and an existing continuity basis can qualify
         # themselves. Their dependent effects still need a declaration.
         certified = {"continuity_basis"}
-        if raw.get("requested_drafts"):
-            if all(valid_current_author_quote(row["author_evidence"], author_input) for row in raw["requested_drafts"]):
-                certified.add("requested_drafts")
-                dependencies["requested_drafts"] = frozenset((effect,))
-            else:
-                refused.add("requested_drafts")
         if raw["work_transition"] is not None:
             certified.add("work_transition")
             self._check_routing_evidence(raw, author_input, refused)

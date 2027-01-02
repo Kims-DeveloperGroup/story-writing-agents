@@ -4866,6 +4866,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             reviewed = await focused.review_applied_edit(applied.revision, applied.state_revision, proposal_id)
             result, = reviewed.applied_reviews
             self.assertEqual((result.proposal_id, result.work_key), (proposal_id, applied.work_key))
+            application, = result.applications
+            self.assertEqual((application.proposal_id, application.draft_sha256, application.changes),
+                             (proposal_id, applied.draft_sha256, ("intent",)))
             self.assertEqual(reviewed.text, applied.text)
             self.assertFalse(next(item for item in reviewed.todos if item.id == current.id).resolved)
             self.assertIsNone(result.completed_todo_id)
@@ -4913,8 +4916,12 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             action = {"kind": "review_applied", "review_id": row.id, "proposal_id": row.proposal_id,
                       "work_key": row.work_key, "attempt_id": row.attempt_id,
                       "draft_revision": row.draft_revision, "draft_sha256": row.draft_sha256}
-            response = {"outline_applied_review": json.loads(json.dumps(dataclasses.asdict(row)))}
-            return HistoryDetail(entry, {"purpose": "applied-review", "action": action}, response, ())
+            applications = json.loads(json.dumps([application.lineage() for application in row.applications]))
+            action["applications"] = applications
+            response = json.loads(json.dumps(dataclasses.asdict(row)))
+            response["applications"] = applications
+            return HistoryDetail(entry, {"purpose": "applied-review", "action": action},
+                                 {"outline_applied_review": response}, ())
 
         refs = tuple(OutlineHistoryRef(row.record_id, None, True, False, row.work_key,
                                        execution_kind="applied-review") for row in (first, retry))

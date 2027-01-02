@@ -6343,13 +6343,22 @@ class CliTests(unittest.TestCase):
         late_question = "This delayed question belongs to the retired task."
         first_draft_request = "창작 의도를 써 주세요."
         second_draft_request = "전달 메시지도 써 주세요."
+        third_draft_request = "독자 경험도 써 주세요."
+        routed_draft_request = "창작 의도 항목으로 이동해 주세요."
+        withdraw_message = "전달 메시지 문안 요청은 취소할게요."
+        first_draft_proposal = {"operation": "set_field", "target": structured_scope,
+                                "value": structured_value, "reason": "Draft the author's requested intention."}
+        routed_work = f"scope:{structured_scope}"
         second_scope, second_draft = "intent/f:message", "도움은 작은 인사에서 시작한다."
+        third_scope, third_draft = "intent/f:reader_experience", "독자는 익숙한 골목을 다시 살펴보게 된다."
+        draft_values = {structured_scope: structured_value, second_scope: second_draft, third_scope: third_draft}
         writer_reply = "적용한 부분을 바탕으로 예시를 더 생각하겠습니다."
         focused_review_ready, focused_review_release, focused_review_stopped = Event(), Event(), Event()
         focused_review_committed = Event()
+        continuation_ready, continuation_release = Event(), Event()
         review_applied_edit = OutlineHelp.review_applied_edit
-        hold_focused_review = False
-        continuity_turns = []
+        hold_focused_review = hold_continuation = False
+        continuity_turns, applied_review_inputs = [], []
 
         async def observe_committed_review(help_session, *args, **kwargs):
             reviewed = await review_applied_edit(help_session, *args, **kwargs)
@@ -6370,13 +6379,15 @@ class CliTests(unittest.TestCase):
             if turn.phase == "applied-review":
                 action = turn.payload["action"]
                 self.assertEqual(action["kind"], "review_applied")
-                scope, = action["scopes"]
-                value = {structured_scope: structured_value, second_scope: second_draft}[scope]
+                scopes = tuple(action["scopes"])
                 self.assertIsNone(turn.payload["author_input"])
                 draft = plot_fixture_payload(turn)["draft"]
-                self.assertIn(value, draft)
-                if scope == structured_scope:
+                for scope in scopes:
+                    self.assertIn(draft_values[scope], draft)
+                if scopes == (structured_scope,):
                     self.assertNotIn(second_draft, draft)
+                applications = json.loads(json.dumps(action["applications"]))
+                applied_review_inputs.append((scopes, draft, action["draft_sha256"], applications))
                 continuity_turns.append(("applied-review", action["proposal_id"]))
                 if hold_focused_review:
                     focused_review_ready.set()
@@ -6388,12 +6399,26 @@ class CliTests(unittest.TestCase):
                         focused_review_stopped.set()
                 return {"effects": {scope: {
                     "assessment": "effect", "reason": "The requested field now contains a concrete statement.",
-                    "before_quote": None, "after_quote": value, "connections": [],
-                }}, "task_check": None}
+                    "before_quote": None, "after_quote": draft_values[scope], "connections": [],
+                } for scope in scopes}, "task_check": None}
             if turn.phase in ("guide", "review"):
                 outline_phases.append(str(turn.phase))
+                if hold_continuation and turn.phase == "review":
+                    continuity_turns.append(("review", None))
                 payload = plot_fixture_payload(turn)
                 action = payload.get("action") or {}
+                if action.get("kind") == "continue_applied":
+                    self.assertIsNone(payload["author_input"])
+                    scope = action["scope"]
+                    continuity_turns.append(("continue_applied", scope))
+                    if hold_continuation:
+                        continuation_ready.set()
+                        if not await asyncio.to_thread(continuation_release.wait, 5):
+                            raise TimeoutError("The remaining proposal gate did not release.")
+                    return {"message": "Drafted the author's remaining field.", "basis_scopes": [], "proposal": {
+                        "operation": "set_field", "target": scope,
+                        "value": draft_values[scope], "reason": "Draft the author's remaining requested field.",
+                    }}
                 if payload["author_input"] == retry_author:
                     retry_author_calls.append(payload["author_input"])
                     if retry_author_fails:
@@ -6541,28 +6566,33 @@ class CliTests(unittest.TestCase):
                         reply["focus"] = structured_scope
                         reply["proposal"] = {"operation": "set_field", "target": structured_scope,
                                              "value": structured_value, "reason": "Complete the chosen intention."}
+                if "withdraw_draft_request" in turn.output_schema["properties"]:
+                    reply["withdraw_draft_request"] = ({"scope": second_scope, "author_evidence": withdraw_message}
+                                                       if payload["author_input"] == withdraw_message else None)
                 if "requested_drafts" in turn.output_schema["properties"]:
                     author_input = payload["author_input"]
                     reply["requested_drafts"] = []
-                    if author_input and author_input.startswith(first_draft_request):
+                    if author_input and author_input.startswith((first_draft_request, routed_draft_request)):
                         continuity_turns.append(("guide", author_input))
-                        reply.update(focus=structured_scope, proposal={
-                            "operation": "set_field", "target": structured_scope,
-                            "value": structured_value, "reason": "Draft the author's requested intention.",
-                        })
+                        if author_input.startswith(routed_draft_request):
+                            reply["work_transition"] = {"work_key": routed_work, "author_evidence": routed_draft_request,
+                                                        "continuation_input": None}
+                        else:
+                            reply.update(focus=structured_scope, proposal=first_draft_proposal)
                         reply["requested_drafts"] = [{"scope": structured_scope, "author_evidence": first_draft_request}]
-                        if second_draft_request in author_input:
-                            reply["requested_drafts"].append({"scope": second_scope, "author_evidence": second_draft_request})
+                        for scope, quote in ((second_scope, second_draft_request), (third_scope, third_draft_request)):
+                            if quote in author_input:
+                                reply["requested_drafts"].append({"scope": scope, "author_evidence": quote})
+                    if author_input == withdraw_message:
+                        continuity_turns.append(("guide", author_input))
                     if author_input == writer_reply:
                         self.assertTrue((focused_review_stopped if hold_focused_review else focused_review_committed).is_set())
                         continuity_turns.append(("guide", writer_reply))
-                if action.get("kind") == "continue_applied":
+                if action.get("source") == "author_transition" and action.get("work_key") == routed_work:
+                    self.assertEqual(action["kind"], "start")
                     self.assertIsNone(payload["author_input"])
-                    continuity_turns.append(("continue_applied", None))
-                    return {"message": "Drafted the author's remaining message.", "basis_scopes": [], "proposal": {
-                        "operation": "set_field", "target": second_scope,
-                        "value": second_draft, "reason": "Draft the author's remaining requested message.",
-                    }}
+                    continuity_turns.append(("routed_start", None))
+                    reply.update(focus=structured_scope, proposal=first_draft_proposal)
                 if payload["author_input"] == reference_topic:
                     reply["proposal"] = {"operation": "append", "section": "experience", "detail": None,
                                          "replacement": "A watchman sees the clouds.", "reason": "Compare the observation."}
@@ -8043,20 +8073,24 @@ class CliTests(unittest.TestCase):
                 reservation = applying["applied_review"]["active"]
                 self.assertEqual(reservation["proposal_id"], proposal_id)
                 self.assertEqual(reservation["work_key"], applying["work_key"])
-                self.assertEqual(reservation["state"], "queued" if has_remainder else "running")
+                if not has_remainder:
+                    self.assertEqual(reservation["state"], "running")
                 written = outline("document", source="draft")["buffer"]
                 self.assertEqual(written.count(structured_value), 1)
                 self.assertNotIn(second_draft, written)
                 if has_remainder:
-                    deadline = monotonic() + 5
-                    while monotonic() < deadline:
-                        reviewing = outline("view")
-                        if reviewing["pending"] == "review-applied-edit":
-                            break
-                        sleep(0.01)
-                    else:
-                        self.fail("The focused review did not follow the remaining Guide.")
-                    self.assertEqual(reviewing["outline"]["proposed_edit"]["replacement"], second_draft)
+                    waiting = settled()
+                    second_proposal_id = waiting["proposed_edit"]["id"]
+                    waiting_review = outline("view")["applied_review"]["active"]
+                    self.assertEqual((waiting_review["id"], waiting_review["state"], waiting_review["awaited_scope"]),
+                                     (reservation["id"], "waiting-for-proposal", second_scope))
+                    self.assertTrue(waiting_review["can_start"])
+                    self.assertEqual(continuity_turns, [("guide", author), ("continue_applied", second_scope)])
+                    start_review = {**revisions(waiting), "review_id": reservation["id"]}
+                    reviewing = outline("start-applied-review", **start_review)
+                    self.assertEqual(reviewing["pending"], "review-applied-edit")
+                    self.assertEqual(outline("start-applied-review", **start_review)["request_id"], reviewing["request_id"])
+                    self.assertEqual(reviewing["outline"]["proposed_edit"]["id"], second_proposal_id)
                     self.assertTrue(focused_review_committed.wait(5), "The review did not commit.")
                     sent = outline("submit-reply", **revisions(reviewing["outline"]), work_key=reviewing["work_key"],
                                    submission_id="author-after-committed-review", answer=writer_reply, focus=None)
@@ -8070,7 +8104,9 @@ class CliTests(unittest.TestCase):
                                      (reservation["id"], proposal_id, reservation["work_key"]))
                     self.assertEqual(result["attempt_id"], reviewing["request_id"])
                     self.assertEqual([row["scope"] for row in result["findings"]], [structured_scope])
+                    self.assertEqual([row["proposal_id"] for row in result["applications"]], [proposal_id])
                     next_proposal_id = active["proposed_edit"]["id"]
+                    self.assertEqual(next_proposal_id, second_proposal_id)
                     self.assertNotEqual(next_proposal_id, proposal_id)
                     next_apply = outline("apply-edit", **revisions(active), proposal_id=next_proposal_id, review_items=True)
                     self.assertEqual(next_apply["pending"], "review-applied-edit")
@@ -8082,6 +8118,7 @@ class CliTests(unittest.TestCase):
                     self.assertGreater(next_result["draft_revision"], result["draft_revision"])
                     self.assertNotEqual(next_result["id"], result["id"])
                     self.assertNotEqual(next_result["attempt_id"], result["attempt_id"])
+                    self.assertEqual([row["proposal_id"] for row in next_result["applications"]], [next_proposal_id])
                     next_effect, = next_result["findings"]
                     self.assertEqual((next_effect["scope"], next_effect["after_quote"]), (second_scope, second_draft))
                     written = outline("document", source="draft")["buffer"]
@@ -8094,7 +8131,7 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(after_duplicate["applied_review"]["results"], [retained, next_result])
                     self.assertIsNone(after_duplicate["pending"])
                     self.assertEqual(continuity_turns, [
-                        ("guide", author), ("continue_applied", None), ("applied-review", proposal_id),
+                        ("guide", author), ("continue_applied", second_scope), ("applied-review", proposal_id),
                         ("guide", writer_reply), ("applied-review", next_proposal_id),
                     ])
                 else:
@@ -8120,6 +8157,100 @@ class CliTests(unittest.TestCase):
                     ])
                     self.assertFalse(any(row["findings"] for row in final["applied_review"]["results"]))
                 self.assertEqual(outline("document", source="draft")["buffer"], written)
+                outline("discard", **revisions(active))
+
+            hold_focused_review = False
+
+            def begin_draft_chain(author):
+                continuity_turns.clear()
+                applied_review_inputs.clear()
+                opened = outline("start", path=path, buffer=structured_text, item_review=True, separate_review=True)
+                preview = outline("preview", **revisions(opened["outline"]), preset=None)["outline"]
+                outline("guide", **revisions(preview), answer=author, focus=None)
+                return opened, settled()
+
+            for withdraw in (False, True):
+                routed_author = f"{routed_draft_request} {first_draft_request} {second_draft_request}"
+                if not withdraw:
+                    routed_author += f" {third_draft_request}"
+                opened, active = begin_draft_chain(routed_author)
+                proposal_id = active["proposed_edit"]["id"]
+                self.assertEqual(active["current_section"], structured_scope)
+                turns = request("editor-outline-dialogue", group_id=opened["history_group_id"], before=None)["turns"]
+                author_turn, = (turn for turn in turns if turn["text"] == routed_author)
+                proposal_turn, = (turn for turn in turns if turn["proposal_id"] == proposal_id)
+                self.assertNotEqual(author_turn["id"], proposal_turn["id"])
+                self.assertEqual((author_turn["work_key"], proposal_turn["work_key"]), (routed_work, routed_work))
+                self.assertIsNone(author_turn["response"])
+                self.assertEqual((proposal_turn["text"], proposal_turn["plot_accepted"]), (None, True))
+
+                scopes = (structured_scope,) if withdraw else tuple(draft_values)
+                expected = [("guide", routed_author), ("routed_start", None)]
+                applied = []
+                review_id = None
+                for index, scope in enumerate(scopes):
+                    proposal = active["proposed_edit"]
+                    self.assertEqual(proposal["replacement"], draft_values[scope])
+                    applying = outline("apply-edit", **revisions(active), proposal_id=proposal["id"], review_items=True)
+                    reservation = applying["applied_review"]["active"]
+                    if review_id is None:
+                        review_id = reservation["id"]
+                    self.assertEqual(reservation["id"], review_id)
+                    awaiting = second_scope if withdraw else scopes[index + 1] if index + 1 < len(scopes) else None
+                    self.assertEqual(applying["pending"], "continue-applied-edit" if awaiting else "review-applied-edit")
+                    active = settled()
+                    applied.append({"proposal_id": proposal["id"], "draft_revision": active["revision"],
+                                    "draft_sha256": active["draft_sha256"], "changes": [scope]})
+                    if awaiting:
+                        expected.append(("continue_applied", awaiting))
+                        waiting = outline("view")["applied_review"]["active"]
+                        self.assertEqual((waiting["id"], waiting["state"], waiting["awaited_scope"], waiting["can_start"]),
+                                         (review_id, "waiting-for-proposal", awaiting, True))
+                        self.assertEqual(continuity_turns, expected)
+                        self.assertEqual(applied_review_inputs, [])
+                if withdraw:
+                    outline("guide", **revisions(active), answer=withdraw_message, focus=None)
+                    active = settled()
+                    expected.append(("guide", withdraw_message))
+                finished = outline("view")
+                result, = finished["applied_review"]["results"]
+                self.assertEqual((result["id"], result["applications"], result["reverted_scopes"]),
+                                 (review_id, applied, []))
+                self.assertEqual(result["attempt_id"], finished["settled_request"]["request_id"])
+                self.assertEqual(continuity_turns, [*expected, ("applied-review", result["proposal_id"])])
+                written = outline("document", source="draft")["buffer"]
+                self.assertEqual(applied_review_inputs, [(scopes, written, active["draft_sha256"], applied)])
+                self.assertEqual([row["scope"] for row in result["findings"]], list(scopes))
+                self.assertEqual([written.count(value) for value in draft_values.values()], [1, 0, 0] if withdraw else [1, 1, 1])
+                outline("discard", **revisions(active))
+
+            hold_continuation = True
+            author = f"{first_draft_request} {second_draft_request}"
+            for cancel in ("cancel-queued-review", "cancel-applied-review"):
+                continuation_ready.clear()
+                continuation_release.clear()
+                _, active = begin_draft_chain(author)
+                proposal_id = active["proposed_edit"]["id"]
+                applying = outline("apply-edit", **revisions(active), proposal_id=proposal_id, review_items=True)
+                review_id = applying["applied_review"]["active"]["id"]
+                try:
+                    self.assertTrue(continuation_ready.wait(5), "The remaining Guide did not reach its gate.")
+                    writing = outline("view")
+                    evaluation = outline("reevaluate", **revisions(writing["outline"]))
+                    self.assertEqual((evaluation["pending"], evaluation["queued_review"]), ("continue-applied-edit", "reevaluate"))
+                    remove_evaluation = cancel == "cancel-queued-review"
+                    arguments = {} if remove_evaluation else {"review_id": review_id}
+                    cancelled = outline(cancel, **revisions(evaluation["outline"]), **arguments)
+                    waiting = cancelled["applied_review"]["active"]
+                    self.assertEqual(cancelled["queued_review"], None if remove_evaluation else "reevaluate")
+                    self.assertEqual(waiting["id"] if waiting else None, review_id if remove_evaluation else None)
+                finally:
+                    continuation_release.set()
+                active = settled()
+                self.assertEqual(active["proposed_edit"]["replacement"], second_draft)
+                expected = [("guide", author), ("continue_applied", second_scope)]
+                self.assertEqual(continuity_turns, expected if remove_evaluation else [*expected, ("review", None)])
+                self.assertEqual(applied_review_inputs, [])
                 outline("discard", **revisions(active))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:

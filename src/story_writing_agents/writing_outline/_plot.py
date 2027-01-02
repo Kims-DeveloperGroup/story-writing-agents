@@ -138,7 +138,8 @@ _SUPPORT = {
         "For an added section outside the preset, author_scope names that exact section and quotes the current direct "
         "request to draft or add it. A mention, comparison, prohibition, or quoted request does not authorize a proposal. "
         "Use null for author_scope without such a request or when the writer explicitly selected the scope. "
-        "In dependencies declare each meaningful output using {effect, requires}. Use requires:[] only when that result "
+        "In dependencies declare each meaningful output using {effect, requires}. Do not declare absent or inactive "
+        "outputs, including evaluation_request with kind none. Use requires:[] only when that result "
         "stands independently. Reference effects the result relies on, including a decision or a prior finding in this "
         "response. Keys message, question, proposal, suggested_preset, switch, author_scope, evaluation_request, "
         "work_transition, recommendation, review_recommendation, continuity_basis and relationship_review refer to those "
@@ -402,7 +403,9 @@ def plot_instructions(phase: OutlinePhase) -> str:
 def _phase_instructions(phase: OutlinePhase) -> str:
     if phase is OutlinePhase.APPLIED_REVIEW:
         return (
-            "Review only the concrete edit in action.before and action.after. Read the current draft, relevant "
+            "Review only the net edits in action.change_sources. Applications are historical lineage, not other "
+            "effects to assess. The host identified action.reverted_scopes as exact returns to the original text. "
+            "Do not make an effect or task judgment from reverted material. Read the current draft, relevant "
             "author history and decisions. Report the intended effect and directly dependent links; do not assess "
             "whole items, invent new tasks, draft another proposal or continue the dialogue. Pending proposals in "
             "history were not applied. For each listed changed scope classify effect, no_change (same meaning), or "
@@ -503,11 +506,16 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "Keep message and question dependencies when their text relies on a proposal or decision. "
             "An acknowledgment that stands on its own may use requires:[]. "
             "For action.kind review_items, perform only the scoped review instead of generating new wording. "
-            "When requested_drafts is present, return ordered exact offered scope IDs the latest author actually "
-            "asks you to draft or revise together, with a literal bounded excerpt from that author's input for "
+            "When requested_drafts is present, return one or more ordered exact offered scope IDs the latest author "
+            "actually asks you to draft or revise, with a literal bounded excerpt from that author's input for "
             "each. Include the current proposal's requested scope when it is part of that request. Empty means "
             "no authorized draft work remains in this turn, including withdrawal. Do not infer draft requests "
-            "from prior Plot wording, task labels, open questions, or vague approval. For action.kind "
+            "from prior Plot wording, task labels, open questions, or vague approval. requested_drafts is author context "
+            "for a possible later turn after this proposal is admitted, never an effect or prerequisite in dependencies. "
+            "When withdraw_draft_request is offered, report only an explicit author withdrawal of that exact pending "
+            "scope and quote the author's words. A question, a request to see reasons, or revised wording is not a "
+            "withdrawal. Use null without a withdrawal. This contextual metadata is never part of dependencies. "
+            "For action.kind "
             "continue_applied, the recorded author excerpt already authorizes one proposed edit of action.scope. "
             "Offer only that edit; it still requires separately applying the proposal. If needed facts are absent, "
             "give a short explanation and no proposal instead of assuming the facts. "
@@ -1104,7 +1112,7 @@ def _guide_schema(
     allowed: frozenset[str] | None = None, author_sections: tuple[str, ...] = (),
     author_transition: bool = False, basis_ideas: tuple[str, ...] = (),
     basis_references: tuple[str, ...] = (), basis_unavailable: tuple[str, ...] = (),
-    item_action: dict[str, object] | None = None, compact_item_scopes: bool = False, collect_requested_drafts: bool = False,
+    item_action: dict[str, object] | None = None, compact_item_scopes: bool = False,
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
@@ -1393,7 +1401,7 @@ def _guide_schema(
             author_scope = _nullable(_object(scope=_enum(author_sections),
                                              author_evidence=_guide_text(_MAX_EVALUATION_EVIDENCE)))
         known_effects = (
-            *(key for key in GUIDE_SCALAR_EFFECTS if key != "requested_drafts" or collect_requested_drafts),
+            *GUIDE_SCALAR_EFFECTS,
             *("idea:" + key for key in existing_ideas),
             *("todo:" + key for key in dispositions),
             *(prefix + key for prefix in ("assessment:", "impact:") for key in assessment_scopes),
@@ -1678,7 +1686,7 @@ def guide_request(
     continuation: dict[str, object] | None = None,
     continuity_references: tuple[dict[str, str], ...] = (),
     inspection_scope: str | None = None, collect_requested_drafts: bool = False,
-    isolate_review: bool = False,
+    waiting_draft_scope: str | None = None, isolate_review: bool = False,
 ) -> OutlineRequest:
     current_focus = focus or (review.current_section if review else None)
     foreign_sections = _foreign_section_candidates(structure, focus, answer)
@@ -1733,7 +1741,6 @@ def guide_request(
             local=not reevaluate, allowed=assessed, author_sections=author_sections,
             author_transition=continued, basis_ideas=basis_ideas, basis_references=basis_references,
             basis_unavailable=basis_unavailable, item_action=item_action, compact_item_scopes=compact,
-            collect_requested_drafts=collect_requested_drafts,
         )
 
     schema = response_schema()
@@ -1746,6 +1753,12 @@ def guide_request(
                 MAX_DRAFT_REQUESTS,
             )
             schema["required"].append("requested_drafts")
+    if waiting_draft_scope is not None and collect_requested_drafts:
+        payload["waiting_draft_scope"] = waiting_draft_scope
+        schema["properties"]["withdraw_draft_request"] = _nullable(_object(
+            scope=_enum((waiting_draft_scope,)), author_evidence=_guide_text(MAX_EFFECT_QUOTE),
+        ))
+        schema["required"].append("withdraw_draft_request")
     if isolate_review and (reevaluate or item_action is not None):
         payload["isolated_review"] = True
     if item_action is not None and structure.structured and _schema_enum_overflow(schema):

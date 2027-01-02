@@ -30,6 +30,7 @@ class RequestedDraft:
     decision_version: str
     proposal_id: str
     authority_record_id: str | None
+    routed_record_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +68,19 @@ class AppliedSource:
 
 
 @dataclass(frozen=True, slots=True)
+class AppliedApplication:
+    proposal_id: str
+    draft_revision: int
+    draft_sha256: str
+    changes: tuple[str, ...]
+    change_sources: tuple[AppliedSource, ...] = field(default=(), repr=False)
+
+    def lineage(self) -> dict[str, object]:
+        return {"proposal_id": self.proposal_id, "draft_revision": self.draft_revision,
+                "draft_sha256": self.draft_sha256, "changes": self.changes}
+
+
+@dataclass(frozen=True, slots=True)
 class AppliedReview:
     id: str
     proposal_id: str
@@ -85,6 +99,14 @@ class AppliedReview:
     change_sources: tuple[AppliedSource, ...] = field(default=(), repr=False)
     continuation_state: str = "ready"
     originally_open_todo: bool = False
+    applications: tuple[AppliedApplication, ...] = ()
+    awaited_scope: str | None = None
+    awaited_proposal_id: str | None = None
+    reverted_scopes: tuple[str, ...] = ()
+
+    @property
+    def fully_reverted(self) -> bool:
+        return bool(self.changes) and self.changes == self.reverted_scopes
 
 
 def captured_applied_sources(
@@ -92,19 +114,37 @@ def captured_applied_sources(
 ) -> tuple[AppliedSource, ...]:
     sources = []
     for scope in scopes:
-        old, new = before.scope_text(scope) or "", after.scope_text(scope) or ""
-        if scope == edit.section and (not old or edit.original in old) and (not new or edit.replacement in new):
+        old, new = before.scope_text(scope), after.scope_text(scope)
+        if old is None and new is None:
             old, new = edit.original, edit.replacement
-        if old == new and scope == "overall":
-            old, new = edit.original, edit.replacement
-        pivot = 0
-        for left, right in zip(old, new):
-            if left != right:
-                break
-            pivot += 1
-        start = max(0, pivot - MAX_EFFECT_QUOTE)
-        sources.append(AppliedSource(scope, old[start:start + MAX_CHANGE_SOURCE], new[start:start + MAX_CHANGE_SOURCE]))
+        sources.append(AppliedSource(scope, old or "", new or ""))
     return tuple(sources)
+
+
+def bounded_applied_source(source: AppliedSource) -> AppliedSource:
+    pivot = 0
+    for left, right in zip(source.before, source.after):
+        if left != right:
+            break
+        pivot += 1
+    start = max(0, pivot - MAX_EFFECT_QUOTE)
+    stop = start + MAX_CHANGE_SOURCE
+    return AppliedSource(source.scope, source.before[start:stop], source.after[start:stop])
+
+
+def combined_applied_sources(
+    previous: tuple[AppliedSource, ...], latest: tuple[AppliedSource, ...],
+) -> tuple[AppliedSource, ...] | None:
+    merged = {source.scope: source for source in previous}
+    for current in latest:
+        prior = merged.get(current.scope)
+        if prior is None:
+            merged[current.scope] = current
+        elif prior.after == current.before:
+            merged[current.scope] = AppliedSource(current.scope, prior.before, current.after)
+        else:
+            return None
+    return tuple(merged.values())
 
 
 def _qualified_changed_quotes(

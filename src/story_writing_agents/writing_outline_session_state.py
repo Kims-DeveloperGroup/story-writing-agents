@@ -613,14 +613,58 @@ def _focused_review_matches(
         detail.entry.status != "completed" or not isinstance(result, dict)
         or result.get("record_id") != detail.entry.record_id
         or result.get("status") not in ("complete", "partial")
-        or type(result.get("findings")) is not list or not result["findings"]
+        or type(result.get("findings")) is not list
         or type(action.get("draft_revision")) is not int or action["draft_revision"] != result.get("draft_revision")
     ):
         return False
     fields = (("review_id", "id"), ("proposal_id", "proposal_id"), ("work_key", "work_key"),
               ("attempt_id", "attempt_id"), ("draft_sha256", "draft_sha256"))
-    return all(isinstance(action.get(source), str) and action[source] == result.get(target)
-               for source, target in fields)
+    if not all(isinstance(action.get(source), str) and action[source] == result.get(target)
+               for source, target in fields):
+        return False
+    applications = action.get("applications")
+    if applications is not None or result.get("applications") is not None:
+        if not _focused_applications_match(action, result):
+            return False
+    reverted = action.get("reverted_scopes", [])
+    if type(reverted) is not list or not all(isinstance(scope, str) for scope in reverted):
+        return False
+    if reverted != result.get("reverted_scopes", []):
+        return False
+    return bool(result["findings"]) or _only_reverted_scopes(result)
+
+
+def _focused_applications_match(action: dict[str, object], result: dict[str, object]) -> bool:
+    applications = action.get("applications")
+    if type(applications) is not list or not applications or applications != result.get("applications"):
+        return False
+    prior_revision = -1
+    proposals = set()
+    for member in applications:
+        if not isinstance(member, dict) or member.keys() != {"proposal_id", "draft_revision", "draft_sha256", "changes"}:
+            return False
+        proposal, revision, sha = member["proposal_id"], member["draft_revision"], member["draft_sha256"]
+        changes = member["changes"]
+        if (
+            not isinstance(proposal, str) or proposal in proposals or type(revision) is not int
+            or revision <= prior_revision or not isinstance(sha, str) or len(sha) != 64
+            or any(ch not in "0123456789abcdef" for ch in sha)
+            or type(changes) is not list or not changes or not all(isinstance(scope, str) for scope in changes)
+        ):
+            return False
+        prior_revision = revision
+        proposals.add(proposal)
+    last = applications[-1]
+    return all(last[key] == action.get(key) for key in ("proposal_id", "draft_revision", "draft_sha256"))
+
+
+def _only_reverted_scopes(result: dict[str, object]) -> bool:
+    changes, reverted = result.get("changes"), result.get("reverted_scopes")
+    return (
+        result.get("status") == "complete" and type(reverted) is list and type(changes) is list
+        and bool(changes) and all(isinstance(scope, str) for scope in (*changes, *reverted))
+        and set(reverted) == set(changes) and not result.get("completed_todo_id")
+    )
 
 
 def _project_history(
@@ -748,7 +792,7 @@ def _dialogue_detail(
         accepted = {key: deepcopy(focused[key]) for key in (
             "id", "proposal_id", "work_key", "draft_revision", "draft_sha256", "status", "reason",
             "attempt_id", "record_id", "changes", "unresolved", "completed_todo_id",
-            "unresolved_connections",
+            "unresolved_connections", "applications", "reverted_scopes",
         ) if key in focused}
         effects = []
         links = []
@@ -763,7 +807,7 @@ def _dialogue_detail(
                 effects.append({**deepcopy(finding), "connections": proven})
             elif proven:
                 links.append({"scope": finding["scope"], "connections": proven})
-        if effects or links:
+        if effects or links or _only_reverted_scopes(focused):
             projected["outline_applied_review"] = {**accepted, "findings": effects, "connection_updates": links}
     return replace(detail, request=submitted, response=projected, events=deepcopy(detail.events))
 
