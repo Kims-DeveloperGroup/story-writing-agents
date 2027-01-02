@@ -5064,7 +5064,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
             outline_entries = history(agent_id=PLOT_ARCHITECT, limit=200)["entries"]
             self.assertEqual({entry["activity"] for entry in outline_entries},
-                             {"outline_guide", "outline_review", "outline_placement", "outline_edit", "outline_transform"})
+                             {"outline_guide", "outline_review", "outline_placement", "outline_edit",
+                              "outline_transform", "outline_applied-review"})
             guide = next(entry for entry in reversed(outline_entries) if entry["activity"] == "outline_guide")
             detail = request("editor-history-read", record_id=guide["record_id"])
             self.assertIn("다음에는 어떤 장면을 보았나요?", json.dumps(detail["transcript"], ensure_ascii=False))
@@ -6169,7 +6170,7 @@ class CliTests(unittest.TestCase):
         from story_writing_agents.advisory_provider import AdvisoryProviderSelectionUnavailable
         from story_writing_agents.errors import AdvisoryResponseTimeout
         from story_writing_agents.writing_desktop_outline import _PlotJob
-        from story_writing_agents.writing_outline import inspect_outline
+        from story_writing_agents.writing_outline import OutlineHelp, inspect_outline
         from story_writing_agents.writing_outline._document import substantive_evidence
         from story_writing_agents.writing_request_progress import reasoning_activity_observer, request_progress_observer
 
@@ -6341,6 +6342,34 @@ class CliTests(unittest.TestCase):
         auto_ready, auto_release = Event(), Event()
         auto_question = "What does the customer do when the shopkeeper accepts the jar?"
         late_question = "This delayed question belongs to the retired task."
+        first_draft_request = "창작 의도를 써 주세요."
+        second_draft_request = "전달 메시지도 써 주세요."
+        third_draft_request = "독자 경험도 써 주세요."
+        routed_draft_request = "창작 의도 항목으로 이동해 주세요."
+        withdraw_message = "전달 메시지 문안 요청은 취소할게요."
+        first_draft_proposal = {"operation": "set_field", "target": structured_scope,
+                                "value": structured_value, "reason": "Draft the author's requested intention."}
+        routed_work = f"scope:{structured_scope}"
+        second_scope, second_draft = "intent/f:message", "도움은 작은 인사에서 시작한다."
+        revised_second_draft = "이웃에게 건네는 작은 인사가 도움의 시작이다."
+        misrouted_revision = "전달 메시지를 이웃의 인사가 강조되도록 고쳐 주세요."
+        replace_second_request = f"전달 메시지를 ‘{revised_second_draft}’로 고쳐 주세요."
+        conflicted_revision = f"{withdraw_message} 아니, {replace_second_request}"
+        third_scope, third_draft = "intent/f:reader_experience", "독자는 익숙한 골목을 다시 살펴보게 된다."
+        draft_values = {structured_scope: structured_value, second_scope: second_draft, third_scope: third_draft}
+        draft_labels = {structured_scope: "창작 의도", second_scope: "전달 메시지", third_scope: "독자 경험"}
+        writer_reply = "적용한 부분을 바탕으로 예시를 더 생각하겠습니다."
+        focused_review_ready, focused_review_release, focused_review_stopped = Event(), Event(), Event()
+        focused_review_committed = Event()
+        continuation_ready, continuation_release = Event(), Event()
+        review_applied_edit = OutlineHelp.review_applied_edit
+        hold_focused_review = hold_continuation = False
+        continuity_turns, applied_review_inputs = [], []
+
+        async def observe_committed_review(help_session, *args, **kwargs):
+            reviewed = await review_applied_edit(help_session, *args, **kwargs)
+            focused_review_committed.set()
+            return reviewed
 
         async def plot(turn, *, timeout_seconds, observer=None, **_):
             nonlocal placement_observer, feedback_failed, item_review_failed
@@ -6353,10 +6382,49 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(turn.payload["reevaluate"])
                 raise AdvisoryResponseTimeout(timeout_seconds)
             self.assertEqual(timeout_seconds, 173)
+            if turn.phase == "applied-review":
+                action = turn.payload["action"]
+                self.assertEqual(action["kind"], "review_applied")
+                scopes = tuple(action["scopes"])
+                self.assertIsNone(turn.payload["author_input"])
+                draft = plot_fixture_payload(turn)["draft"]
+                for scope in scopes:
+                    self.assertIn(draft_values[scope], draft)
+                if scopes == (structured_scope,):
+                    self.assertNotIn(second_draft, draft)
+                applications = json.loads(json.dumps(action["applications"]))
+                applied_review_inputs.append((scopes, draft, action["draft_sha256"], applications))
+                continuity_turns.append(("applied-review", action["proposal_id"]))
+                if hold_focused_review:
+                    focused_review_ready.set()
+                    try:
+                        await asyncio.Future()
+                    except asyncio.CancelledError:
+                        if not await asyncio.to_thread(focused_review_release.wait, 5):
+                            raise TimeoutError("The focused review cancellation gate did not release.")
+                        focused_review_stopped.set()
+                return {"effects": {scope: {
+                    "assessment": "effect", "reason": "The requested field now contains a concrete statement.",
+                    "before_quote": None, "after_quote": draft_values[scope], "connections": [],
+                } for scope in scopes}, "task_check": None}
             if turn.phase in ("guide", "review"):
                 outline_phases.append(str(turn.phase))
+                if hold_continuation and turn.phase == "review":
+                    continuity_turns.append(("review", None))
                 payload = plot_fixture_payload(turn)
                 action = payload.get("action") or {}
+                if action.get("kind") == "continue_applied":
+                    self.assertIsNone(payload["author_input"])
+                    scope = action["scope"]
+                    continuity_turns.append(("continue_applied", scope))
+                    if hold_continuation:
+                        continuation_ready.set()
+                        if not await asyncio.to_thread(continuation_release.wait, 5):
+                            raise TimeoutError("The remaining proposal gate did not release.")
+                    return {"message": "Drafted the author's remaining field.", "basis_scopes": [], "proposal": {
+                        "operation": "set_field", "target": scope,
+                        "value": draft_values[scope], "reason": "Draft the author's remaining requested field.",
+                    }}
                 if payload["author_input"] == retry_author:
                     retry_author_calls.append(payload["author_input"])
                     if retry_author_fails:
@@ -6504,6 +6572,45 @@ class CliTests(unittest.TestCase):
                         reply["focus"] = structured_scope
                         reply["proposal"] = {"operation": "set_field", "target": structured_scope,
                                              "value": structured_value, "reason": "Complete the chosen intention."}
+                if "withdraw_draft_request" in turn.output_schema["properties"]:
+                    reply["withdraw_draft_request"] = ({"scope": second_scope, "author_evidence": withdraw_message}
+                                                       if payload["author_input"] in (withdraw_message, conflicted_revision) else None)
+                if "requested_drafts" in turn.output_schema["properties"]:
+                    author_input = payload["author_input"]
+                    reply["requested_drafts"] = []
+                    if author_input and author_input.startswith((first_draft_request, routed_draft_request)):
+                        continuity_turns.append(("guide", author_input))
+                        if author_input.startswith(routed_draft_request):
+                            reply["work_transition"] = {"work_key": routed_work, "author_evidence": routed_draft_request,
+                                                        "continuation_input": None}
+                        else:
+                            reply.update(focus=structured_scope, proposal=first_draft_proposal)
+                        reply["requested_drafts"] = [{"scope": structured_scope, "author_evidence": first_draft_request}]
+                        for scope, quote in ((second_scope, second_draft_request), (third_scope, third_draft_request)):
+                            if quote in author_input:
+                                reply["requested_drafts"].append({"scope": scope, "author_evidence": quote})
+                    if author_input == withdraw_message:
+                        continuity_turns.append(("guide", author_input))
+                    if author_input in (misrouted_revision, conflicted_revision, replace_second_request):
+                        self.assertEqual((payload["waiting_draft_scope"], payload["waiting_draft_proposal_id"]),
+                                         (second_scope, old_proposal["id"]))
+                        continuity_turns.append(("guide", author_input))
+                        if author_input == misrouted_revision:
+                            reply["requested_drafts"] = [{"scope": second_scope, "author_evidence": author_input}]
+                            reply["work_transition"] = {"work_key": f"scope:{second_scope}",
+                                                        "author_evidence": author_input, "continuation_input": None}
+                        else:
+                            reply["proposal"] = {"operation": "set_field", "target": second_scope, "value": revised_second_draft,
+                                                 "reason": "Use the author's revised wording.",
+                                                 "author_evidence": replace_second_request}
+                    if author_input == writer_reply:
+                        self.assertTrue((focused_review_stopped if hold_focused_review else focused_review_committed).is_set())
+                        continuity_turns.append(("guide", writer_reply))
+                if action.get("source") == "author_transition" and action.get("work_key") == routed_work:
+                    self.assertEqual(action["kind"], "start")
+                    self.assertIsNone(payload["author_input"])
+                    continuity_turns.append(("routed_start", None))
+                    reply.update(focus=structured_scope, proposal=first_draft_proposal)
                 if payload["author_input"] == reference_topic:
                     reply["proposal"] = {"operation": "append", "section": "experience", "detail": None,
                                          "replacement": "A watchman sees the clouds.", "reason": "Compare the observation."}
@@ -6675,7 +6782,8 @@ class CliTests(unittest.TestCase):
                 sleep(0.01)
             self.fail("The graphical outline operation did not settle.")
 
-        with mock.patch("story_writing_agents.writing_session.run_plot_outline", plot):
+        with (mock.patch("story_writing_agents.writing_session.run_plot_outline", plot),
+              mock.patch.object(OutlineHelp, "review_applied_edit", observe_committed_review)):
             rejected, = exchange(frame(
                 "wrong-outline", "editor-outline", operation="start",
                 arguments={"path": "core_documents/part_outlines.md", "buffer": ""},
@@ -7968,6 +8076,277 @@ class CliTests(unittest.TestCase):
             self.assertEqual([row[0] for row in auto_calls[previous_calls:]], ["guide", "review"])
             self.assertIsNone(outline("view")["pending"])
             outline("discard", **revisions(reopened))
+
+            for has_remainder in (True, False):
+                continuity_turns.clear()
+                hold_focused_review = not has_remainder
+                author = f"{first_draft_request} {second_draft_request}" if has_remainder else first_draft_request
+                opened = outline("start", path=path, buffer=structured_text, item_review=True, separate_review=True)
+                preview = outline("preview", **revisions(opened["outline"]), preset=None)["outline"]
+                outline("guide", **revisions(preview), answer=author, focus=structured_scope)
+                proposed = settled()
+                proposal_id = proposed["proposed_edit"]["id"]
+                applying = outline("apply-edit", **revisions(proposed), proposal_id=proposal_id, review_items=True)
+                self.assertEqual(applying["pending"], "continue-applied-edit" if has_remainder else "review-applied-edit")
+                reservation = applying["applied_review"]["active"]
+                self.assertEqual(reservation["proposal_id"], proposal_id)
+                self.assertEqual(reservation["work_key"], applying["work_key"])
+                if not has_remainder:
+                    self.assertEqual(reservation["state"], "running")
+                written = outline("document", source="draft")["buffer"]
+                self.assertEqual(written.count(structured_value), 1)
+                self.assertNotIn(second_draft, written)
+                if has_remainder:
+                    waiting = settled()
+                    second_proposal_id = waiting["proposed_edit"]["id"]
+                    waiting_review = outline("view")["applied_review"]["active"]
+                    self.assertEqual((waiting_review["id"], waiting_review["state"], waiting_review["awaited_scope"]),
+                                     (reservation["id"], "waiting-for-proposal", second_scope))
+                    self.assertTrue(waiting_review["can_start"])
+                    self.assertEqual(continuity_turns, [("guide", author), ("continue_applied", second_scope)])
+                    start_review = {**revisions(waiting), "review_id": reservation["id"]}
+                    reviewing = outline("start-applied-review", **start_review)
+                    self.assertEqual(reviewing["pending"], "review-applied-edit")
+                    self.assertEqual(outline("start-applied-review", **start_review)["request_id"], reviewing["request_id"])
+                    self.assertEqual(reviewing["outline"]["proposed_edit"]["id"], second_proposal_id)
+                    self.assertTrue(focused_review_committed.wait(5), "The review did not commit.")
+                    sent = outline("submit-reply", **revisions(reviewing["outline"]), work_key=reviewing["work_key"],
+                                   submission_id="author-after-committed-review", answer=writer_reply, focus=None)
+                    committed, = sent["applied_review"]["results"]
+                    active = settled()
+                    finished = outline("view")
+                    result, = finished["applied_review"]["results"]
+                    self.assertEqual(result, committed)
+                    self.assertEqual((result["status"], finished["writer_submission"]["state"]), ("complete", "sent"))
+                    self.assertEqual((result["id"], result["proposal_id"], result["work_key"]),
+                                     (reservation["id"], proposal_id, reservation["work_key"]))
+                    self.assertEqual(result["attempt_id"], reviewing["request_id"])
+                    self.assertEqual([row["scope"] for row in result["findings"]], [structured_scope])
+                    self.assertEqual([row["proposal_id"] for row in result["applications"]], [proposal_id])
+                    next_proposal_id = active["proposed_edit"]["id"]
+                    self.assertEqual(next_proposal_id, second_proposal_id)
+                    self.assertNotEqual(next_proposal_id, proposal_id)
+                    next_apply = outline("apply-edit", **revisions(active), proposal_id=next_proposal_id, review_items=True)
+                    self.assertEqual(next_apply["pending"], "review-applied-edit")
+                    active = settled()
+                    retained, next_result = outline("view")["applied_review"]["results"]
+                    self.assertEqual(retained, result)
+                    self.assertEqual((next_result["proposal_id"], next_result["draft_revision"]),
+                                     (next_proposal_id, next_apply["outline"]["revision"]))
+                    self.assertGreater(next_result["draft_revision"], result["draft_revision"])
+                    self.assertNotEqual(next_result["id"], result["id"])
+                    self.assertNotEqual(next_result["attempt_id"], result["attempt_id"])
+                    self.assertEqual([row["proposal_id"] for row in next_result["applications"]], [next_proposal_id])
+                    next_effect, = next_result["findings"]
+                    self.assertEqual((next_effect["scope"], next_effect["after_quote"]), (second_scope, second_draft))
+                    written = outline("document", source="draft")["buffer"]
+                    self.assertEqual((written.count(structured_value), written.count(second_draft)), (1, 1))
+                    duplicate, = exchange(frame("duplicate-outline-edit", "editor-outline", operation="apply-edit",
+                                                arguments={**revisions(active), "proposal_id": next_proposal_id,
+                                                           "review_items": True}))
+                    self.assertFalse(duplicate["ok"])
+                    after_duplicate = outline("view")
+                    self.assertEqual(after_duplicate["applied_review"]["results"], [retained, next_result])
+                    self.assertIsNone(after_duplicate["pending"])
+                    self.assertEqual(continuity_turns, [
+                        ("guide", author), ("continue_applied", second_scope), ("applied-review", proposal_id),
+                        ("guide", writer_reply), ("applied-review", next_proposal_id),
+                    ])
+                else:
+                    self.assertTrue(focused_review_ready.wait(5), "The focused review did not start.")
+                    working = outline("view", protected_work_key=applying["work_key"])
+                    submission = {"submission_id": "graphical-author-priority", "work_key": working["work_key"],
+                                  "answer": writer_reply, "focus": None}
+                    try:
+                        sent = outline("submit-reply", **revisions(working["outline"]), **submission)["writer_submission"]
+                        self.assertEqual((sent["submission_id"], sent["state"], sent["request_id"]),
+                                         (submission["submission_id"], "waiting", None))
+                        repeated = outline("submit-reply", **revisions(working["outline"]), **submission)
+                        self.assertEqual(repeated["writer_submission"], sent)
+                        competing, = exchange(frame(
+                            "competing-outline-reply", "editor-outline", operation="submit-reply",
+                            arguments={**revisions(working["outline"]), **submission,
+                                       "submission_id": "graphical-competing-author", "answer": "다른 답변을 보냅니다."},
+                        ))
+                        self.assertFalse(competing["ok"], competing)
+                        self.assertEqual(outline("view")["writer_submission"], sent)
+                        self.assertEqual(continuity_turns, [("guide", author), ("applied-review", proposal_id)])
+                    finally:
+                        focused_review_release.set()
+                    active = settled()
+                    final = outline("view")
+                    self.assertEqual(final["writer_submission"]["submission_id"], submission["submission_id"])
+                    self.assertEqual((final["writer_submission"]["state"], final["writer_submission"]["work_key"]),
+                                     ("sent", submission["work_key"]))
+                    self.assertEqual(continuity_turns, [
+                        ("guide", author), ("applied-review", proposal_id), ("guide", writer_reply),
+                    ])
+                    self.assertFalse(any(row["findings"] for row in final["applied_review"]["results"]))
+                self.assertEqual(outline("document", source="draft")["buffer"], written)
+                outline("discard", **revisions(active))
+
+            hold_focused_review = False
+
+            def begin_draft_chain(author):
+                continuity_turns.clear()
+                applied_review_inputs.clear()
+                opened = outline("start", path=path, buffer=structured_text, item_review=True, separate_review=True)
+                preview = outline("preview", **revisions(opened["outline"]), preset=None)["outline"]
+                outline("guide", **revisions(preview), answer=author, focus=None)
+                return opened, settled()
+
+            for withdraw in (False, True):
+                routed_author = f"{routed_draft_request} {first_draft_request} {second_draft_request}"
+                if not withdraw:
+                    routed_author += f" {third_draft_request}"
+                opened, active = begin_draft_chain(routed_author)
+                proposal_id = active["proposed_edit"]["id"]
+                self.assertEqual(active["current_section"], structured_scope)
+                turns = request("editor-outline-dialogue", group_id=opened["history_group_id"], before=None)["turns"]
+                author_turn, = (turn for turn in turns if turn["text"] == routed_author)
+                proposal_turn, = (turn for turn in turns if turn["proposal_id"] == proposal_id)
+                self.assertNotEqual(author_turn["id"], proposal_turn["id"])
+                self.assertEqual((author_turn["work_key"], proposal_turn["work_key"]), (routed_work, routed_work))
+                self.assertIsNone(author_turn["response"])
+                self.assertEqual((proposal_turn["text"], proposal_turn["plot_accepted"]), (None, True))
+
+                scopes = (structured_scope,) if withdraw else tuple(draft_values)
+                expected = [("guide", routed_author), ("routed_start", None)]
+                applied = []
+                review_id = None
+                for index, scope in enumerate(scopes):
+                    proposal = active["proposed_edit"]
+                    self.assertEqual((proposal["section"], proposal["replacement"]),
+                                     (scope, f"- {draft_labels[scope]}: {draft_values[scope]}\n"))
+                    applying = outline("apply-edit", **revisions(active), proposal_id=proposal["id"], review_items=True)
+                    reservation = applying["applied_review"]["active"]
+                    if review_id is None:
+                        review_id = reservation["id"]
+                    self.assertEqual(reservation["id"], review_id)
+                    awaiting = second_scope if withdraw else scopes[index + 1] if index + 1 < len(scopes) else None
+                    self.assertEqual(applying["pending"], "continue-applied-edit" if awaiting else "review-applied-edit")
+                    active = settled()
+                    applied.append({"proposal_id": proposal["id"], "draft_revision": active["revision"],
+                                    "draft_sha256": active["draft_sha256"], "changes": [scope]})
+                    if awaiting:
+                        expected.append(("continue_applied", awaiting))
+                        waiting = outline("view")["applied_review"]["active"]
+                        self.assertEqual((waiting["id"], waiting["state"], waiting["awaited_scope"], waiting["can_start"]),
+                                         (review_id, "waiting-for-proposal", awaiting, True))
+                        self.assertEqual(continuity_turns, expected)
+                        self.assertEqual(applied_review_inputs, [])
+                if withdraw:
+                    outline("guide", **revisions(active), answer=withdraw_message, focus=None)
+                    active = settled()
+                    expected.append(("guide", withdraw_message))
+                finished = outline("view")
+                result, = finished["applied_review"]["results"]
+                self.assertEqual((result["id"], result["applications"], result["reverted_scopes"]),
+                                 (review_id, applied, []))
+                self.assertEqual(result["attempt_id"], finished["settled_request"]["request_id"])
+                self.assertEqual(continuity_turns, [*expected, ("applied-review", result["proposal_id"])])
+                written = outline("document", source="draft")["buffer"]
+                self.assertEqual(applied_review_inputs, [(scopes, written, active["draft_sha256"], applied)])
+                self.assertEqual([row["scope"] for row in result["findings"]], list(scopes))
+                self.assertEqual([written.count(value) for value in draft_values.values()], [1, 0, 0] if withdraw else [1, 1, 1])
+                outline("discard", **revisions(active))
+
+            author = f"{routed_draft_request} {first_draft_request} {second_draft_request}"
+            _, active = begin_draft_chain(author)
+            applied = outline("apply-edit", **revisions(active), proposal_id=active["proposed_edit"]["id"], review_items=True)
+            review_id = applied["applied_review"]["active"]["id"]
+            active = settled()
+            old_proposal = active["proposed_edit"]
+            before = outline("document", source="draft")["buffer"]
+            expected = [("guide", author), ("routed_start", None), ("continue_applied", second_scope)]
+            for submission_id, message in (("misrouted-revision", misrouted_revision),
+                                           ("conflicted-revision", conflicted_revision),
+                                           ("replace-second", replace_second_request)):
+                outline("submit-reply", **revisions(active), work_key=routed_work, submission_id=submission_id,
+                        answer=message, focus=None)
+                active = settled()
+                current = outline("view")
+                expected.append(("guide", message))
+                self.assertEqual(continuity_turns, expected)
+                self.assertEqual(applied_review_inputs, [])
+                self.assertEqual((current["work_key"], active["current_section"]), (routed_work, structured_scope))
+                waiting = current["applied_review"]["active"]
+                self.assertEqual((waiting["id"], waiting["state"], waiting["awaited_scope"], waiting["can_start"]),
+                                 (review_id, "waiting-for-proposal", second_scope, True))
+                queued, = current["applied_review"]["results"]
+                self.assertEqual((queued["id"], queued["status"], queued["record_id"], queued["attempt_id"], queued["findings"]),
+                                 (review_id, "queued", None, None, []))
+                self.assertEqual(outline("document", source="draft")["buffer"], before)
+                if message != replace_second_request:
+                    self.assertEqual(active["proposed_edit"], old_proposal)
+            replacement = active["proposed_edit"]
+            self.assertNotEqual(replacement["id"], old_proposal["id"])
+            self.assertEqual((replacement["section"], replacement["replacement"]),
+                             (second_scope, f"- {draft_labels[second_scope]}: {revised_second_draft}\n"))
+            revised = before.replace(structured_value, "산책에서 본 장면을 작가가 직접 정리한다.", 1)
+            edited = outline("edit", **revisions(active), buffer=revised)
+            self.assertGreater(edited["outline"]["revision"], active["revision"])
+            self.assertIsNone(edited["applied_review"]["active"])
+            interrupted, = edited["applied_review"]["results"]
+            self.assertEqual((interrupted["id"], interrupted["status"], interrupted["applications"]),
+                             (review_id, "interrupted", queued["applications"]))
+            self.assertTrue(interrupted["reason"])
+            obsolete, = exchange(frame("obsolete-applied-review", "editor-outline", operation="start-applied-review",
+                                       arguments={**revisions(edited["outline"]), "review_id": review_id}))
+            self.assertFalse(obsolete["ok"], obsolete)
+            self.assertEqual(outline("view")["applied_review"], edited["applied_review"])
+            self.assertEqual(continuity_turns, expected)
+            self.assertEqual(applied_review_inputs, [])
+            self.assertEqual(outline("document", source="draft")["buffer"], revised)
+            active = edited["outline"]
+            outline("discard", **revisions(active))
+
+            hold_continuation = True
+            author = f"{first_draft_request} {second_draft_request}"
+            for cancel in ("cancel-queued-review", "cancel-applied-review"):
+                continuation_ready.clear()
+                continuation_release.clear()
+                _, active = begin_draft_chain(author)
+                proposal_id = active["proposed_edit"]["id"]
+                applying = outline("apply-edit", **revisions(active), proposal_id=proposal_id, review_items=True)
+                review_id = applying["applied_review"]["active"]["id"]
+                try:
+                    self.assertTrue(continuation_ready.wait(5), "The remaining Guide did not reach its gate.")
+                    writing = outline("view")
+                    evaluation = outline("reevaluate", **revisions(writing["outline"]))
+                    self.assertEqual((evaluation["pending"], evaluation["queued_review"]), ("continue-applied-edit", "reevaluate"))
+                    remove_evaluation = cancel == "cancel-queued-review"
+                    arguments = {} if remove_evaluation else {"review_id": review_id}
+                    cancelled = outline(cancel, **revisions(evaluation["outline"]), **arguments)
+                    waiting = cancelled["applied_review"]["active"]
+                    self.assertEqual(cancelled["queued_review"], None if remove_evaluation else "reevaluate")
+                    self.assertEqual(waiting["id"] if waiting else None, review_id if remove_evaluation else None)
+                finally:
+                    continuation_release.set()
+                active = settled()
+                pending_proposal = active["proposed_edit"]
+                self.assertEqual((pending_proposal["section"], pending_proposal["replacement"]),
+                                 (second_scope, f"- {draft_labels[second_scope]}: {second_draft}\n"))
+                expected = [("guide", author), ("continue_applied", second_scope)]
+                self.assertEqual(continuity_turns, expected if remove_evaluation else [*expected, ("review", None)])
+                self.assertEqual(applied_review_inputs, [])
+                if remove_evaluation:
+                    before_evaluation = outline("view")
+                    waiting = before_evaluation["applied_review"]["active"]
+                    self.assertEqual((waiting["id"], waiting["state"]), (review_id, "waiting-for-proposal"))
+                    for _ in range(2):
+                        evaluation = outline("reevaluate", **revisions(active))
+                        self.assertEqual(evaluation["pending"], "reevaluate")
+                        active = settled()
+                        current = outline("view")
+                        expected.append(("review", None))
+                        self.assertEqual(continuity_turns, expected)
+                        self.assertEqual(applied_review_inputs, [])
+                        self.assertEqual((active["evaluation_state"], active["evaluated_sha256"]), ("current", active["draft_sha256"]))
+                        self.assertEqual(current["work_key"], before_evaluation["work_key"])
+                        self.assertEqual(current["applied_review"], before_evaluation["applied_review"])
+                        self.assertEqual(active["proposed_edit"], pending_proposal)
+                outline("discard", **revisions(active))
 
     def test_init_inspect_and_expected_error_exit_codes(self) -> None:
         temporary = tempfile.TemporaryDirectory()

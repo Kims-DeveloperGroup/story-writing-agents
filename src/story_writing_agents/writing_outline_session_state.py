@@ -34,6 +34,7 @@ from .writing_outline import (
     OutlineRestoredTurn,
     OutlineUnavailable,
     decode_checkpoint,
+    decode_outline_restored_reverted_review,
     decode_saved_review,
     encode_checkpoint,
     encode_saved_review,
@@ -592,8 +593,112 @@ class OutlineGuidePersistence:
 
 _OUTLINE_HISTORY_PURPOSES = {
     "outline_guide": "guide", "outline_review": "review", "outline_edit": "edit",
-    "outline_placement": "placement", "outline_transform": "transform",
+    "outline_placement": "placement", "outline_transform": "transform", "outline_applied-review": "applied-review",
 }
+
+
+def _focused_review_matches(
+    detail: HistoryDetail, ref: OutlineHistoryRef | None, submitted: dict[str, object],
+) -> bool:
+    action = submitted.get("action")
+    if (
+        ref is None or ref.execution_kind != "applied-review" or ref.answer_id is not None
+        or not isinstance(action, dict) or action.get("kind") != "review_applied"
+        or action.get("work_key") != ref.work_key
+    ):
+        return False
+    if not ref.plot_accepted:
+        return True
+    result = (detail.response or {}).get("outline_applied_review")
+    if (
+        detail.entry.status != "completed" or not isinstance(result, dict)
+        or result.get("record_id") != detail.entry.record_id
+        or result.get("status") not in ("complete", "partial")
+        or type(result.get("findings")) is not list
+        or type(action.get("draft_revision")) is not int or action["draft_revision"] != result.get("draft_revision")
+    ):
+        return False
+    fields = (("review_id", "id"), ("proposal_id", "proposal_id"), ("work_key", "work_key"),
+              ("attempt_id", "attempt_id"), ("draft_sha256", "draft_sha256"))
+    if not all(isinstance(action.get(source), str) and action[source] == result.get(target)
+               for source, target in fields):
+        return False
+    applications = action.get("applications")
+    if applications not in (None, []) or result.get("applications") not in (None, []):
+        if not _focused_applications_match(action, result):
+            return False
+    reverted = action.get("reverted_scopes", [])
+    if type(reverted) is not list or not all(isinstance(scope, str) for scope in reverted):
+        return False
+    if reverted != result.get("reverted_scopes", []):
+        return False
+    changes = result.get("changes")
+    if (
+        type(changes) is not list or not changes or not all(isinstance(scope, str) for scope in changes)
+        or len(set(changes)) != len(changes) or len(set(reverted)) != len(reverted)
+        or not set(reverted) <= set(changes)
+    ):
+        return False
+    if applications and set(changes) != {scope for member in applications for scope in member["changes"]}:
+        return False
+    eligible = set(changes) - set(reverted)
+    findings = result["findings"]
+    if not eligible:
+        return _only_reverted_scopes(result, action)
+    if not all(type(row) is dict and isinstance(row.get("scope"), str) and row["scope"] in eligible for row in findings):
+        return False
+    return bool(findings) and len({row["scope"] for row in findings}) == len(findings)
+
+
+def _focused_applications_match(action: dict[str, object], result: dict[str, object]) -> bool:
+    applications = action.get("applications")
+    if type(applications) is not list or not applications or applications != result.get("applications"):
+        return False
+    prior_revision = -1
+    proposals = set()
+    for member in applications:
+        if not isinstance(member, dict) or member.keys() != {"proposal_id", "draft_revision", "draft_sha256", "changes"}:
+            return False
+        proposal, revision, sha = member["proposal_id"], member["draft_revision"], member["draft_sha256"]
+        changes = member["changes"]
+        if (
+            not isinstance(proposal, str) or proposal in proposals or type(revision) is not int
+            or revision <= prior_revision or not isinstance(sha, str) or len(sha) != 64
+            or any(ch not in "0123456789abcdef" for ch in sha)
+            or type(changes) is not list or not changes or not all(isinstance(scope, str) for scope in changes)
+        ):
+            return False
+        prior_revision = revision
+        proposals.add(proposal)
+    last = applications[-1]
+    return all(last[key] == action.get(key) for key in ("proposal_id", "draft_revision", "draft_sha256"))
+
+
+def _only_reverted_scopes(result: dict[str, object], action: dict[str, object]) -> bool:
+    changes, reverted = result.get("changes"), result.get("reverted_scopes")
+    assessment = result.get("reverted_assessment")
+    if (
+        result.get("status") != "complete" or type(reverted) is not list or type(changes) is not list
+        or not changes or not all(isinstance(scope, str) for scope in (*changes, *reverted))
+        or set(reverted) != set(changes) or result.get("completed_todo_id") is not None
+        or result.get("findings") != [] or not isinstance(assessment, dict)
+        or assessment.keys() - {"decision_key"} != {"assessment", "reason", "scope", "quote"}
+        or not isinstance(assessment["reason"], str) or not assessment["reason"].strip()
+    ):
+        return False
+    scope, quote, decision = assessment["scope"], assessment["quote"], assessment.get("decision_key")
+    quoted = isinstance(scope, str) and scope in reverted and isinstance(quote, str) and bool(quote.strip())
+    if assessment["assessment"] == "no_material_change":
+        return decision is None and (quoted or scope is None and quote is None)
+    checked_scopes = action.get("current_check_scopes")
+    if (
+        assessment["assessment"] != "decision_impact" or not quoted
+        or not isinstance(checked_scopes, list) or scope not in checked_scopes
+    ):
+        return False
+    offered = action.get("current_check_decision_keys")
+    keys = offered.get(scope) if isinstance(offered, dict) else None
+    return isinstance(decision, str) and isinstance(keys, list) and decision in keys
 
 
 def _project_history(
@@ -618,6 +723,8 @@ def _project_history(
         ref = refs.get(record_id)
         purpose = _OUTLINE_HISTORY_PURPOSES.get(entry.activity)
         if purpose is None or submitted.get("purpose") != purpose or (
+            purpose == "applied-review" and not _focused_review_matches(detail, ref, submitted)
+        ) or (
             ref is not None and ref.answer_id is not None
             and (entry.activity != "outline_guide" or submitted.get("answer_id") != ref.answer_id)
         ):
@@ -638,7 +745,10 @@ def _project_history(
         # Recorded evaluation and item review results can be valid without
         # a general dialogue reply. They stay available as their own cards.
         response = detail.response or {}
-        is_message = ref is not None and ref.plot_accepted and ref.work_key not in ("evaluation", "item-review")
+        is_message = (
+            ref is not None and ref.plot_accepted and purpose != "applied-review"
+            and ref.work_key not in ("evaluation", "item-review")
+        )
         try:
             if is_message:
                 if entry.status != "completed":
@@ -666,7 +776,12 @@ def _project_history(
             continue
         total += size
         if ref is not None:
-            turns.append(OutlineRestoredTurn(ref, author, message, question, metadata))
+            reverted_review = None
+            if purpose == "applied-review" and ref.plot_accepted:
+                focused = response["outline_applied_review"]
+                if _only_reverted_scopes(focused, submitted["action"]):
+                    reverted_review = decode_outline_restored_reverted_review(focused)
+            turns.append(OutlineRestoredTurn(ref, author, message, question, metadata, reverted_review=reverted_review))
         if ref is not None or record_id in proposals:
             visible_author = author if author is not None or (ref is not None and ref.answer_id is not None) else (
                 _history_text_if_valid(submitted.get("answer"))
@@ -708,6 +823,31 @@ def _dialogue_detail(
     review = response.get("outline_review_display")
     if type(review) is dict and ref is not None and ref.plot_accepted and ref.work_key == "evaluation":
         projected["outline_review_display"] = deepcopy(review)
+    if (
+        ref is not None and ref.plot_accepted and ref.execution_kind == "applied-review"
+        and _focused_review_matches(detail, ref, request)
+    ):
+        focused = response["outline_applied_review"]
+        accepted = {key: deepcopy(focused[key]) for key in (
+            "id", "proposal_id", "work_key", "draft_revision", "draft_sha256", "status", "reason",
+            "attempt_id", "record_id", "changes", "unresolved", "completed_todo_id",
+            "unresolved_connections", "applications", "reverted_scopes", "reverted_assessment",
+        ) if key in focused}
+        effects = []
+        links = []
+        record_id = detail.entry.record_id
+        for finding in focused["findings"]:
+            if not isinstance(finding, dict) or not isinstance(finding.get("scope"), str):
+                continue
+            connections = finding.get("connections")
+            proven = [deepcopy(link) for link in connections
+                      if isinstance(link, dict) and link.get("record_id") == record_id] if type(connections) is list else []
+            if finding.get("record_id") == record_id:
+                effects.append({**deepcopy(finding), "connections": proven})
+            elif proven:
+                links.append({"scope": finding["scope"], "connections": proven})
+        if effects or links or _only_reverted_scopes(focused, request["action"]):
+            projected["outline_applied_review"] = {**accepted, "findings": effects, "connection_updates": links}
     return replace(detail, request=submitted, response=projected, events=deepcopy(detail.events))
 
 

@@ -44,7 +44,7 @@ def _cancel_worker_task(task: asyncio.Task[OutlineProviderResult]) -> None:
 def _uses_review_response_budget(payload: dict[str, object]) -> bool:
     purpose = payload["purpose"]
     action = payload.get("action")
-    return purpose == OutlinePhase.REVIEW or (
+    return purpose in (OutlinePhase.REVIEW, OutlinePhase.APPLIED_REVIEW) or (
         purpose == OutlinePhase.GUIDE and isinstance(action, dict) and action.get("kind") == "review_items"
     )
 
@@ -611,14 +611,16 @@ async def run_plot_outline(
     payload = {**request.payload, "purpose": request.phase}
     if language is not None:
         payload["response_language"] = language
-    if conversation is not None and scope and adapter.supports_retained_plot:
+    isolated_review = request.phase == OutlinePhase.APPLIED_REVIEW or payload.pop("isolated_review", False) is True
+    if not isolated_review and conversation is not None and scope and adapter.supports_retained_plot:
         return await conversation.run(
             invocation, payload, request.output_schema, scope=scope,
             executable=executable, model=model, effort=effort, language=language,
             timeout_seconds=timeout_seconds, observer=observer, manifest=_source_manifest(request), provider=adapter,
         )
-    # A fresh turn cannot inherit another provider or work identity.
-    if conversation is not None:
+    # A review uses a separate invocation and leaves the creative thread
+    # available for the writer's next Guide turn.
+    if conversation is not None and not isolated_review:
         conversation.invalidate()
     payload["source_changes"] = _source_changes((), _source_manifest(request))
     result = await adapter.run_once(

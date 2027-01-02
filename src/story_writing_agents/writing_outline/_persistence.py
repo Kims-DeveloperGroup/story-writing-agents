@@ -13,6 +13,11 @@ from ..writing_artifacts import (
     MAX_REFERENCE_COUNT, MAX_VIEWER_UTF8_BYTES, ArtifactLineRange, ArtifactReference, ArtifactReferenceSelection,
 )
 from ..writing_artifacts.outline_review import OutlineReviewError, validate_outline_review
+from ._applied_review import (
+    MAX_APPLIED_REVIEWS, MAX_CHANGE_SOURCE, MAX_DRAFT_REQUESTS, MAX_EFFECT_CONNECTIONS, MAX_EFFECT_QUOTE,
+    AppliedApplication, AppliedConnection, AppliedEffect, AppliedReview, AppliedSource, PendingConnection, RequestedDraft,
+    RevertedAssessment,
+)
 from ._document import (
     ALL_SECTION_TITLES, REQUIRED_SECTIONS, SECTION_TITLES, OutlinePreset, substantive_text,
     valid_scope, within_scope,
@@ -59,6 +64,7 @@ class OutlineHistoryRef:
     output_work_key: str | None = None
     repeat_author: bool = False
     directive_id: str | None = None
+    execution_kind: str | None = None
 
 
 OutlineHistoryState = Literal["empty", "pending", "ready", "partial", "unavailable"]
@@ -83,12 +89,35 @@ class OutlineHistoryRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class OutlineRestoredRevertedReview:
+    """A checked result identity and assessment from the separate History store."""
+
+    review_id: str
+    proposal_id: str
+    work_key: str
+    attempt_id: str
+    draft_revision: int
+    draft_sha256: str
+    assessment: RevertedAssessment
+
+    def matches(self, review: AppliedReview) -> bool:
+        return (
+            self.review_id, self.proposal_id, self.work_key, self.attempt_id,
+            self.draft_revision, self.draft_sha256, self.assessment,
+        ) == (
+            review.id, review.proposal_id, review.work_key, review.attempt_id,
+            review.draft_revision, review.draft_sha256, review.reverted_assessment,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class OutlineRestoredTurn:
     ref: OutlineHistoryRef
     author_text: str | None
     plot_message: str | None
     plot_question: str | None
     response_metadata: ResponseMetadata | None = None
+    reverted_review: OutlineRestoredRevertedReview | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +192,8 @@ class OutlineCheckpointFrame:
     continuations: tuple[OutlineContinuation, ...] = ()
     pending_transitions: tuple[OutlineTransition, ...] = ()
     retries: tuple[OutlineRetry, ...] = ()
+    requested_drafts: tuple[RequestedDraft, ...] = ()
+    applied_reviews: tuple[AppliedReview, ...] = ()
 
     @property
     def original_sha256(self) -> str:
@@ -500,6 +531,7 @@ def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewRes
     metadata = None
     work_key = None
     completed_task = None
+    decision_version = None
     if private and type(value) is dict:
         value = dict(value)
         if "response_metadata" in value:
@@ -508,6 +540,8 @@ def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewRes
             work_key = _work_key(value.pop("work_key"))
         if "completed_task" in value:
             completed_task = _text(value.pop("completed_task"))
+        if "decision_version" in value:
+            decision_version = _digest(value.pop("decision_version"))
     entry = _object(value, "id", "message", "items", "current", "current_todo_id", "relationship", "basis", "rule_version")
     items = []
     for value in _list(entry["items"]):
@@ -537,7 +571,9 @@ def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewRes
     current = tuple(_scope(key) for key in _list(entry["current"]))
     basis = _source_versions(entry["basis"])
     rule_version = _rule_version(entry["rule_version"])
-    if tuple(key for key, _ in basis) != current or rule_version is None:
+    if tuple(key for key, _ in basis) != current or rule_version is None or (
+        decision_version is not None and relationship is None
+    ):
         raise ValueError("Saved relationship does not match its review scope.")
     todo_id = None if entry["current_todo_id"] is None else _todo_id(entry["current_todo_id"])
     if work_key is not None and todo_id is not None and work_key != "todo:" + todo_id:
@@ -546,7 +582,7 @@ def _item_review_result(value: object, *, private: bool) -> OutlineItemReviewRes
         raise ValueError("Saved item review completion has no exact TODO.")
     return OutlineItemReviewResult(_id(entry["id"]), _text(entry["message"]), tuple(items),
                                    current, todo_id, relationship, basis, rule_version, metadata,
-                                   work_key, completed_task)
+                                   work_key, completed_task, decision_version)
 
 
 def _review(value: object, *, private: bool = False) -> OutlineReviewState | None:
@@ -617,7 +653,7 @@ def _declined(value: object) -> OutlineDeclinedPreset:
 
 def _history_ref(value: object) -> OutlineHistoryRef:
     item = _object(value, "record_id", "answer_id", "plot_accepted", "applied",
-                   *(key for key in ("work_key", "historical_scope", "output_work_key", "repeat_author", "directive_id")
+                   *(key for key in ("work_key", "historical_scope", "output_work_key", "repeat_author", "directive_id", "execution_kind")
                      if type(value) is dict and key in value))
     answer = item["answer_id"]
     if answer is not None:
@@ -631,7 +667,8 @@ def _history_ref(value: object) -> OutlineHistoryRef:
                              None if historical is None else _scope(historical, overall=True),
                              _work_key(item["output_work_key"]) if "output_work_key" in item else None,
                              _bool(item.get("repeat_author", False)),
-                             _id(item["directive_id"]) if "directive_id" in item else None)
+                             _id(item["directive_id"]) if "directive_id" in item else None,
+                             _choice(item["execution_kind"], ("applied-review",)) if "execution_kind" in item else None)
 
 
 def _work_key(value: object) -> str:
@@ -765,7 +802,8 @@ def _retry(value: object) -> OutlineRetry:
                              if key != "after_record_id" or isinstance(value, dict) and key in value))
     operation = _choice(entry["operation"], (
         "guide", "start-todo", "auto-guide", "discuss", "follow-up", "reevaluate",
-        "confirm-completion", "review-items", "propose", "add", "transform",
+        "confirm-completion", "review-items", "propose", "add", "transform", "review-applied-edit",
+        "continue-applied-edit",
     ))
     return OutlineRetry(
         _id(entry["id"]), operation, _number(entry["revision"]), _work_key(entry["work_key"]),
@@ -778,6 +816,7 @@ def _retry(value: object) -> OutlineRetry:
         None if entry["inspection_scope"] is None else _scope(entry["inspection_scope"], overall=True),
         None if entry["action_kind"] is None else _choice(entry["action_kind"], (
             "start", "discuss", "applied", "rejected", "completion", "confirm_completion", "reevaluate",
+            "continue_applied",
         )),
         None if entry["action_source"] is None else _choice(entry["action_source"], ("author",)),
         None if entry["proposal_id"] is None else _id(entry["proposal_id"]),
@@ -792,6 +831,157 @@ def _retry(value: object) -> OutlineRetry:
         None if entry["work_basis"] is None else _digest(entry["work_basis"]),
         _bool(entry["track_completion"]),
         None if entry.get("after_record_id") is None else _id(entry["after_record_id"]),
+    )
+
+
+def _requested_draft(value: object) -> RequestedDraft:
+    row = _object(value, *(key for key in RequestedDraft.__dataclass_fields__
+                           if key != "routed_record_id" or isinstance(value, dict) and key in value))
+    return RequestedDraft(
+        _work_key(row["work_key"]), _scope(row["scope"], overall=False), _answer_id(row["answer_id"]),
+        _text(row["quote"], limit=MAX_EFFECT_QUOTE * 4), _digest(row["scope_version"]), _digest(row["decision_version"]),
+        _id(row["proposal_id"]), None if row["authority_record_id"] is None else _id(row["authority_record_id"]),
+        None if row.get("routed_record_id") is None else _id(row["routed_record_id"]),
+    )
+
+
+def _applied_effect(value: object) -> AppliedEffect:
+    row = _object(value, *AppliedEffect.__dataclass_fields__)
+    links = []
+    for value in _list(row["connections"], limit=MAX_EFFECT_CONNECTIONS):
+        link = _object(value, *AppliedConnection.__dataclass_fields__)
+        links.append(AppliedConnection(
+            _scope(link["scope"], overall=False), _text(link["quote"], limit=MAX_EFFECT_QUOTE * 4), _text(link["reason"]),
+            None if link["record_id"] is None else _id(link["record_id"]),
+        ))
+    pending = []
+    for value in _list(row["pending_connections"], limit=MAX_EFFECT_CONNECTIONS):
+        link = _object(value, *PendingConnection.__dataclass_fields__)
+        pending.append(PendingConnection(_scope(link["scope"], overall=False), _text(link["reason"])))
+    versions = []
+    for value in _list(row["source_versions"], limit=MAX_EFFECT_CONNECTIONS + 1):
+        scope, digest = _list(value, limit=2)
+        versions.append((_scope(scope, overall=True), _digest(digest)))
+    return AppliedEffect(
+        _scope(row["scope"], overall=True), _choice(row["assessment"], ("effect", "no_change")),
+        _text(row["reason"]), _optional_text(row["before_quote"]), _optional_text(row["after_quote"]),
+        tuple(links), tuple(versions), None if row["record_id"] is None else _id(row["record_id"]), tuple(pending),
+    )
+
+
+def _applied_sources(value: object, *, limit: int = MAX_VIEWER_UTF8_BYTES) -> tuple[AppliedSource, ...]:
+    sources = []
+    for value in _list(value):
+        row = _object(value, *AppliedSource.__dataclass_fields__)
+        sources.append(AppliedSource(
+            _scope(row["scope"], overall=True), _text(row["before"], empty=True, limit=limit),
+            _text(row["after"], empty=True, limit=limit),
+        ))
+    return tuple(sources)
+
+
+def _applied_application(value: object) -> AppliedApplication:
+    row = _object(value, *AppliedApplication.__dataclass_fields__)
+    changes = tuple(_scope(scope, overall=True) for scope in _list(row["changes"]))
+    sources = _applied_sources(row["change_sources"], limit=MAX_CHANGE_SOURCE * 4)
+    if not changes or tuple(source.scope for source in sources) != changes or len(set(changes)) != len(changes):
+        raise ValueError("Invalid applied proposal effect source identity.")
+    return AppliedApplication(_id(row["proposal_id"]), _number(row["draft_revision"]), _digest(row["draft_sha256"]),
+                              changes, sources)
+
+
+def _reverted_review_assessment(
+    value: object, changes: tuple[str, ...], reverted: tuple[str, ...], status: str,
+) -> RevertedAssessment:
+    assessment = _object(value, *(key for key in RevertedAssessment.__dataclass_fields__
+                                  if key != "decision_key" or isinstance(value, dict) and key in value))
+    scope = None if assessment["scope"] is None else _scope(assessment["scope"], overall=True)
+    quote = None if assessment["quote"] is None else _text(assessment["quote"], limit=MAX_EFFECT_QUOTE * 4)
+    kind = _choice(assessment["assessment"], ("no_material_change", "decision_impact", "insufficient"))
+    decision_key = _optional_text(assessment.get("decision_key"))
+    if decision_key is not None:
+        authority, _, identity = decision_key.partition(":")
+        if authority == "idea":
+            _id(identity)
+        elif authority == "todo":
+            _todo_id(identity)
+        else:
+            raise ValueError("Invalid reverted review decision identity.")
+    if (changes != reverted or (scope is None) != (quote is None) or scope is not None and scope not in reverted
+            or kind == "insufficient" and scope is not None or kind == "decision_impact" and scope is None
+            or (decision_key is not None) != (kind == "decision_impact")
+            or (status == "complete") != (kind != "insufficient")):
+        raise ValueError("Invalid reverted review assessment.")
+    return RevertedAssessment(kind, _text(assessment["reason"]), scope, quote, decision_key)
+
+
+def decode_outline_restored_reverted_review(value: object) -> OutlineRestoredRevertedReview | None:
+    """Decode the projection after the History owner validates the submitted attempt."""
+    if type(value) is not dict:
+        return None
+    try:
+        status = _choice(value.get("status"), ("complete",))
+        changes = tuple(_scope(scope, overall=True) for scope in _list(value.get("changes")))
+        reverted = tuple(_scope(scope, overall=True) for scope in _list(value.get("reverted_scopes")))
+        if (not changes or len(changes) != len(set(changes)) or value.get("findings") != []
+                or value.get("completed_todo_id") is not None):
+            return None
+        return OutlineRestoredRevertedReview(
+            _id(value.get("id")), _id(value.get("proposal_id")), _work_key(value.get("work_key")),
+            _id(value.get("attempt_id")), _number(value.get("draft_revision")), _digest(value.get("draft_sha256")),
+            _reverted_review_assessment(value.get("reverted_assessment"), changes, reverted, status),
+        )
+    except (ValueError, UnicodeError):
+        return None
+
+
+def _applied_review(value: object) -> AppliedReview:
+    additive = ("applications", "awaited_scope", "awaited_proposal_id", "reverted_scopes", "reverted_assessment")
+    row = _object(value, *(key for key in AppliedReview.__dataclass_fields__
+                           if key not in additive or isinstance(value, dict) and key in value))
+    proposal_id, revision, digest = _id(row["proposal_id"]), _number(row["draft_revision"]), _digest(row["draft_sha256"])
+    changes = tuple(_scope(scope, overall=True) for scope in _list(row["changes"]))
+    findings = tuple(_applied_effect(value) for value in _list(row["findings"]))
+    unresolved = tuple(_scope(scope, overall=True) for scope in _list(row["unresolved"]))
+    reverted = tuple(_scope(scope, overall=True) for scope in _list(row.get("reverted_scopes", [])))
+    verified = {effect.scope for effect in findings}
+    sources = _applied_sources(row["change_sources"])
+    applications = (
+        tuple(_applied_application(item) for item in _list(row["applications"])) if "applications" in row else
+        (AppliedApplication(proposal_id, revision, digest, changes, sources),)
+    )
+    extent = tuple(dict.fromkeys(scope for application in applications for scope in application.changes))
+    if (tuple(source.scope for source in sources) != changes or not applications or extent != changes
+            or (applications[-1].proposal_id, applications[-1].draft_revision, applications[-1].draft_sha256)
+               != (proposal_id, revision, digest)
+            or any(a.draft_revision >= b.draft_revision for a, b in zip(applications, applications[1:]))
+            or len({app.proposal_id for app in applications}) != len(applications)):
+        raise ValueError("Invalid applied review lineage.")
+    if (not changes or len(changes) != len(set(changes)) or len(verified) != len(findings)
+            or {effect.scope for effect in findings if effect.pending_connections} != verified & set(unresolved)
+            or set(reverted) & (verified | set(unresolved))
+            or verified | set(unresolved) | set(reverted) != set(changes)
+            or any(source.before != source.after or sum(source.scope in app.changes for app in applications) < 2
+                   for source in sources if source.scope in reverted)):
+        raise ValueError("Invalid applied review scopes.")
+    awaited_scope = None if row.get("awaited_scope") is None else _scope(row["awaited_scope"])
+    awaited_proposal_id = None if row.get("awaited_proposal_id") is None else _id(row["awaited_proposal_id"])
+    if (awaited_scope is None) != (awaited_proposal_id is None):
+        raise ValueError("Incomplete applied review wait authority.")
+    status = _choice(row["status"], ("queued", "running", "complete", "partial", "failed", "interrupted"))
+    current = None
+    if row.get("reverted_assessment") is not None:
+        value = row["reverted_assessment"]
+        current = _reverted_review_assessment(value, changes, reverted, status)
+    return AppliedReview(
+        _id(row["id"]), proposal_id, _work_key(row["work_key"]), revision, digest, changes, status,
+        None if row["record_id"] is None else _id(row["record_id"]),
+        None if row["attempt_id"] is None else _id(row["attempt_id"]),
+        _optional_text(row["reason"]), findings, unresolved,
+        None if row["completed_todo_id"] is None else _todo_id(row["completed_todo_id"]),
+        None if row["decision_version"] is None else _digest(row["decision_version"]), sources,
+        _choice(row["continuation_state"], ("ready", "running", "complete", "failed")),
+        _bool(row["originally_open_todo"]), applications, awaited_scope, awaited_proposal_id, reverted, current,
     )
 
 
@@ -812,7 +1002,7 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     value = asdict(frame)
     if value["review"] is not None:
         for result in value["review"]["item_review_results"]:
-            for key in ("response_metadata", "work_key", "completed_task"):
+            for key in ("response_metadata", "work_key", "completed_task", "decision_version"):
                 if result[key] is None:
                     del result[key]
             for item in result["items"]:
@@ -822,7 +1012,7 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for ref in value["history_refs"]:
         if not ref["repeat_author"]:
             del ref["repeat_author"]
-        for key in ("historical_scope", "output_work_key", "directive_id"):
+        for key in ("historical_scope", "output_work_key", "directive_id", "execution_kind"):
             if ref[key] is None:
                 del ref[key]
     for proposal in value["proposal_history"]:
@@ -842,7 +1032,7 @@ def encode_checkpoint(frame: OutlineCheckpointFrame) -> dict[str, object]:
     for retry in value["retries"]:
         if retry["after_record_id"] is None:
             del retry["after_record_id"]
-    for key in ("continuations", "pending_transitions", "retries"):
+    for key in ("continuations", "pending_transitions", "retries", "requested_drafts", "applied_reviews"):
         if not value[key]:
             del value[key]
     if frame.initial_evaluation_started is None:
@@ -861,7 +1051,7 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
                    "draft_revision", "state_revision", "workflow", "preview_open", "conversion_original_utf8",
                    "review", "declined_presets", "history_group_id", "history_refs", "original_sha256", "draft_sha256",
                    *(key for key in ("proposal_history", "feedback", "work_paused", "initial_evaluation_started", "pending_feedback", "provider_work_id", "reference_selections",
-                                      "continuations", "pending_transitions", "retries")
+                                      "continuations", "pending_transitions", "retries", "requested_drafts", "applied_reviews")
                      if type(value) is dict and key in value))
     if type(item["schema_version"]) is not int or item["schema_version"] != 1:
         raise ValueError("Unsupported outline checkpoint version.")
@@ -907,9 +1097,51 @@ def decode_checkpoint(value: object) -> OutlineCheckpointFrame:
         None if "initial_evaluation_started" not in item else _bool(item["initial_evaluation_started"]), pending_feedback,
         None if item.get("provider_work_id") is None else _id(item["provider_work_id"]), selections,
         continuations, transitions, retries,
+        tuple(_requested_draft(row) for row in _list(item.get("requested_drafts", []), limit=MAX_DRAFT_REQUESTS)),
+        tuple(_applied_review(row) for row in _list(item.get("applied_reviews", []), limit=MAX_APPLIED_REVIEWS)),
     )
     proposals = {record.edit.id: record for record in frame.proposal_history}
     pending = tuple(record.work_key for record in frame.proposal_history if record.status == "pending")
+    history = {ref.record_id: ref for ref in refs}
+    review_ids = {row.id for row in frame.applied_reviews}
+    if len(review_ids) != len(frame.applied_reviews) or any(
+        any(app.proposal_id not in proposals or proposals[app.proposal_id].status != "applied"
+            or proposals[app.proposal_id].work_key != row.work_key for app in row.applications)
+        or row.draft_revision > frame.draft_revision
+        or row.awaited_proposal_id is not None and (
+            row.awaited_proposal_id not in proposals or proposals[row.awaited_proposal_id].work_key != row.work_key
+            or proposals[row.awaited_proposal_id].edit.section != row.awaited_scope
+        )
+        or row.record_id is not None and (
+            row.record_id not in history or history[row.record_id].execution_kind != "applied-review"
+            or history[row.record_id].work_key != row.work_key
+            or (row.status == "complete" and row.fully_reverted or any(row.record_id in (
+                effect.record_id, *(link.record_id for link in effect.connections)
+            ) for effect in row.findings)) != history[row.record_id].plot_accepted
+        )
+        or any(record_id is not None and (
+            record_id not in history or not history[record_id].plot_accepted
+            or history[record_id].execution_kind != "applied-review"
+            or history[record_id].work_key != row.work_key
+        ) for effect in row.findings for record_id in (effect.record_id, *(link.record_id for link in effect.connections)))
+        for row in frame.applied_reviews
+    ):
+        raise ValueError("Invalid applied review identity.")
+    if any(
+        row.proposal_id not in proposals or proposals[row.proposal_id].work_key != row.work_key
+        or row.authority_record_id is not None and (
+            row.authority_record_id not in history or history[row.authority_record_id].answer_id != row.answer_id
+            or row.routed_record_id is not None and history[row.authority_record_id].work_key != row.work_key
+            or row.routed_record_id is None and not history[row.authority_record_id].plot_accepted
+        )
+        or row.routed_record_id is not None and (
+            row.authority_record_id is None or row.routed_record_id not in history
+            or not history[row.routed_record_id].plot_accepted or history[row.routed_record_id].answer_id is not None
+            or history[row.routed_record_id].work_key != row.work_key
+        )
+        for row in frame.requested_drafts
+    ):
+        raise ValueError("Invalid author draft request identity.")
     feedback_ids = {record.proposal_id for record in frame.pending_feedback}
     if (len(proposals) != len(frame.proposal_history) or len(pending) != len(set(pending))
             or len(feedback_ids) != len(frame.pending_feedback) or any(
@@ -938,6 +1170,7 @@ def encode_saved_review(frame: OutlineCheckpointFrame, *, saved_outline_sha256: 
         del result["response_metadata"]
         del result["work_key"]
         del result["completed_task"]
+        del result["decision_version"]
         for item in result["items"]:
             del item["assessments"]
     _omit_empty_review_fields(review)

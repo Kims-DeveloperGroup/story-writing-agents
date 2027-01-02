@@ -15,6 +15,7 @@ from .._plot_persona import PLOT_PERSONA_INSTRUCTIONS
 from ..advisory_native_read import NativeVirtualSnapshot
 from ..provider_schema_patterns import NONBLANK_TEXT_PATTERN
 from ..structured_output_validation import diagnose_value, schema_fragment_findings
+from ._applied_review import MAX_DRAFT_REQUESTS, MAX_EFFECT_CONNECTIONS, MAX_EFFECT_QUOTE
 from ._assembly import ConversionUnit, SourceUnit, source_units
 from ._catalog import FIELD_SPEC_REVISION, FIXED_GROUPS, SECTIONS, PRESET_SECTIONS, FieldRule, field_rules, rules_for
 from ._document import (
@@ -55,6 +56,7 @@ from ._review import (
 class OutlinePhase(StrEnum):
     GUIDE = "guide"
     REVIEW = "review"
+    APPLIED_REVIEW = "applied-review"
     PLACEMENT = "placement"
     EDIT = "edit"
     TRANSFORM = "transform"
@@ -136,7 +138,8 @@ _SUPPORT = {
         "For an added section outside the preset, author_scope names that exact section and quotes the current direct "
         "request to draft or add it. A mention, comparison, prohibition, or quoted request does not authorize a proposal. "
         "Use null for author_scope without such a request or when the writer explicitly selected the scope. "
-        "In dependencies declare each meaningful output using {effect, requires}. Use requires:[] only when that result "
+        "In dependencies declare each meaningful output using {effect, requires}. Do not declare absent or inactive "
+        "outputs, including evaluation_request with kind none. Use requires:[] only when that result "
         "stands independently. Reference effects the result relies on, including a decision or a prior finding in this "
         "response. Keys message, question, proposal, suggested_preset, switch, author_scope, evaluation_request, "
         "work_transition, recommendation, review_recommendation, continuity_basis and relationship_review refer to those "
@@ -398,6 +401,32 @@ def plot_instructions(phase: OutlinePhase) -> str:
 
 
 def _phase_instructions(phase: OutlinePhase) -> str:
+    if phase is OutlinePhase.APPLIED_REVIEW:
+        return (
+            "Review only the net edits in action.change_sources. Applications are historical lineage, not other "
+            "effects to assess. The host identified action.reverted_scopes as exact returns to the original text. "
+            "Do not make an effect or task judgment from reverted material. When current_check is required, "
+            "state whether the latest valid draft and confirmed decisions reveal any remaining material impact of "
+            "the returned scopes. Use no_material_change with a concrete reason when those current sources support "
+            "that conclusion. Use decision_impact only for a material impact of an applicable current decision, "
+            "with the offered decision_key for the exact affected reverted scope. For that decision, quote either "
+            "the current draft body of that scope or the recorded decision text. "
+            "Use insufficient with a specific missing basis and no evidence when neither conclusion is supported. "
+            "Any draft quote must come from the current draft body of its exact offered scope. "
+            "Read the current draft, relevant "
+            "author history and decisions. Report the intended effect and directly dependent links; do not assess "
+            "whole items, invent new tasks, draft another proposal or continue the dialogue. Pending proposals in "
+            "history were not applied. For each listed changed scope classify effect, no_change (same meaning), or "
+            "insufficient. Quote the changed values precisely, and for each direct link cite a substantive exact "
+            "current quote under its own scope. Include a link only if the change alters an established reference, "
+            "dependency, interpretation, or stated comparison in that target. A similar role, a parallel event, or a "
+            "newly possible contrast is insufficient by itself. Use a null connection quote if a direct link still needs evidence, "
+            "without withholding the independent effect. Existing gaps belong here only when they limit this judgment. "
+            "When an earlier attempt already accepted the effect, address only the listed missing connections. "
+            "Use task_check only when the current task itself is fully resolved by its actual draft and all "
+            "necessary scope/relationship evidence; use null when any unresolved issue or missing proof remains. "
+            "Give concise reasons the writer can check."
+        )
     if phase is OutlinePhase.EDIT:
         return " ".join((_SUPPORT[phase], _PERSONA_PROSE[phase]))
     if phase not in (OutlinePhase.GUIDE, OutlinePhase.REVIEW):
@@ -487,6 +516,25 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "Keep message and question dependencies when their text relies on a proposal or decision. "
             "An acknowledgment that stands on its own may use requires:[]. "
             "For action.kind review_items, perform only the scoped review instead of generating new wording. "
+            "When requested_drafts is present, return one or more ordered exact offered scope IDs the latest author "
+            "actually asks you to draft or revise, with a literal bounded excerpt from that author's input for "
+            "each. Include the current proposal's requested scope when it is part of that request. Empty means "
+            "no authorized draft work remains in this turn, including withdrawal. Do not infer draft requests "
+            "from prior Plot wording, task labels, open questions, or vague approval. requested_drafts is author context "
+            "for a possible later turn after this proposal is admitted, never an effect or prerequisite in dependencies. "
+            "waiting_draft_scope and waiting_draft_proposal_id identify one pending proposal in the active work, "
+            "even if its field lies outside the current focus. When the author asks for revised wording of this pending "
+            "proposal, give the replacement as proposal for that exact scope in this same response. Put the literal "
+            "revision request in the proposal's author_evidence. Use requested_drafts for any other requested scope. "
+            "Retain the active work focus. The revised proposal stays unapplied until the author's separate Apply action. "
+            "When withdraw_draft_request is offered, report only an explicit author withdrawal of that exact pending "
+            "scope and quote the author's words. A question, a request to see reasons, or revised wording is not a "
+            "withdrawal. If the author changes their mind within the turn, return only their final operative intent for "
+            "the pending scope. Use null without a withdrawal. This contextual metadata is never part of dependencies. "
+            "For action.kind "
+            "continue_applied, the recorded author excerpt already authorizes one proposed edit of action.scope. "
+            "Offer only that edit; it still requires separately applying the proposal. If needed facts are absent, "
+            "give a short explanation and no proposal instead of assuming the facts. "
             "Use action.assessment_scopes: each key is an exact item and its values name every applicable scope "
             "whose current draft and rule must be checked. Read those scopes through their admitted locations. "
             "Return exactly one item_reviews entry per requested item. Use complete only when the entire item was "
@@ -558,7 +606,11 @@ def _phase_instructions(phase: OutlinePhase) -> str:
             "Use a scope when the writer selects that outline target generally without naming a specific task. "
             "inspection_scope is the item the writer is viewing and may give meaning to 'this item'; it does not select work. "
             "An explicit request to draft another identified target offered in work_transition can select that work now. "
-            "Route to it before proposing its wording. For a named absent optional section allowed only as a proposal, use "
+            "Route to it before proposing its wording, except when the author asks to revise the proposal identified by "
+            "waiting_draft_scope. Keep that replacement in the active work with work_transition null. A separate "
+            "instruction such as 'Make the pending field the active work' does select that work. If the author asks for "
+            "both actions, quote only the independent work selection clause in work_transition.author_evidence. "
+            "For a named absent optional section allowed only as a proposal, use "
             "the existing create_section path. Asking when another target will be ready or why it was suggested does not select it. "
             "Answer the question from the current work. If the other target is ready to write, tell the writer to use "
             "the Start action for that task or explicitly ask to draft it now. Merely selecting the row opens its details. "
@@ -846,7 +898,7 @@ def _creation_values(
 
 def _structured_choices(
     preset: OutlinePreset, structure: OutlineStructure, focus: str | None, definitions: dict[str, object], *,
-    foreign_sections: tuple[str, ...], author_sections: tuple[str, ...] = (),
+    foreign_sections: tuple[str, ...], author_sections: tuple[str, ...] = (), waiting_draft_scope: str | None = None,
 ) -> list[dict[str, object]]:
     """One closed variant per target shape; IDs are scoped by the admitted draft."""
     present = tuple(section.key for section in structure.sections) if structure.structured else ()
@@ -856,23 +908,32 @@ def _structured_choices(
         return focus is None or within_scope(key, focus) or any(within_scope(key, section) for section in author_sections)
 
     targets = tuple(
-        target.key for target in structure.targets if target.kind == "field" and selected(target.key)
+        target.key for target in structure.targets if target.kind == "field"
+        and (selected(target.key) or target.key == waiting_draft_scope)
     ) if structure.structured else tuple(
         field_scope(rule.key, field.key) for rule in active for field in rule.fields
         if rule.key in PRESET_SECTIONS[preset] and selected(field_scope(rule.key, field.key))
     )
     by_shape: dict[tuple[str, bool], list[str]] = {}
+    choices = []
     for key in targets:
         _, rule = field_rule_for_scope(key)
         target = structure.target(key)
-        by_shape.setdefault((_field_value_kind(rule), target is not None and target.start is not None), []).append(key)
-    choices = [
+        kind, exists = _field_value_kind(rule), target is not None and target.start is not None
+        if key == waiting_draft_scope:
+            choices.append(_object(
+                operation=_enum(("set_field",)), target=_enum((key,)), value=_value_ref(kind, nullable=exists),
+                reason=_guide_text(), author_evidence=_guide_text(MAX_EFFECT_QUOTE),
+            ))
+        else:
+            by_shape.setdefault((kind, exists), []).append(key)
+    choices.extend(
         _object(
             operation=_enum(("set_field",)), target=_enum(keys),
             value=_value_ref(kind, nullable=exists), reason=_guide_text(),
         )
         for (kind, exists), keys in by_shape.items()
-    ]
+    )
     for rule in active:
         if rule.fields and selected(rule.key) and not any(
             item.key.startswith(rule.key + "/f:") and item.start is not None for item in structure.targets
@@ -1081,6 +1142,7 @@ def _guide_schema(
     author_transition: bool = False, basis_ideas: tuple[str, ...] = (),
     basis_references: tuple[str, ...] = (), basis_unavailable: tuple[str, ...] = (),
     item_action: dict[str, object] | None = None, compact_item_scopes: bool = False,
+    waiting_draft_scope: str | None = None,
 ) -> dict[str, object]:
     keys = evaluation_keys(structure)
     choices = tuple(preset for preset in PRESET_TITLES if preset != structure.preset)
@@ -1253,10 +1315,14 @@ def _guide_schema(
     scoped_continuation = author_transition and not structure.structured and focus not in (None, "overall")
     selectable = tuple(
         unit.id for unit in units if unit.section is not None and unit.kind != "heading"
+        and unit.section != waiting_draft_scope
         and (not (structure.structured or scoped_continuation) or focus is None or within_scope(unit.section, focus))
     )
+    waiting_sources = tuple(unit.id for unit in units if waiting_draft_scope is not None
+                            and unit.section == waiting_draft_scope and unit.kind != "heading")
+    append_sections = (focus,) if scoped_continuation else tuple(key for key in SECTION_TITLES if key != waiting_draft_scope)
     append = _object(
-        operation=_enum(("append",)), section=_enum((focus,) if scoped_continuation else SECTION_TITLES), detail=_detail(),
+        operation=_enum(("append",)), section=_enum(append_sections), detail=_detail(),
         replacement=_guide_text(8192), reason=_guide_text(),
     )
     if structure.preset is None and structure.blank:
@@ -1276,21 +1342,32 @@ def _guide_schema(
     if structure.preset is not None and not structure.problems:
         if structure.structured:
             proposals.extend(_structured_choices(
-                structure.preset, structure, focus, definitions, foreign_sections=foreign_sections, author_sections=author_sections,
+                structure.preset, structure, focus, definitions,
+                foreign_sections=foreign_sections, author_sections=author_sections, waiting_draft_scope=waiting_draft_scope,
             ))
         elif structure.blank:
             proposals.extend((append, *_structured_choices(structure.preset, structure, focus, definitions,
                                                           foreign_sections=foreign_sections, author_sections=author_sections)))
         else:
             proposals.append(append)
+            if waiting_draft_scope in SECTION_TITLES:
+                proposals.append(_object(
+                    operation=_enum(("append",)), section=_enum((waiting_draft_scope,)), detail=_detail(),
+                    replacement=_guide_text(8192), reason=_guide_text(), author_evidence=_guide_text(MAX_EFFECT_QUOTE),
+                ))
             if focus in (None, "overall"):
                 proposals.append(_object(operation=_enum(("upgrade_structure",)), reason=_guide_text()))
-        if selectable:
-            proposals.append(_object(
-                operation=_enum(("replace",)), source_id=_enum(selectable),
+        for source_ids, needs_author_evidence in ((selectable, False), (waiting_sources, True)):
+            if not source_ids:
+                continue
+            replace_source = dict(
+                operation=_enum(("replace",)), source_id=_enum(source_ids),
                 replacement={"anyOf": [_guide_text(8192), {"type": "string", "maxLength": 0}]},
                 reason=_guide_text(),
-            ))
+            )
+            if needs_author_evidence:
+                replace_source["author_evidence"] = _guide_text(MAX_EFFECT_QUOTE)
+            proposals.append(_object(**replace_source))
     proposal = {"anyOf": [*proposals, _NULL]} if proposals else _NULL
     scope_schema = {"$ref": "#/$defs/outlineScope"} if structure.structured else _enum(("overall", *legacy_scopes))
     assessment_scopes = tuple(key for key in (scopes if local or structure.structured else keys) if (not local or key in relevant) and (
@@ -1524,28 +1601,16 @@ def _ending_overlap_ranges(structure: OutlineStructure, index: OutlineReferenceI
     return {scope: asdict(index.draft_ranges[scope]) for scope in scopes}
 
 
-def guide_request(
-    structure: OutlineStructure,
-    text: str,
-    answers: tuple[dict[str, str], ...],
-    focus: str | None,
-    declined: tuple[dict[str, str], ...], *, answer: str | None = None,
-    answer_id: str | None = None, review: OutlineReviewState | None = None,
-    units: tuple[SourceUnit, ...] = (), reevaluate: bool = False,
-    action: dict[str, object] | None = None, work_id: str | None = None,
-    proposal_history: tuple[dict[str, object], ...] = (),
-    selected_references: tuple[NativeVirtualSnapshot, ...] = (),
-    selection_notices: tuple[dict[str, object], ...] = (),
-    continuation: dict[str, object] | None = None,
-    continuity_references: tuple[dict[str, str], ...] = (),
-    inspection_scope: str | None = None,
-) -> OutlineRequest:
+def _outline_prompt_material(
+    structure: OutlineStructure, text: str, answers: tuple[dict[str, str], ...],
+    *, focus: str | None, declined: tuple[dict[str, str], ...], answer: str | None,
+    answer_id: str | None, review: OutlineReviewState | None, units: tuple[SourceUnit, ...],
+    reevaluate: bool, foreign_sections: tuple[str, ...], action: dict[str, object] | None,
+    proposal_history: tuple[dict[str, object], ...], selected_references: tuple[NativeVirtualSnapshot, ...],
+    selection_notices: tuple[dict[str, object], ...],
+) -> tuple[dict[str, object], OutlineReferenceIndex]:
     required = {key: {"status": structure.structural_status(key)} for key in evaluation_keys(structure)}
     current_focus = focus or (review.current_section if review else None)
-    foreign_sections = _foreign_section_candidates(structure, focus, answer)
-    # Names make possible targets expressible. Publication still requires a
-    # current author scope proof or an explicit focus for the actual edit.
-    author_sections = foreign_sections if focus is None and answer is not None and not reevaluate else ()
     allowed = relevant_scopes(structure, None, ())
     review_context = review_payload(review)
     summary = None
@@ -1616,6 +1681,76 @@ def guide_request(
         payload["unclassified_scopes"] = tuple(dict.fromkeys(item.scope for item in structure.unclassified))
     if reevaluate and (overlap := _ending_overlap_ranges(structure, index)):
         payload["field_role_overlap"] = overlap
+    return payload, index
+
+
+def _continued_proposal_schema(
+    structure: OutlineStructure, units: tuple[SourceUnit, ...], scope: str,
+) -> dict[str, object]:
+    definitions = _structured_value_definitions()
+    proposal_options = []
+    if structure.preset is not None and not structure.problems:
+        if structure.structured:
+            proposal_options = _structured_choices(
+                structure.preset, structure, scope, definitions, foreign_sections=(),
+            )
+        else:
+            proposal_options = [_object(
+                operation=_enum(("append",)), section=_enum((scope,)), detail=_detail(),
+                replacement=_guide_text(8192), reason=_guide_text(),
+            )]
+            available = tuple(unit.id for unit in units if unit.section == scope and unit.kind != "heading")
+            if available:
+                proposal_options.append(_object(
+                    operation=_enum(("replace",)), source_id=_enum(available),
+                    replacement=_guide_text(8192), reason=_guide_text(),
+                ))
+    scopes = tuple(key for key in scope_keys(structure) if key != "overall")
+    schema = _object(
+        message=_guide_text(),
+        proposal={"anyOf": [*proposal_options, _NULL]} if proposal_options else _NULL,
+        basis_scopes=_array(_exact_scope_pattern(scopes), MAX_BASIS_SCOPES if scopes else 0),
+    )
+    if structure.structured and proposal_options:
+        schema["$defs"] = definitions
+    return schema
+
+
+def guide_request(
+    structure: OutlineStructure,
+    text: str,
+    answers: tuple[dict[str, str], ...],
+    focus: str | None,
+    declined: tuple[dict[str, str], ...], *, answer: str | None = None,
+    answer_id: str | None = None, review: OutlineReviewState | None = None,
+    units: tuple[SourceUnit, ...] = (), reevaluate: bool = False,
+    action: dict[str, object] | None = None, work_id: str | None = None,
+    proposal_history: tuple[dict[str, object], ...] = (),
+    selected_references: tuple[NativeVirtualSnapshot, ...] = (),
+    selection_notices: tuple[dict[str, object], ...] = (),
+    continuation: dict[str, object] | None = None,
+    continuity_references: tuple[dict[str, str], ...] = (),
+    inspection_scope: str | None = None, collect_requested_drafts: bool = False,
+    waiting_draft_scope: str | None = None, waiting_draft_proposal_id: str | None = None,
+    isolate_review: bool = False,
+) -> OutlineRequest:
+    current_focus = focus or (review.current_section if review else None)
+    foreign_sections = _foreign_section_candidates(structure, focus, answer)
+    # Names make possible targets expressible. Publication still requires a
+    # current author scope proof or an explicit focus for the actual edit.
+    author_sections = foreign_sections if focus is None and answer is not None and not reevaluate else ()
+    payload, index = _outline_prompt_material(
+        structure, text, answers, focus=focus, declined=declined, answer=answer, answer_id=answer_id,
+        review=review, units=units, reevaluate=reevaluate, foreign_sections=foreign_sections, action=action,
+        proposal_history=proposal_history, selected_references=selected_references, selection_notices=selection_notices,
+    )
+    if action is not None and action.get("kind") == "continue_applied":
+        payload["continuity"] = {"prior": continuation, "references": continuity_references, "unavailable_overflow": 0}
+        schema = _continued_proposal_schema(structure, units, action["scope"])
+        request = _request(OutlinePhase.GUIDE, payload, schema,
+                           {"answer": None, "work_id": work_id, "action": action})
+        return OutlineRequest(request.phase, request.payload, request.output_schema, request.writer_task,
+                              index.references, index)
     phase = OutlinePhase.REVIEW if reevaluate else OutlinePhase.GUIDE
     continued = not reevaluate and action is not None and action.get("source") == "author_transition"
     basis_ideas = basis_references = basis_unavailable = ()
@@ -1644,21 +1779,115 @@ def guide_request(
     assessed = None if item_action is None else frozenset(
         key for scopes in item_action["assessment_scopes"].values() for key in scopes
     )
+    collect_requested_drafts = collect_requested_drafts and answer is not None and not continued and not reevaluate
+    if not collect_requested_drafts:
+        waiting_draft_scope = None
+
     def response_schema(*, compact: bool = False) -> dict[str, object]:
         return _guide_schema(
             structure, review, units, answer, current_focus, payload["draft_sha256"], foreign_sections,
             local=not reevaluate, allowed=assessed, author_sections=author_sections,
             author_transition=continued, basis_ideas=basis_ideas, basis_references=basis_references,
             basis_unavailable=basis_unavailable, item_action=item_action, compact_item_scopes=compact,
+            waiting_draft_scope=waiting_draft_scope,
         )
 
     schema = response_schema()
+    if collect_requested_drafts:
+        candidates = tuple(key for key in scope_keys(structure) if key != "overall"
+                           and ((target := structure.target(key)) is None or target.kind == "field"))
+        if candidates:
+            schema["properties"]["requested_drafts"] = _array(
+                _object(scope=_exact_scope_pattern(candidates), author_evidence=_guide_text(MAX_EFFECT_QUOTE)),
+                MAX_DRAFT_REQUESTS,
+            )
+            schema["required"].append("requested_drafts")
+    if waiting_draft_scope is not None:
+        payload["waiting_draft_scope"] = waiting_draft_scope
+        if waiting_draft_proposal_id is not None:
+            payload["waiting_draft_proposal_id"] = waiting_draft_proposal_id
+        schema["properties"]["withdraw_draft_request"] = _nullable(_object(
+            scope=_enum((waiting_draft_scope,)), author_evidence=_guide_text(MAX_EFFECT_QUOTE),
+        ))
+        schema["required"].append("withdraw_draft_request")
+    if isolate_review and (reevaluate or item_action is not None):
+        payload["isolated_review"] = True
     if item_action is not None and structure.structured and _schema_enum_overflow(schema):
         # The action still names its exact item keys, assessment set and
         # associated work. Avoid repeating large scope lists inside the output
         # schema; exact patterns preserve scope membership at the wire boundary.
         schema = response_schema(compact=True)
     request = _request(phase, payload, schema, task)
+    return OutlineRequest(request.phase, request.payload, request.output_schema, request.writer_task,
+                          index.references, index)
+
+
+def applied_review_request(
+    structure: OutlineStructure, text: str, answers: tuple[dict[str, str], ...],
+    *, review: OutlineReviewState, action: dict[str, object], work_id: str,
+    proposal_history: tuple[dict[str, object], ...], selected_references: tuple[NativeVirtualSnapshot, ...],
+    selection_notices: tuple[dict[str, object], ...],
+) -> OutlineRequest:
+    payload, index = _outline_prompt_material(
+        structure, text, answers, focus=None, declined=(), answer=None, answer_id=None,
+        review=review, units=(), reevaluate=False, foreign_sections=(), action=action,
+        proposal_history=proposal_history, selected_references=selected_references, selection_notices=selection_notices,
+    )
+    scopes = tuple(key for key in scope_keys(structure) if key != "overall")
+    quote = _guide_text(MAX_EFFECT_QUOTE)
+    connection = _object(
+        scope=_exact_scope_pattern(scopes), quote=_nullable(quote), reason=_guide_text(1024),
+    ) if scopes else _NULL
+    connections = _array(connection, MAX_EFFECT_CONNECTIONS if scopes else 0)
+    unknown_connection = _object(scope=_exact_scope_pattern(scopes), quote=_NULL, reason=_guide_text(1024)) if scopes else _NULL
+    positive = {"assessment": _enum(("effect", "no_change")), "reason": _guide_text(1024), "connections": connections}
+    effect = {"anyOf": [
+        _object(**positive, before_quote=quote, after_quote=_nullable(quote)),
+        _object(**positive, before_quote=_NULL, after_quote=quote),
+        _object(assessment=_enum(("insufficient",)), reason=_guide_text(1024), before_quote=_NULL, after_quote=_NULL,
+                connections=_array(unknown_connection, MAX_EFFECT_CONNECTIONS if scopes else 0)),
+    ]}
+    task_scopes = action["task_scopes"]
+    task_check = _NULL
+    if task_scopes:
+        task_check = _nullable(_object(
+            reason=_guide_text(1024),
+            quotes=_array(_object(scope=_enum(task_scopes), quote=quote), len(task_scopes)),
+        ))
+    properties = {
+        "effects": _object(**dict.fromkeys(action["effect_scopes"], {"$ref": "#/$defs/effect"})),
+        "task_check": task_check,
+    }
+    if "current_check_scopes" in action:
+        current = tuple(scope for scope in action["current_check_scopes"] if structure.scope_text(scope))
+        source = _object(scope=_exact_scope_pattern(current), quote=quote) if current else None
+        current_checks = [
+            _object(assessment=_enum(("no_material_change",)), reason=_guide_text(1024),
+                    evidence=_nullable(source) if source is not None else _NULL),
+            _object(assessment=_enum(("insufficient",)), reason=_guide_text(1024), evidence=_NULL),
+        ]
+        impact_evidence = []
+        for scope, keys in action.get("current_check_decision_keys", {}).items():
+            if keys:
+                impact_evidence.append(_object(scope=_enum((scope,)), quote=quote, decision_key=_exact_scope_pattern(keys)))
+        if impact_evidence:
+            current_checks.append(_object(
+                assessment=_enum(("decision_impact",)), reason=_guide_text(1024),
+                evidence=impact_evidence[0] if len(impact_evidence) == 1 else {"anyOf": impact_evidence},
+            ))
+        properties["current_check"] = {"anyOf": current_checks}
+    if action["pending_connections"]:
+        properties["pending_connections"] = _object(**{
+            scope: _object(**dict.fromkeys(needed, _object(quote=_nullable(quote), reason=_guide_text(1024))))
+            for scope, needed in action["pending_connections"].items()
+        })
+    schema = _object(**properties)
+    if action["effect_scopes"]:
+        schema["$defs"] = {"effect": effect}
+    request = _request(
+        OutlinePhase.APPLIED_REVIEW, payload, schema,
+        {"action": action, "work_id": work_id, "answer": None, "isolate_review": True},
+    )
     return OutlineRequest(request.phase, request.payload, request.output_schema, request.writer_task,
                           index.references, index)
 
@@ -1840,7 +2069,7 @@ def validate_response(request: OutlineRequest, response: object) -> None:
         if message := quality_response_error(request, response):
             raise OutlineUnavailable(message)
         raise OutlineUnavailable("Plot returned an invalid outline response. The current draft was kept.")
-    if request.phase is OutlinePhase.GUIDE:
+    if request.phase is OutlinePhase.GUIDE and request.payload["action"].get("kind") != "continue_applied":
         author_input = request.payload["author_input"]
         transition = response["work_transition"]
         if (not _valid_evaluation_request(response["evaluation_request"], author_input)

@@ -437,7 +437,7 @@ class DesktopEditor:
         page = self._session.list_history(conversation_id=group_id, limit=24, before=before)
         return {
             "turns": [outline_dialogue_turn(self._session.read_history(entry.record_id))
-                      for entry in page.entries if entry.activity in ("outline_guide", "outline_review", "outline_edit")],
+                      for entry in page.entries if entry.activity in ("outline_guide", "outline_review", "outline_edit", "outline_applied-review")],
             "next_cursor": page.next_cursor,
         }
 
