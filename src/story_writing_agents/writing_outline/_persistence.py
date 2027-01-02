@@ -89,12 +89,35 @@ class OutlineHistoryRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class OutlineRestoredRevertedReview:
+    """A checked result identity and assessment from the separate History store."""
+
+    review_id: str
+    proposal_id: str
+    work_key: str
+    attempt_id: str
+    draft_revision: int
+    draft_sha256: str
+    assessment: RevertedAssessment
+
+    def matches(self, review: AppliedReview) -> bool:
+        return (
+            self.review_id, self.proposal_id, self.work_key, self.attempt_id,
+            self.draft_revision, self.draft_sha256, self.assessment,
+        ) == (
+            review.id, review.proposal_id, review.work_key, review.attempt_id,
+            review.draft_revision, review.draft_sha256, review.reverted_assessment,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class OutlineRestoredTurn:
     ref: OutlineHistoryRef
     author_text: str | None
     plot_message: str | None
     plot_question: str | None
     response_metadata: ResponseMetadata | None = None
+    reverted_review: OutlineRestoredRevertedReview | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -867,6 +890,51 @@ def _applied_application(value: object) -> AppliedApplication:
                               changes, sources)
 
 
+def _reverted_review_assessment(
+    value: object, changes: tuple[str, ...], reverted: tuple[str, ...], status: str,
+) -> RevertedAssessment:
+    assessment = _object(value, *(key for key in RevertedAssessment.__dataclass_fields__
+                                  if key != "decision_key" or isinstance(value, dict) and key in value))
+    scope = None if assessment["scope"] is None else _scope(assessment["scope"], overall=True)
+    quote = None if assessment["quote"] is None else _text(assessment["quote"], limit=MAX_EFFECT_QUOTE * 4)
+    kind = _choice(assessment["assessment"], ("no_material_change", "decision_impact", "insufficient"))
+    decision_key = _optional_text(assessment.get("decision_key"))
+    if decision_key is not None:
+        authority, _, identity = decision_key.partition(":")
+        if authority == "idea":
+            _id(identity)
+        elif authority == "todo":
+            _todo_id(identity)
+        else:
+            raise ValueError("Invalid reverted review decision identity.")
+    if (changes != reverted or (scope is None) != (quote is None) or scope is not None and scope not in reverted
+            or kind == "insufficient" and scope is not None or kind == "decision_impact" and scope is None
+            or (decision_key is not None) != (kind == "decision_impact")
+            or (status == "complete") != (kind != "insufficient")):
+        raise ValueError("Invalid reverted review assessment.")
+    return RevertedAssessment(kind, _text(assessment["reason"]), scope, quote, decision_key)
+
+
+def decode_outline_restored_reverted_review(value: object) -> OutlineRestoredRevertedReview | None:
+    """Decode the projection after the History owner validates the submitted attempt."""
+    if type(value) is not dict:
+        return None
+    try:
+        status = _choice(value.get("status"), ("complete",))
+        changes = tuple(_scope(scope, overall=True) for scope in _list(value.get("changes")))
+        reverted = tuple(_scope(scope, overall=True) for scope in _list(value.get("reverted_scopes")))
+        if (not changes or len(changes) != len(set(changes)) or value.get("findings") != []
+                or value.get("completed_todo_id") is not None):
+            return None
+        return OutlineRestoredRevertedReview(
+            _id(value.get("id")), _id(value.get("proposal_id")), _work_key(value.get("work_key")),
+            _id(value.get("attempt_id")), _number(value.get("draft_revision")), _digest(value.get("draft_sha256")),
+            _reverted_review_assessment(value.get("reverted_assessment"), changes, reverted, status),
+        )
+    except (ValueError, UnicodeError):
+        return None
+
+
 def _applied_review(value: object) -> AppliedReview:
     additive = ("applications", "awaited_scope", "awaited_proposal_id", "reverted_scopes", "reverted_assessment")
     row = _object(value, *(key for key in AppliedReview.__dataclass_fields__
@@ -904,26 +972,7 @@ def _applied_review(value: object) -> AppliedReview:
     current = None
     if row.get("reverted_assessment") is not None:
         value = row["reverted_assessment"]
-        assessment = _object(value, *(key for key in RevertedAssessment.__dataclass_fields__
-                                      if key != "decision_key" or isinstance(value, dict) and key in value))
-        scope = None if assessment["scope"] is None else _scope(assessment["scope"], overall=True)
-        quote = None if assessment["quote"] is None else _text(assessment["quote"], limit=MAX_EFFECT_QUOTE * 4)
-        kind = _choice(assessment["assessment"], ("no_material_change", "decision_impact", "insufficient"))
-        decision_key = _optional_text(assessment.get("decision_key"))
-        if decision_key is not None:
-            authority, _, identity = decision_key.partition(":")
-            if authority == "idea":
-                _id(identity)
-            elif authority == "todo":
-                _todo_id(identity)
-            else:
-                raise ValueError("Invalid reverted review decision identity.")
-        if (changes != reverted or (scope is None) != (quote is None) or scope is not None and scope not in reverted
-                or kind == "insufficient" and scope is not None or kind == "decision_impact" and scope is None
-                or (decision_key is not None) != (kind == "decision_impact")
-                or (status == "complete") != (kind != "insufficient")):
-            raise ValueError("Invalid reverted review assessment.")
-        current = RevertedAssessment(kind, _text(assessment["reason"]), scope, quote, decision_key)
+        current = _reverted_review_assessment(value, changes, reverted, status)
     return AppliedReview(
         _id(row["id"]), proposal_id, _work_key(row["work_key"]), revision, digest, changes, status,
         None if row["record_id"] is None else _id(row["record_id"]),

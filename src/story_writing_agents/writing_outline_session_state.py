@@ -34,6 +34,7 @@ from .writing_outline import (
     OutlineRestoredTurn,
     OutlineUnavailable,
     decode_checkpoint,
+    decode_outline_restored_reverted_review,
     decode_saved_review,
     encode_checkpoint,
     encode_saved_review,
@@ -775,7 +776,12 @@ def _project_history(
             continue
         total += size
         if ref is not None:
-            turns.append(OutlineRestoredTurn(ref, author, message, question, metadata))
+            reverted_review = None
+            if purpose == "applied-review" and ref.plot_accepted:
+                focused = response["outline_applied_review"]
+                if _only_reverted_scopes(focused, submitted["action"]):
+                    reverted_review = decode_outline_restored_reverted_review(focused)
+            turns.append(OutlineRestoredTurn(ref, author, message, question, metadata, reverted_review=reverted_review))
         if ref is not None or record_id in proposals:
             visible_author = author if author is not None or (ref is not None and ref.answer_id is not None) else (
                 _history_text_if_valid(submitted.get("answer"))

@@ -72,7 +72,8 @@ from ._document import (
 from ._persistence import (
     MAX_OUTLINE_HISTORY_REFS, MAX_OUTLINE_RETRIES, MAX_OUTLINE_RETRY_TEXT,
     OutlineCheckpointFrame, OutlineDeclinedPreset, OutlineHistoryRef, OutlineHistoryRequest, OutlineHistoryState,
-    OutlinePersistence, OutlinePersistenceNotice, OutlineRestore, OutlineRestoredTurn, OutlineRetry,
+    OutlinePersistence, OutlinePersistenceNotice, OutlineRestore, OutlineRestoredRevertedReview, OutlineRestoredTurn,
+    OutlineRetry,
 )
 from ._review import (
     OutlineAssessment, OutlineReviewState, OutlineSectionState, OutlineTodo, OutlineTodoCounts, OutlineIdeaVersion,
@@ -470,6 +471,8 @@ class OutlineHelp:
         self._restored_work = False
         self._discussion_restored = False
         self._restored_history: tuple[OutlineRestoredTurn, ...] = ()
+        self._restored_reverted_reviews: frozenset[tuple[str, str | None]] = frozenset()
+        self._verified_reverted_history: dict[str, OutlineRestoredRevertedReview] = {}
         self._history_state: OutlineHistoryState = "empty"
         self._history_draft_revision: int | None = None
         self._missing_history_records: frozenset[str] = frozenset()
@@ -523,6 +526,10 @@ class OutlineHelp:
         self._retries = {entry.id: entry for entry in frame.retries}
         self._requested_drafts = frame.requested_drafts
         self._applied_reviews = {}
+        self._restored_reverted_reviews = frozenset(
+            (row.id, row.record_id) for row in frame.applied_reviews if row.status == "complete" and row.fully_reverted
+        )
+        self._verified_reverted_history.clear()
         for row in frame.applied_reviews:
             if row.status in ("queued", "running"):
                 row = replace(row, status="interrupted", reason="이전 검토가 끝나기 전에 작업을 닫았습니다.")
@@ -557,6 +564,12 @@ class OutlineHelp:
         self, turns: tuple[OutlineRestoredTurn, ...], *, allow_guidance: bool = True,
     ) -> None:
         by_record = {turn.ref.record_id: turn for turn in turns}
+        self._verified_reverted_history = {
+            ref.record_id: turn.reverted_review for ref in self._history_refs
+            if ref.execution_kind == "applied-review" and ref.plot_accepted
+            and (turn := by_record.get(ref.record_id)) is not None and turn.reverted_review is not None
+            and turn.ref == replace(ref, historical_scope=turn.ref.historical_scope)
+        }
         legacy_guidance = None
         restored_directives: set[str] = set()
         for ref in self._history_refs:
@@ -1393,8 +1406,16 @@ class OutlineHelp:
                 unresolved.add(finding.scope)
                 finding = replace(finding, connections=accepted, pending_connections=(*finding.pending_connections, *missing))
             findings.append(finding)
-        if tuple(findings) == row.findings and row.record_id not in self._missing_history_records:
+        qualified_revert = True
+        if (row.id, row.record_id) in self._restored_reverted_reviews:
+            verified = self._verified_reverted_history.get(row.record_id) if row.record_id is not None else None
+            qualified_revert = verified is not None and verified.matches(row)
+            if verified is not None and qualified_revert and row.reason != verified.assessment.reason:
+                row = replace(row, reason=verified.assessment.reason)
+        if tuple(findings) == row.findings and row.record_id not in self._missing_history_records and qualified_revert:
             return row
+        if not qualified_revert and self._history_state == "pending":
+            reason = "이전 변경 효과 검토 기록을 불러오는 중입니다."
         return replace(
             row, findings=tuple(findings), status="partial" if findings else "failed",
             unresolved=tuple(key for key in row.changes if key in unresolved), completed_todo_id=None, reason=reason,

@@ -4912,9 +4912,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             focused.discard(reviewed.revision)
 
     def _assert_focused_review_retry_history(self, frame, result, quotes) -> None:
+        from contextlib import closing
         from story_writing_agents.agents import PLOT_ARCHITECT
+        from story_writing_agents.writing_desktop_outline import DesktopOutline
         from story_writing_agents.writing_history import HistoryDetail, HistoryEntry, OutlineHistoryRecords
-        from story_writing_agents.writing_outline import OutlineHistoryRef, OutlineHistoryRequest, inspect_outline
+        from story_writing_agents.writing_outline import (
+            OutlineHelp, OutlineHistoryRef, OutlineHistoryRequest, OutlineRestore,
+            decode_checkpoint, encode_checkpoint, inspect_outline,
+        )
         from story_writing_agents.writing_outline._applied_review import AppliedConnection, assess_reverted_scope
         from story_writing_agents.writing_outline._review import OutlineTodoDecision
         from story_writing_agents.writing_outline_session_state import _project_history
@@ -4970,11 +4975,15 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         })
         self.assertEqual((verdict.assessment, verdict.scope, verdict.quote),
                          ("no_material_change", "intent", quotes["intent"]))
+        applied_source, = retry.applications[-1].change_sources
         reverted_edit = replace(retry.applications[-1], proposal_id="5" * 32,
-                                draft_revision=retry.draft_revision + 1, draft_sha256=frame.original_sha256)
+                                draft_revision=retry.draft_revision + 1, draft_sha256=frame.original_sha256,
+                                change_sources=(replace(applied_source, before=applied_source.after,
+                                                        after=applied_source.before),))
         reverted = replace(retry, proposal_id=reverted_edit.proposal_id, draft_revision=reverted_edit.draft_revision,
                            draft_sha256=reverted_edit.draft_sha256, reverted_scopes=("intent",),
                            findings=(), unresolved=(), reverted_assessment=verdict,
+                           change_sources=(replace(applied_source, after=applied_source.before),),
                            applications=(*retry.applications, reverted_edit))
         selection = replace(request, draft_revision=reverted.draft_revision, refs=(refs[-1],))
         restored = _project_history(selection, OutlineHistoryRecords((recorded(reverted, 2),), ()), selection.record_ids)
@@ -4986,7 +4995,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
 
         todo = next(item for item in frame.review.todos if item.issue_key == "connect.intent.reflection")
         reason = "Leave the connection open until the observed person is identified."
-        review = replace(frame.review, todos=(replace(todo, author_decision=OutlineTodoDecision("defer", reason)),))
+        review = replace(frame.review, todos=(replace(todo, author_decision=OutlineTodoDecision("deferred", reason)),))
         decision_key = f"todo:{todo.id}"
         evidence = {"scope": "intent", "quote": reason, "decision_key": decision_key}
         impact = assess_reverted_scope(original_text, review, ("intent",), {
@@ -5004,6 +5013,34 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             (recorded(forged, 2, decision_keys=(decision_key,)),), (),
         ), selection.record_ids)
         self.assertEqual((withheld.state, withheld.records, withheld.missing), ("partial", (), frozenset((retry_id,))))
+
+        prior_proposal = next(row for row in frame.proposal_history if row.id == result.proposal_id)
+        revert_proposal = replace(prior_proposal, edit=replace(prior_proposal.edit, id=reverted_edit.proposal_id))
+        mismatched = replace(impact, decision_key="idea:" + "a" * 32)
+
+        async def no_provider(_request, **_options):
+            self.fail("Restoring an already accepted review must not invoke Plot.")
+
+        for checkpoint_verdict in (impact, mismatched):
+            checkpoint = replace(frame, draft_utf8=frame.original_utf8, draft_revision=reverted.draft_revision,
+                                 history_refs=selection.refs, review=review, retries=(),
+                                 proposal_history=(*frame.proposal_history, revert_proposal),
+                                 applied_reviews=(replace(decision, reverted_assessment=checkpoint_verdict),))
+            persisted = decode_checkpoint(encode_checkpoint(checkpoint))
+            restored = OutlineRestore(frame.original_sha256, None, persisted, frame.history_group_id,
+                                      projected.turns, (), history_state=projected.state,
+                                      history_missing_records=projected.missing)
+            with closing(DesktopOutline(lambda buffer, **_: OutlineHelp(buffer, no_provider, restore=restored))) as bridge:
+                opened = bridge.dispatch({"operation": "start", "arguments": {
+                    "path": "core_documents/global_outline.md", "buffer": frame.original_utf8.decode("utf-8"),
+                    "separate_review": True,
+                }})
+                card, = opened["applied_review"]["results"]
+                self.assertIsNone(opened["pending"])
+                if checkpoint_verdict == impact or card["reverted_assessment"] is not None:
+                    self.assertEqual((card["status"], card["reverted_assessment"]), ("complete", dataclasses.asdict(impact)))
+                else:
+                    self.assertNotEqual(card["status"], "complete")
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:
         import asyncio
