@@ -903,14 +903,27 @@ def _applied_review(value: object) -> AppliedReview:
     status = _choice(row["status"], ("queued", "running", "complete", "partial", "failed", "interrupted"))
     current = None
     if row.get("reverted_assessment") is not None:
-        assessment = _object(row["reverted_assessment"], *RevertedAssessment.__dataclass_fields__)
+        value = row["reverted_assessment"]
+        assessment = _object(value, *(key for key in RevertedAssessment.__dataclass_fields__
+                                      if key != "decision_key" or isinstance(value, dict) and key in value))
         scope = None if assessment["scope"] is None else _scope(assessment["scope"], overall=True)
         quote = None if assessment["quote"] is None else _text(assessment["quote"], limit=MAX_EFFECT_QUOTE * 4)
-        kind = _choice(assessment["assessment"], ("no_material_change", "insufficient"))
+        kind = _choice(assessment["assessment"], ("no_material_change", "decision_impact", "insufficient"))
+        decision_key = _optional_text(assessment.get("decision_key"))
+        if decision_key is not None:
+            authority, _, identity = decision_key.partition(":")
+            if authority == "idea":
+                _id(identity)
+            elif authority == "todo":
+                _todo_id(identity)
+            else:
+                raise ValueError("Invalid reverted review decision identity.")
         if (changes != reverted or (scope is None) != (quote is None) or scope is not None and scope not in reverted
-                or kind == "insufficient" and scope is not None or (status == "complete") != (kind == "no_material_change")):
+                or kind == "insufficient" and scope is not None or kind == "decision_impact" and scope is None
+                or (decision_key is not None) != (kind == "decision_impact")
+                or (status == "complete") != (kind != "insufficient")):
             raise ValueError("Invalid reverted review assessment.")
-        current = RevertedAssessment(kind, _text(assessment["reason"]), scope, quote)
+        current = RevertedAssessment(kind, _text(assessment["reason"]), scope, quote, decision_key)
     return AppliedReview(
         _id(row["id"]), proposal_id, _work_key(row["work_key"]), revision, digest, changes, status,
         None if row["record_id"] is None else _id(row["record_id"]),

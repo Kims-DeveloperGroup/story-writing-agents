@@ -5064,7 +5064,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual((git("rev-parse", "HEAD"), index.read_bytes(), document.read_bytes()), saved_snapshot)
             outline_entries = history(agent_id=PLOT_ARCHITECT, limit=200)["entries"]
             self.assertEqual({entry["activity"] for entry in outline_entries},
-                             {"outline_guide", "outline_review", "outline_placement", "outline_edit", "outline_transform"})
+                             {"outline_guide", "outline_review", "outline_placement", "outline_edit",
+                              "outline_transform", "outline_applied-review"})
             guide = next(entry for entry in reversed(outline_entries) if entry["activity"] == "outline_guide")
             detail = request("editor-history-read", record_id=guide["record_id"])
             self.assertIn("다음에는 어떤 장면을 보았나요?", json.dumps(detail["transcript"], ensure_ascii=False))

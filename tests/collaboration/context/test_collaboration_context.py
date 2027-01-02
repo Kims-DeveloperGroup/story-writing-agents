@@ -4840,6 +4840,14 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             }}, "task_check": {"reason": "The first scope has a new statement.",
                                "quotes": [{"scope": "intent", "quote": proposed_line}]}})
 
+        async def check_remaining_connection(request):
+            action = request.payload["action"]
+            self.assertEqual((action["effect_scopes"], action["pending_connections"]),
+                             ((), {"intent": ("reflection",)}))
+            return OutlineProviderResult({"effects": {}, "task_check": None, "pending_connections": {
+                "intent": {"reflection": {"quote": quotes["reflection"], "reason": "The reflection is present."}},
+            }})
+
         for submitted_quote, connection_quote in (
             (proposed_line, quotes["reflection"]),
             (proposed_line, "A relationship quote that is absent from the reflection."),
@@ -4848,6 +4856,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             focused = OutlineHelp(text, provider)
             focused.enable_item_review()
             focused.enable_applied_review()
+            focused.enable_request_retries()
             initial = focused.open_preview(focused.view().revision)
             responses.append(guide({key: judgment(quote) for key, quote in quotes.items()}, new_todos=[{
                 "issue_key": "connect.intent.reflection", "scope": "overall", "related_sections": list(relation),
@@ -4884,6 +4893,18 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                     self.assertEqual(tuple(link.scope for link in finding.pending_connections), ("reflection",))
                     self.assertEqual(result.status, "partial")
                     self._assert_focused_review_retry_history(focused._frame(), result, quotes)
+                    retry, = (row for row in focused.retry_requests() if row["operation"] == "review-applied-edit")
+                    responses.append(check_remaining_connection)
+                    reviewed = await focused.retry_request(reviewed.revision, reviewed.state_revision, retry["id"])
+                    retried, = reviewed.applied_reviews
+                    self.assertEqual((retried.id, retried.status, retried.applications), (result.id, "complete", result.applications))
+                    self.assertNotEqual(retried.attempt_id, result.attempt_id)
+                    kept, = retried.findings
+                    self.assertEqual((kept.after_quote, kept.pending_connections), (finding.after_quote, ()))
+                    self.assertEqual([(link.scope, link.quote) for link in kept.connections],
+                                     [("reflection", quotes["reflection"])])
+                    self.assertFalse(any(row["operation"] == "review-applied-edit" for row in focused.retry_requests()))
+                    result = retried
             else:
                 self.assertEqual(result.findings, ())
                 self.assertEqual(result.unresolved, ("intent",))
@@ -4895,6 +4916,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         from story_writing_agents.writing_history import HistoryDetail, HistoryEntry, OutlineHistoryRecords
         from story_writing_agents.writing_outline import OutlineHistoryRef, OutlineHistoryRequest, inspect_outline
         from story_writing_agents.writing_outline._applied_review import AppliedConnection, assess_reverted_scope
+        from story_writing_agents.writing_outline._review import OutlineTodoDecision
         from story_writing_agents.writing_outline_session_state import _project_history
 
         first_id, retry_id = "1" * 32, "2" * 32
@@ -4907,7 +4929,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         retry = replace(result, status="complete", record_id=retry_id, attempt_id="4" * 32,
                         findings=(full_finding,), reason=None)
 
-        def recorded(row, sequence):
+        def recorded(row, sequence, *, decision_keys=()):
             entry = HistoryEntry(
                 row.record_id, sequence, None, PLOT_ARCHITECT, "outline_applied-review",
                 "Focused outline review", frame.history_group_id, None, None, None, None,
@@ -4919,6 +4941,9 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
             applications = json.loads(json.dumps([application.lineage() for application in row.applications]))
             action["applications"] = applications
             action["reverted_scopes"] = list(row.reverted_scopes)
+            if row.reverted_scopes:
+                action["current_check_scopes"] = list(row.reverted_scopes)
+                action["current_check_decision_keys"] = {scope: list(decision_keys) for scope in row.reverted_scopes}
             response = json.loads(json.dumps(dataclasses.asdict(row)))
             response["applications"] = applications
             return HistoryDetail(entry, {"purpose": "applied-review", "action": action},
@@ -4939,7 +4964,7 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
                          [{"scope": finding.scope, "connections": [dataclasses.asdict(new)]}])
 
         original_text = inspect_outline(frame.original_utf8.decode("utf-8"))
-        verdict = assess_reverted_scope(original_text, ("intent",), {
+        verdict = assess_reverted_scope(original_text, frame.review, ("intent",), {
             "assessment": "no_material_change", "reason": "The original intention was restored.",
             "evidence": {"scope": "intent", "quote": quotes["intent"]},
         })
@@ -4957,6 +4982,27 @@ class CollaborationConfirmationAndRecoveryTests(unittest.TestCase):
         self.assertEqual((card["findings"], card["reverted_assessment"]), ([], dataclasses.asdict(verdict)))
         false_completion = recorded(replace(reverted, completed_todo_id="unqualified"), 2)
         withheld = _project_history(selection, OutlineHistoryRecords((false_completion,), ()), selection.record_ids)
+        self.assertEqual((withheld.state, withheld.records, withheld.missing), ("partial", (), frozenset((retry_id,))))
+
+        todo = next(item for item in frame.review.todos if item.issue_key == "connect.intent.reflection")
+        reason = "Leave the connection open until the observed person is identified."
+        review = replace(frame.review, todos=(replace(todo, author_decision=OutlineTodoDecision("defer", reason)),))
+        decision_key = f"todo:{todo.id}"
+        evidence = {"scope": "intent", "quote": reason, "decision_key": decision_key}
+        impact = assess_reverted_scope(original_text, review, ("intent",), {
+            "assessment": "decision_impact", "reason": "The current decision defers the connection.", "evidence": evidence,
+        })
+        self.assertEqual((impact.assessment, impact.quote, impact.decision_key), ("decision_impact", reason, decision_key))
+        decision = replace(reverted, reverted_assessment=impact)
+        projected = _project_history(selection, OutlineHistoryRecords(
+            (recorded(decision, 2, decision_keys=(decision_key,)),), (),
+        ), selection.record_ids)
+        card = projected.records[0].response["outline_applied_review"]
+        self.assertEqual((card["findings"], card["reverted_assessment"]), ([], dataclasses.asdict(impact)))
+        forged = replace(decision, reverted_assessment=replace(impact, decision_key="todo:unoffered"))
+        withheld = _project_history(selection, OutlineHistoryRecords(
+            (recorded(forged, 2, decision_keys=(decision_key,)),), (),
+        ), selection.record_ids)
         self.assertEqual((withheld.state, withheld.records, withheld.missing), ("partial", (), frozenset((retry_id,))))
 
     async def _exercise_plot_creative_work(self, provider, responses, guide, judgment, calls) -> None:

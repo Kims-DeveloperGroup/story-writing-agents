@@ -643,7 +643,7 @@ def _focused_review_matches(
     eligible = set(changes) - set(reverted)
     findings = result["findings"]
     if not eligible:
-        return _only_reverted_scopes(result)
+        return _only_reverted_scopes(result, action)
     if not all(type(row) is dict and isinstance(row.get("scope"), str) and row["scope"] in eligible for row in findings):
         return False
     return bool(findings) and len({row["scope"] for row in findings}) == len(findings)
@@ -673,7 +673,7 @@ def _focused_applications_match(action: dict[str, object], result: dict[str, obj
     return all(last[key] == action.get(key) for key in ("proposal_id", "draft_revision", "draft_sha256"))
 
 
-def _only_reverted_scopes(result: dict[str, object]) -> bool:
+def _only_reverted_scopes(result: dict[str, object], action: dict[str, object]) -> bool:
     changes, reverted = result.get("changes"), result.get("reverted_scopes")
     assessment = result.get("reverted_assessment")
     if (
@@ -681,13 +681,23 @@ def _only_reverted_scopes(result: dict[str, object]) -> bool:
         or not changes or not all(isinstance(scope, str) for scope in (*changes, *reverted))
         or set(reverted) != set(changes) or result.get("completed_todo_id") is not None
         or result.get("findings") != [] or not isinstance(assessment, dict)
-        or assessment.keys() != {"assessment", "reason", "scope", "quote"}
-        or assessment["assessment"] != "no_material_change"
+        or assessment.keys() - {"decision_key"} != {"assessment", "reason", "scope", "quote"}
         or not isinstance(assessment["reason"], str) or not assessment["reason"].strip()
     ):
         return False
-    scope, quote = assessment["scope"], assessment["quote"]
-    return scope is None and quote is None or scope in reverted and isinstance(quote, str) and bool(quote.strip())
+    scope, quote, decision = assessment["scope"], assessment["quote"], assessment.get("decision_key")
+    quoted = isinstance(scope, str) and scope in reverted and isinstance(quote, str) and bool(quote.strip())
+    if assessment["assessment"] == "no_material_change":
+        return decision is None and (quoted or scope is None and quote is None)
+    checked_scopes = action.get("current_check_scopes")
+    if (
+        assessment["assessment"] != "decision_impact" or not quoted
+        or not isinstance(checked_scopes, list) or scope not in checked_scopes
+    ):
+        return False
+    offered = action.get("current_check_decision_keys")
+    keys = offered.get(scope) if isinstance(offered, dict) else None
+    return isinstance(decision, str) and isinstance(keys, list) and decision in keys
 
 
 def _project_history(
@@ -830,7 +840,7 @@ def _dialogue_detail(
                 effects.append({**deepcopy(finding), "connections": proven})
             elif proven:
                 links.append({"scope": finding["scope"], "connections": proven})
-        if effects or links or _only_reverted_scopes(focused):
+        if effects or links or _only_reverted_scopes(focused, request["action"]):
             projected["outline_applied_review"] = {**accepted, "findings": effects, "connection_updates": links}
     return replace(detail, request=submitted, response=projected, events=deepcopy(detail.events))
 

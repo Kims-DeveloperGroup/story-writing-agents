@@ -86,6 +86,7 @@ class RevertedAssessment:
     reason: str
     scope: str | None
     quote: str | None = field(repr=False)
+    decision_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,19 +157,45 @@ def combined_applied_sources(
     return tuple(merged.values())
 
 
+def reverted_decision_sources(review: OutlineReviewState, scope: str) -> dict[str, tuple[str, ...]]:
+    """Exact sources from author decisions relevant to a current reverted scope."""
+    def related(target: str | None) -> bool:
+        return target is None or within_scope(scope, target) or within_scope(target, scope)
+
+    sources = {
+        "idea:" + idea.id: (idea.text, idea.author_evidence)
+        for idea in review.working_context.ideas
+        if idea.status in ("confirmed", "rejected") and idea.author_evidence and related(idea.source_scope)
+    }
+    sources.update({
+        "todo:" + todo.id: (decision.reason,)
+        for todo in review.todos if (decision := todo.author_decision) is not None and decision.reason
+        and any(related(target) for target in (todo.scope, *todo.related_sections))
+    })
+    return sources
+
+
 def assess_reverted_scope(
-    structure: OutlineStructure, scopes: tuple[str, ...], check: Mapping[str, object],
+    structure: OutlineStructure, review: OutlineReviewState, scopes: tuple[str, ...], check: Mapping[str, object],
 ) -> RevertedAssessment:
     """Evaluate the current observation separately from actual edit findings."""
     assessment, reason = check["assessment"], check["reason"]
     evidence = check["evidence"]
-    if evidence is None:
+    if assessment == "insufficient" or evidence is None and assessment == "no_material_change":
         return RevertedAssessment(assessment, reason, None, None)
-    scope, quote = evidence["scope"], evidence["quote"]
-    if scope in scopes and substantive_evidence(structure.scope_text(scope) or "", quote):
-        return RevertedAssessment(assessment, reason, scope, quote)
+    if evidence is not None:
+        scope, quote = evidence["scope"], evidence["quote"]
+        decision_key = evidence.get("decision_key")
+        if scope in scopes and quote.strip():
+            current_quote = substantive_evidence(structure.scope_text(scope) or "", quote)
+            if assessment == "no_material_change" and decision_key is None and current_quote:
+                return RevertedAssessment(assessment, reason, scope, quote, None)
+            if assessment == "decision_impact" and decision_key is not None:
+                sources = reverted_decision_sources(review, scope).get(decision_key, ())
+                if sources and (current_quote or any(quote in source for source in sources)):
+                    return RevertedAssessment(assessment, reason, scope, quote, decision_key)
     return RevertedAssessment(
-        "insufficient", "원복한 범위의 현재 원문에서 인용을 확인하지 못했습니다.", None, None,
+        "insufficient", "현재 원문이나 작가가 확정한 관련 결정에서 영향의 근거를 확인하지 못했습니다.", None, None,
     )
 
 

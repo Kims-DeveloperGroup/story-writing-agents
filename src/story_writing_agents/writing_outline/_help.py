@@ -29,7 +29,7 @@ from ._applied_review import (
     MAX_APPLIED_REVIEWS, MAX_DRAFT_REQUESTS, AppliedApplication, AppliedEffect, AppliedReview, AppliedSource,
     PendingConnection, RequestedDraft, accept_applied_connections, accepted_applied_effect,
     applied_task_evidence, assess_reverted_scope, bounded_applied_source, captured_applied_sources, combined_applied_sources,
-    covered_applied_relationship,
+    covered_applied_relationship, reverted_decision_sources,
 )
 from ._catalog import FIELD_SPEC_REVISION, PRESET_SECTIONS
 from ._author_edit import EditorProjection, edit_author_value, project_editor
@@ -2438,9 +2438,13 @@ class OutlineHelp:
                     retry = _retry_source.get()
                     retrying = retry is not None and retry[0] is self
                     if retrying:
-                        source = self._get_retry(revision, state_revision, retry[1])
-                        if (source.operation, source.proposal_id) != ("review-applied-edit", proposal_id):
-                            raise OutlineStale("재시도할 변경 효과 검토의 대상이 바뀌었습니다.")
+                        # The read lease is already owned here. Revalidate
+                        # identity and authority without requesting a new lease.
+                        self._capture_reference_selections()
+                        source = self._retries.get(retry[1]) if self._request_retries else None
+                        if (source is None or (source.operation, source.proposal_id) != ("review-applied-edit", proposal_id)
+                                or not self._retry_qualified(source)):
+                            raise OutlineStale("재시도할 변경 효과 검토의 대상이나 근거가 바뀌었습니다.")
                     allowed = ("failed", "partial", "interrupted") if retrying else ("queued",)
                     if (reservation is None or reservation.status not in allowed
                             or not (reservation.unresolved or reservation.fully_reverted)):
@@ -2475,6 +2479,10 @@ class OutlineHelp:
                     }
                     if reservation.fully_reverted:
                         action["current_check_scopes"] = reservation.reverted_scopes
+                        action["current_check_decision_keys"] = {
+                            scope: tuple(reverted_decision_sources(previous, scope))
+                            for scope in reservation.reverted_scopes
+                        }
                     history, proposals = self._history_for_request(None, action)
                     selected_references, selection_notices = self._selected_reference_snapshots()
                     request = applied_review_request(
@@ -2542,9 +2550,9 @@ class OutlineHelp:
                         )
                         reason = " ".join(explanations) if explanations else "원문 근거나 직접 영향이 아직 확인되지 않았습니다."
                         reverted = assess_reverted_scope(
-                            self._structure, running.reverted_scopes, reply["current_check"],
+                            self._structure, previous, running.reverted_scopes, reply["current_check"],
                         ) if running.fully_reverted else None
-                        reverted_accepted = reverted is not None and reverted.assessment == "no_material_change"
+                        reverted_accepted = reverted is not None and reverted.assessment in ("no_material_change", "decision_impact")
                         incomplete = bool(unresolved) or (running.fully_reverted and not reverted_accepted)
                         result = replace(
                             current, status="partial" if incomplete else "complete", findings=ordered,
