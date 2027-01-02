@@ -1391,6 +1391,18 @@ button.outline-read-message[aria-hidden="true"] { visibility: hidden; }
   background: var(--accent-soft);
   font: 600 13px / 18px Inter, system-ui, sans-serif;
 }
+.outline-applied-review-result[data-state="failed"] > .outline-review-state {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.outline-applied-review-result[data-state="interrupted"] > .outline-review-state {
+  color: var(--muted);
+  background: var(--side);
+}
+.outline-applied-review-result > .advice-message-header { align-items: center; color: var(--ink); }
+.outline-applied-review-result > .advice-message-header .outline-read-actions { flex: 0 1 auto; min-height: 0; }
+.outline-applied-review-result > .outline-review-lineage { margin: 0; padding-inline-start: 20px; }
+.outline-applied-review-result .outline-review-item > h6 { margin: 0; }
 .outline-review-reservation .outline-review-state:not([data-state="running"]) {
   color: var(--warning);
   background: var(--warning-soft);

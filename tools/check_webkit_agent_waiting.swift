@@ -1859,9 +1859,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
             const currentReview = await until(async () => (await plot())[2], 'requested current-work review');
             assert(currentReview.operation === 'review-items' && currentReview.arguments.mode === 'current',
                 'Current-work review requested an unintended mode');
-            await until(() => !visible(action('review-current-items')) && !visible(action('review-changed-items')),
-                'Review cannot be resubmitted while pending');
+            const remainingReview = action('review-changed-items');
+            await until(() => !visible(action('review-current-items')) && visible(remainingReview) &&
+                remainingReview.disabled && visible(q('#outline-review-controls-reason')) &&
+                q('#outline-review-controls-reason').textContent.includes('항목 검토 진행 중'),
+                'Pending review hides its own action and explains why the distinct range is disabled');
+            remainingReview.click();
             const countsBeforeSettlement = (await observe()).counts;
+            assert(countsBeforeSettlement['outline.review-items'] === 1,
+                'The disabled changed range requested a second review');
             await command('author-settle');
             const detail = await until(() => {
                 const card = q('[data-outline-item-review-id="fixture-review-1"]');

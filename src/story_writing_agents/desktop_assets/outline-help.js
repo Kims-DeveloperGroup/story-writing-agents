@@ -1361,7 +1361,9 @@ function createOutlineHelp({ element, button, request, editorBuffer, replaceEdit
     const card = node("article", undefined, "outline-review-card outline-applied-review-result");
     card.dataset.outlineAppliedReviewId = review.id;
     card.dataset.state = review.status;
-    card.append(node("h5", "변경 효과 검토"), node("p", labels[review.status], "outline-review-state"));
+    const header = node("header", undefined, "advice-message-header");
+    header.append(node("h5", "변경 효과 검토"));
+    card.append(header, node("p", labels[review.status], "outline-review-state"));
     if (review.draft_sha256 && review.draft_sha256 !== s.view?.draft_sha256)
       card.append(node("p", "이전 초안의 검토", "outline-task-meta"));
     const basis = node("ul", undefined, "outline-review-lineage");
